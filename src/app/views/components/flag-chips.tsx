@@ -1,7 +1,7 @@
 import type { ListedFlag } from "../../listings.js";
 import type { Messages } from "../../messages/index.js";
 import { sampleHref } from "../../record.js";
-import { FindingDetail } from "./finding.js";
+import { detailsAreSentence, FindingDetail } from "./finding.js";
 
 /** At most this many chips; the rest are a link to the sample. */
 const FLAGS_SHOWN = 3;
@@ -79,7 +79,10 @@ export function FlagChips({
         const { severity, instruction } = flagWords(m, flag.rule, flag.severity, printed);
         return (
           <details class="menu flag-menu">
-            <summary class={`chip ${flag.severity}`} title={`${severity}: ${instruction}`}>
+            <summary
+              class={`chip ${flag.severity}`}
+              title={`${severity}: ${instruction}${detailsAreSentence(flag.rule) && flag.details.length > 0 ? ` ${flag.details.join(" ")}` : ""}`}
+            >
               {name}
               <span class="visually-hidden">: {severity}</span>
             </summary>

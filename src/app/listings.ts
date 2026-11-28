@@ -1205,8 +1205,9 @@ function parseFlags(list: string | null): ListedFlag[] {
  * which is cheap where the union is not (about 8 ms for a page of 50).
  */
 async function findingWords(db: Kysely<Database>, sampleIds: number[], mismatchIds: number[]) {
-  if (sampleIds.length === 0) return [];
-  const ids = sql.join(sampleIds);
+  if (sampleIds.length === 0 && mismatchIds.length === 0) return [];
+  // An empty list is not valid SQL; -1 matches no sample.
+  const ids = sql.join(sampleIds.length === 0 ? [-1] : sampleIds);
   // A count warning's explanation ends "for the reason below" (beeline-n4tb), so its details, which name the case,
   // are read for the samples on the page that carry it, and for no other.
   const mismatch =
@@ -1763,7 +1764,8 @@ export async function listSamples(
       : findingWords(
           db,
           wordsFor,
-          wordsFor.filter((id) => findings.get(Number(id))?.some((x) => x.rule === "count_mismatch")),
+          // Not only the samples whose location is shown: this sentence names no place.
+          sampleRows.map((r) => r.sample_id).filter((id) => findings.get(Number(id))?.some((x) => x.rule === "count_mismatch")),
         ),
   ]);
   for (const w of words) {

@@ -374,15 +374,14 @@ WHERE h.is_vascular IS FALSE;
 -- The sample's evidencing observation asserts a different specimen count
 -- than the sample carries, or one that is not a count at all. Warning. A
 -- sample's count follows its observation, printed or not, while the
--- observation still carries a positive whole number and no other sample
--- cites it (ingest/mint-samples.sql, beeline-ni5m.1 and beeline-ni5m.18), so
--- this can only say: the observation's count is zero, negative or not a
--- number ('lots'); or the observation is shared with another sample, which
--- keeps its own count; or the sample was released for printing, whose count
--- is then staff's. A count the observation does not carry at all is not a
+-- observation still carries a positive whole number, a sample number and a
+-- date, and no other sample cites it (ingest/mint-samples.sql,
+-- beeline-ni5m.1 and beeline-ni5m.18). So this fires only where the count
+-- did not follow, or has not yet: one of the five cases below, or the
+-- fallback. A count the observation does not carry at all is not a
 -- disagreement.
 --
--- The details name which of those it is, one sentence each (beeline-n4tb),
+-- The details name which case it is, one sentence each (beeline-n4tb),
 -- because the collector reads the same words under an explanation that cannot
 -- know the case. The cases are judged in this order, one per sample, and each
 -- matches a reason in the count-follow statement of ingest/mint-samples.sql
@@ -390,18 +389,20 @@ WHERE h.is_vascular IS FALSE;
 --   a. the observation's count is zero, negative or not a number (it is then
 --      no collection record, observation_sample_candidate, schema/108);
 --   b. another sample cites the same observation (named by date and number,
---      the first of them if several; "your" where its primary collector is
---      this sample's);
---   c. several observations claim the sample (as sample_several_observations counts them);
+--      the first of them if several, and whether it has the same primary
+--      collector as this sample, another, or neither is known);
+--   c. several observations claim the sample (as sample_several_observations
+--      counts them);
 --   d. a printed sample whose observation now carries another number or a
 --      date outside the sample's dates;
 --   e. staff released the sample (sample_print_release), so its count is theirs.
--- A mismatch that is none of them is a count the next nightly will copy, or
--- an observation with a positive count but no number or date; it gets the
--- two numbers and no reason. A staff waiver is tied to the details' exact text
--- (schema/050), so changing the text carries a waiver over to nothing;
--- production had none when it was changed (sample_qc_waiver empty on
--- 2026-11-26).
+-- Fallbacks: an observation with a positive count but no sample number or no
+-- date (it is then no collection record, so the count cannot follow: one
+-- settled sample on production, 2026-11-26), which says what is missing; and
+-- otherwise a count the next nightly will copy, which gets the two numbers and
+-- no reason. A staff waiver is tied to the details' exact text (schema/050),
+-- so changing the text carries a waiver over to nothing; production had none
+-- when it was changed (sample_qc_waiver empty on 2026-11-26).
 --
 -- The mismatching samples are found first (NOT MATERIALIZED, so a filter on one sample reaches them) and everything else is joined to
 -- that small set, so a page asking about a few samples reads little of the
@@ -413,6 +414,8 @@ WITH m AS NOT MATERIALIZED (
          trim(f.specimen_count_raw) AS raw,
          try_cast(f.specimen_count_raw AS INTEGER) AS n,
          c.sample_number AS obs_number, c.observed_on AS obs_date,
+         nullif(trim(f.sample_number_raw), '') IS NULL AS no_number,
+         f.observed_on IS NULL AS no_date,
          ps.sample_id IS NOT NULL AS printed,
          r.sample_id IS NOT NULL AS released
   FROM sample s
@@ -446,17 +449,19 @@ WITH m AS NOT MATERIALIZED (
   -- The other samples citing the observation: the first by date and number,
   -- and how many.
   SELECT m.sample_id, x.sample_number, x.date_start,
-         coalesce(pa.person_id = pb.person_id, false) AS same_collector,
+         pa.person_id = pb.person_id AS same_collector,
          CAST(count(*) OVER (PARTITION BY m.sample_id) AS INTEGER) AS cites,
          row_number() OVER (PARTITION BY m.sample_id ORDER BY x.date_start, x.sample_number, x.entity_id) AS rk
   FROM m
   JOIN sample x ON x.inat_observation_id = m.inat_observation_id AND x.entity_id <> m.sample_id
   -- Joined, not asked with EXISTS per pair: that took 2.9 s on a copy of production's store (2026-11-16)
-  -- against 11 ms. One person per sample, in case the collector list has two heads
-  -- (sample_primary_collector_invalid).
-  LEFT JOIN (SELECT sample_id, min(person_id) AS person_id FROM sample_primary_collector GROUP BY sample_id) pa
+  -- against 11 ms. One person per sample, or none where the collector list has no head or two
+  -- (sample_primary_collector_invalid): then neither is known, and same_collector is NULL.
+  LEFT JOIN (SELECT sample_id, CASE WHEN count(*) = 1 THEN min(person_id) END AS person_id
+             FROM sample_primary_collector GROUP BY sample_id) pa
     ON pa.sample_id = m.sample_id
-  LEFT JOIN (SELECT sample_id, min(person_id) AS person_id FROM sample_primary_collector GROUP BY sample_id) pb
+  LEFT JOIN (SELECT sample_id, CASE WHEN count(*) = 1 THEN min(person_id) END AS person_id
+             FROM sample_primary_collector GROUP BY sample_id) pb
     ON pb.sample_id = x.entity_id
 )
 SELECT m.sample_id,
@@ -476,17 +481,20 @@ SELECT m.sample_id,
                             '. Please put the number of specimens on the observation.') END
          -- b
          WHEN o.sample_id IS NOT NULL THEN
-           concat(CASE WHEN o.same_collector THEN 'Your sample ' ELSE 'Sample ' END,
-                  o.sample_number, ' of ', strftime(o.date_start, '%-d %B %Y'),
-                  CASE WHEN o.same_collector THEN '' ELSE ', another collector''s,' END,
+           concat('Sample ', o.sample_number, ' of ', strftime(o.date_start, '%-d %B %Y'),
+                  CASE WHEN o.same_collector IS NULL THEN ''
+                       WHEN o.same_collector THEN ', by the same collector,'
+                       ELSE ', by another collector,' END,
                   CASE WHEN o.cites = 1 THEN ' also cites'
                        ELSE concat(' and ', o.cites - 1, CASE WHEN o.cites = 2 THEN ' other' ELSE ' others' END, ' also cite') END,
                   ' this observation, so each keeps its own count. The observation says ', m.n,
                   '; this sample has ', m.specimen_count, '.')
          -- c
          WHEN v.sample_id IS NOT NULL THEN
-           concat(coalesce(list_extract(['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'], v.observations),
-                           CAST(v.observations AS TEXT)),
+           concat(CASE v.observations
+                    WHEN 2 THEN 'Two' WHEN 3 THEN 'Three' WHEN 4 THEN 'Four' WHEN 5 THEN 'Five' WHEN 6 THEN 'Six'
+                    WHEN 7 THEN 'Seven' WHEN 8 THEN 'Eight' WHEN 9 THEN 'Nine' WHEN 10 THEN 'Ten'
+                    ELSE CAST(v.observations AS TEXT) END,
                   ' observations say they are this sample, so it keeps its own count of ', m.specimen_count, '.')
          -- d
          WHEN m.printed AND m.obs_number IS NOT NULL
@@ -500,6 +508,12 @@ SELECT m.sample_id,
          -- e
          WHEN m.released THEN
            concat('Staff released this sample for printing, so it keeps its count of ', m.specimen_count, '.')
+         -- fallback: no number or date on the observation
+         WHEN m.obs_number IS NULL THEN
+           concat('The observation no longer has a ',
+                  CASE WHEN m.no_number AND m.no_date THEN 'sample number or date'
+                       WHEN m.no_number THEN 'sample number' ELSE 'date' END,
+                  ', so this sample keeps its count of ', m.specimen_count, '.')
          ELSE concat('The observation says ', m.n, CASE WHEN m.n = 1 THEN ' specimen' ELSE ' specimens' END,
                      ', but this sample has ', m.specimen_count, '.')
        END AS details
@@ -594,14 +608,16 @@ WHERE NOT EXISTS (SELECT 1 FROM observation_field f WHERE f.inat_id = s.inat_obs
 -- Post-print trouble: count fell below the number of specimens already frozen
 -- — individuated ones (schema/117), so a canceled run's leftovers do not
 -- raise it; a prepared run's do, which is the proofer's signal. The details
--- give the count and the labels, saying where the count is from (beeline-n4tb):
--- the observation's, when the sample's count is the one the observation gives
--- (which it is wherever the sample follows its observation, ingest/mint-samples.sql);
--- otherwise the sample's own, which is what a sample with no observation has (a
--- trap sample whose count staff set, one lowered under a prepared run) and
--- what a sample that keeps a count of its own has. The observation's count is
--- read through observation_field, a join to a table the view already reads
--- through other rules, on the few samples whose labels outnumber the count.
+-- say how many of them are on paper (specimen_on_paper) and how many are in a
+-- print run that has not printed, since the second are not "printed" and the
+-- remedy differs (cancel the run and prepare it again), and where the count is
+-- from (beeline-n4tb): the observation's, when the sample's count is the one
+-- the observation gives (which it is wherever the sample follows its
+-- observation, ingest/mint-samples.sql); otherwise the sample's own, which is
+-- what a sample with no observation has (a trap sample whose count staff set,
+-- one lowered under a prepared run) and what a sample that keeps a count of
+-- its own has. The observation's count is read through observation_field, on
+-- the few samples whose labels outnumber the count.
 CREATE VIEW qc_rule_count_below_printed AS
 SELECT s.entity_id AS sample_id,
        CAST(NULL AS INTEGER) AS specimen_id,
@@ -609,14 +625,19 @@ SELECT s.entity_id AS sample_id,
        concat(CASE WHEN try_cast(f.specimen_count_raw AS INTEGER) = s.specimen_count
                    THEN concat('observation: ', s.specimen_count, CASE WHEN s.specimen_count = 1 THEN ' specimen' ELSE ' specimens' END)
                    ELSE concat('count: ', s.specimen_count) END,
-              ' · labels printed: ', printed.n) AS details
+              CASE WHEN printed.on_paper > 0 THEN concat(' · labels printed: ', printed.on_paper) ELSE '' END,
+              CASE WHEN printed.n > printed.on_paper
+                   THEN concat(' · labels in a print run not yet printed: ', printed.n - printed.on_paper) ELSE '' END) AS details
 FROM sample s
 JOIN (
-  SELECT sample_id, count(*) AS n FROM individuated_specimen GROUP BY sample_id
+  SELECT i.sample_id, count(*) AS n, count(p.specimen_id) AS on_paper
+  FROM individuated_specimen i
+  LEFT JOIN specimen_on_paper p ON p.specimen_id = i.specimen_id
+  GROUP BY i.sample_id
 ) printed ON printed.sample_id = s.entity_id
 LEFT JOIN observation_field f ON f.inat_id = s.inat_observation_id
 WHERE printed.n > s.specimen_count;
-COMMENT ON VIEW qc_rule_count_below_printed IS 'The sample''s count is lower than the specimens whose labels were individuated for it. Details: the count, from the observation where the sample follows it, and the labels printed. Warning (beeline-n4tb).';
+COMMENT ON VIEW qc_rule_count_below_printed IS 'The sample''s count is lower than the specimens whose labels were individuated for it. Details: the count, from the observation where the sample follows it, then how many labels are printed and how many are in a print run that has not printed. Warning (beeline-n4tb).';
 
 -- An unprinted sample whose one day is not its observation's (beeline-qu2c).
 -- The date follow in ingest/mint-samples.sql moves an unprinted one-day

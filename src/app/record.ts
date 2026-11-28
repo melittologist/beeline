@@ -1075,10 +1075,12 @@ export async function sampleChangeHistory(
 /**
  * A finding's details quote the values it is about — a locality too long
  * for a label, a point outside its state — so on a sample whose location is
- * withheld the rule and its advice stay and the quotation goes.
+ * withheld the rule and its advice stay and the quotation goes. Except
+ * `count_mismatch`, whose details are a sentence that names no place (counts,
+ * a sample number, dates) and that its explanation depends on (beeline-n4tb).
  */
 export function visibleFindings(findings: RecordFinding[], sample: SampleDetail): RecordFinding[] {
-  return sample.location_withheld ? findings.map((f) => ({ ...f, details: null })) : findings;
+  return sample.location_withheld ? findings.map((f) => (f.rule_name === "count_mismatch" ? f : { ...f, details: null })) : findings;
 }
 
 /**

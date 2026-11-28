@@ -3,6 +3,7 @@ import type { InatClient } from "../src/app/auth.js";
 import { createApp } from "../src/app/server.js";
 import { en } from "../src/app/messages/en.js";
 import { createKysely } from "../src/db.js";
+import { FindingDetail } from "../src/app/views/components/finding.js";
 import { createMemoryDb, insertCleanSample, rows, scratchPaths, CURRENT_SEASON } from "./helpers.js";
 
 /**
@@ -32,16 +33,26 @@ async function setup() {
   await conn.run(`INSERT INTO observation_field (inat_id, observed_on, user_id, sample_number_raw, specimen_count_raw)
                   VALUES (500, DATE '${CURRENT_SEASON}-07-14', 900, 'M', '0')`);
   const mismatch = await insertCleanSample(conn, { sample_number: "'M'", inat_observation_id: "500", specimen_count: "4" });
+  // A sample whose location is withheld from other readers (obscured on iNaturalist), with a count warning, and a
+  // disagreement between old records.
+  await conn.run(`INSERT INTO observation_field (inat_id, observed_on, user_id, sample_number_raw, specimen_count_raw)
+                  VALUES (501, DATE '${CURRENT_SEASON}-07-14', 900, 'W', '0')`);
+  const withheld = await insertCleanSample(conn, { sample_number: "'W'", inat_observation_id: "501", specimen_count: "4", geoprivacy: "'obscured'" });
+  await conn.run(`INSERT INTO sample_promotion_finding (sample_id, rule_name, details) VALUES (${printed}, 'within_sample_disagreement', 'locality: Corvallis | Albany')`);
+  const [[volunteer]] = (await rows(conn, `INSERT INTO person (display_name, given_name, family_name) VALUES ('Vi Volunteer', 'Vi', 'Volunteer') RETURNING entity_id`)) as [[number]];
   const paths = await scratchPaths();
-  const app = createApp({
-    ...paths,
-    db: createKysely(instance),
-    config: { environment: "sandbox" as const, origin: "http://localhost:3054" },
-    inat: unusedInat,
-    resolveSession: async () => ({ personId: staff, login: "someone", iconUrl: null }),
-  });
+  const appAs = (personId: number) =>
+    createApp({
+      ...paths,
+      db: createKysely(instance),
+      config: { environment: "sandbox" as const, origin: "http://localhost:3054" },
+      inat: unusedInat,
+      resolveSession: async () => ({ personId, login: "someone", iconUrl: null }),
+    });
+  const app = appAs(staff);
   const get = async (path: string) => (await app.request(path)).text();
-  return { get, ids: { unprinted, printed, mismatch } };
+  const getAsVolunteer = async (path: string) => (await appAs(volunteer).request(path)).text();
+  return { get, getAsVolunteer, ids: { unprinted, printed, mismatch, withheld } };
 }
 
 describe("a blocking flag on a printed sample", () => {
@@ -97,5 +108,43 @@ describe("count_mismatch's details", () => {
     const listing = await get("/samples?scope=all");
     expect(listing).toContain(sentence);
     expect(listing).not.toContain(`<code>${sentence}`);
+  });
+});
+
+describe("count_mismatch's details for a reader the location is withheld from", () => {
+  const sentence = "The observation says 0 specimens, but this sample has 4. If that&#39;s not right, please put the number back on the observation.";
+
+  it("are still shown on the sample page and in the listing, with the hover text carrying them", async () => {
+    const { getAsVolunteer, ids } = await setup();
+    const page = await getAsVolunteer(`/samples/${ids.withheld}`);
+    expect(page).toContain(sentence);
+    const listing = await getAsVolunteer("/samples?scope=all");
+    expect(listing).toContain(sentence);
+    // The hover text says "below" in the explanation, so it carries what is below.
+    expect(listing).toContain(`title="Heads-up: ${en.qcInstructions.count_mismatch!.replaceAll("'", "&#39;")} ${sentence}"`);
+  });
+
+  it("while another rule's quotation is still withheld", async () => {
+    const { getAsVolunteer, ids } = await setup();
+    // The other sample's locality is too long; the volunteer reading the withheld sample is shown no locality quotation.
+    const page = await getAsVolunteer(`/samples/${ids.withheld}`);
+    expect(page).not.toContain("Corvallis | Albany");
+  });
+});
+
+describe("within_sample_disagreement", () => {
+  it("lists the values on the sample's page, which the explanation says", async () => {
+    const { get, ids } = await setup();
+    const page = await get(`/samples/${ids.printed}`);
+    expect(page).toContain("locality: Corvallis | Albany");
+    expect(page).toContain("the sample shows the one Beeline kept");
+  });
+});
+
+describe("a sentence detail is set as plain text", () => {
+  it("whichever page draws it, the QC page's FindingDetail included", () => {
+    const html = String(FindingDetail({ details: "The observation says 0 specimens.", ruleName: "count_mismatch" }));
+    expect(html).toBe("The observation says 0 specimens.");
+    expect(String(FindingDetail({ details: "locality: A | B", ruleName: "within_sample_disagreement" }))).toBe("<code>locality: A | B</code>");
   });
 });

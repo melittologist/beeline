@@ -934,7 +934,7 @@ export const en = {
       } as Record<string, string>,
       /** For screen readers and the hover text: colour alone cannot say it. */
       flagSeverity: { blocking: "Blocks printing", warning: "Heads-up" },
-      /** A blocking flag on a sample whose labels are on paper: nothing is waiting to print, so it holds back only more labels. */
+      /** A blocking flag on a sample whose labels are on paper: it holds back only the labels not yet printed (reprints, a raised count, specimens added later). */
       flagSeverityPrinted: "Blocks more labels",
       flagMore: (count: number) => `+${n(count)} more`,
       /** In a flag's panel: its details, how far over a limit and the like, are on the sample's page. */
@@ -4014,11 +4014,11 @@ export const en = {
       // Peter's wording of 2026-11-26 begins "The iNaturalist observation gives fewer specimens than this
       // sample has labels for", which is false for a sample with no observation (a trap sample whose count
       // staff set, or a count lowered under a prepared run), so the first sentence says it of the count.
-      "This sample's count is lower than the number of labels printed for it. The labels stay as printed. If some were never used, they can be discarded. If the count is wrong, correct it on the iNaturalist observation; for a sample with no observation, ask staff.",
+      "This sample's count is lower than the number of labels printed for it. The labels stay as printed. If some were never used, they can be discarded. If the labels are in a print run that hasn't printed, cancel the run and prepare it again. If the count is wrong, correct it on the iNaturalist observation; if this sample keeps its own count or has no observation, ask staff.",
     observation_date_differs:
       "This sample's date doesn't match its iNaturalist observation. Beeline normally copies the observation's date onto the sample, but couldn't this time. Usually that's because another of your samples has the same number on that day. Its labels won't print until the dates match. If the observation's date is right, ask staff to change the sample's date.",
     within_sample_disagreement:
-      "The old Beeline had more than one record for this sample, and they disagreed. Beeline kept the earliest record's value. The others are listed here; tell staff if the kept value is wrong.",
+      "The old Beeline had more than one record for this sample, and they disagreed. The values they had are listed on the sample's page; the sample shows the one Beeline kept. Tell staff if it's wrong.",
     observation_missing_upstream:
       "iNaturalist no longer returns the observation backing this sample. It may have been deleted, or, if Beeline used to read it through a project, removed from that project or given a different date. Staff will investigate before any further printing for this sample.",
     staff_hold:
@@ -4280,7 +4280,7 @@ export const en = {
       "blocks-more-labels": {
         term: "Blocks more labels",
         definition:
-          "A flag on a sample whose labels are already printed. It does not undo them, and nothing is waiting to print; it holds back only labels printed for the sample later, such as for specimens added afterwards.",
+          "A flag on a sample whose labels are already printed. It does not undo them. It holds back only the labels not yet printed: reprints, labels for a count that has risen, and labels for specimens added later.",
       },
       "blocks-printing": {
         term: "Blocks printing",

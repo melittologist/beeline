@@ -29,6 +29,8 @@ import { TaxonName } from "./taxon.js";
 const NOTE_RULES: ReadonlySet<string> = new Set(["staff_hold"]);
 /** Rules whose details are sentences, set as plain text. */
 const SENTENCE_RULES: ReadonlySet<string> = new Set(["count_mismatch"]);
+/** Whether a rule's details are a sentence that its explanation leans on (so a hover text carries them too). */
+export const detailsAreSentence = (rule: string): boolean => SENTENCE_RULES.has(rule);
 
 export function FindingDetail({
   details,

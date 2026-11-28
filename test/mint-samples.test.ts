@@ -761,7 +761,7 @@ describe("descriptive fields are a fill-only refresh", () => {
     await promoteObservations(conn);
     expect(await rows(conn, `SELECT entity_id, specimen_count FROM sample WHERE entity_id IN (${big}, ${small}) ORDER BY entity_id`)).toEqual([[big, 10], [small, 7]]);
     expect(await rows(conn, `SELECT sample_id, details FROM qc_finding WHERE rule_name = 'count_mismatch'`)).toEqual([
-      [small, `Your sample 7 of 14 July ${CURRENT_SEASON} also cites this observation, so each keeps its own count. The observation says 10; this sample has 7.`],
+      [small, `Sample 7 of 14 July ${CURRENT_SEASON}, by the same collector, also cites this observation, so each keeps its own count. The observation says 10; this sample has 7.`],
     ]);
   });
 
