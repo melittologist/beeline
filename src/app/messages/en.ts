@@ -934,7 +934,7 @@ export const en = {
       } as Record<string, string>,
       /** For screen readers and the hover text: colour alone cannot say it. */
       flagSeverity: { blocking: "Blocks printing", warning: "Heads-up" },
-      /** A blocking flag on a sample whose labels are on paper: it holds back only the labels not yet printed (reprints, a raised count, specimens added later). */
+      /** A blocking flag on a sample whose labels are on paper: it holds back only the labels not yet printed (a raised count, specimens added later, and, for a flag that cannot be waived, reprints). */
       flagSeverityPrinted: "Blocks more labels",
       flagMore: (count: number) => `+${n(count)} more`,
       /** In a flag's panel: its details, how far over a limit and the like, are on the sample's page. */
@@ -4280,7 +4280,7 @@ export const en = {
       "blocks-more-labels": {
         term: "Blocks more labels",
         definition:
-          "A flag on a sample whose labels are already printed. It does not undo them. It holds back only the labels not yet printed: reprints, labels for a count that has risen, and labels for specimens added later.",
+          "A flag on a sample whose labels are already printed. It does not undo them. It holds back only the labels not yet printed: labels for a count that has risen and for specimens added later. A flag that cannot be waived (a staff hold, a missing required field, a hidden location) also holds back reprints.",
       },
       "blocks-printing": {
         term: "Blocks printing",

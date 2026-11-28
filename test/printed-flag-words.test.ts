@@ -38,7 +38,9 @@ async function setup() {
   await conn.run(`INSERT INTO observation_field (inat_id, observed_on, user_id, sample_number_raw, specimen_count_raw)
                   VALUES (501, DATE '${CURRENT_SEASON}-07-14', 900, 'W', '0')`);
   const withheld = await insertCleanSample(conn, { sample_number: "'W'", inat_observation_id: "501", specimen_count: "4", geoprivacy: "'obscured'" });
-  await conn.run(`INSERT INTO sample_promotion_finding (sample_id, rule_name, details) VALUES (${printed}, 'within_sample_disagreement', 'locality: Corvallis | Albany')`);
+  await conn.run(`INSERT INTO sample_promotion_finding (sample_id, rule_name, details) VALUES
+    (${printed}, 'within_sample_disagreement', 'locality: Corvallis | Albany'),
+    (${withheld}, 'within_sample_disagreement', 'locality: Hidden Creek | Secret Fen')`);
   const [[volunteer]] = (await rows(conn, `INSERT INTO person (display_name, given_name, family_name) VALUES ('Vi Volunteer', 'Vi', 'Volunteer') RETURNING entity_id`)) as [[number]];
   const paths = await scratchPaths();
   const appAs = (personId: number) =>
@@ -125,10 +127,12 @@ describe("count_mismatch's details for a reader the location is withheld from", 
   });
 
   it("while another rule's quotation is still withheld", async () => {
-    const { getAsVolunteer, ids } = await setup();
-    // The other sample's locality is too long; the volunteer reading the withheld sample is shown no locality quotation.
+    const { get, getAsVolunteer, ids } = await setup();
+    // The withheld sample's old records disagree about its locality: staff see the values, the volunteer does not.
+    expect(await get(`/samples/${ids.withheld}`)).toContain("locality: Hidden Creek | Secret Fen");
     const page = await getAsVolunteer(`/samples/${ids.withheld}`);
-    expect(page).not.toContain("Corvallis | Albany");
+    expect(page).not.toContain("Hidden Creek");
+    expect(page).toContain(en.qcInstructions.within_sample_disagreement!.replaceAll("'", "&#39;"));
   });
 });
 
