@@ -62,6 +62,8 @@ async function cases(bench: Bench): Promise<Case[]> {
   );
   const state = await one(`SELECT state_province FROM sample WHERE state_province IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1`);
   const run = await one(`SELECT print_run_id FROM printed_label GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1`);
+  // A sample with a specific-count warning (beeline-n4tb): the page that shows its details, and the listing filtered to the kind.
+  const mismatchSample = await one(`SELECT sample_id FROM qc_rule_count_mismatch ORDER BY sample_id LIMIT 1`);
   const enc = (v: unknown) => encodeURIComponent(String(v));
 
   const list: (Case | null)[] = [
@@ -82,6 +84,7 @@ async function cases(bench: Bench): Promise<Case[]> {
     { name: "front page", who: "staff", path: "/" },
     { name: "samples, all", who: "staff", path: "/samples?scope=all" },
     { name: "samples, all, flagged", who: "staff", path: "/samples?scope=all&qc=flagged" },
+    { name: "samples, all, count warnings", who: "staff", path: "/samples?scope=all&flag=count_mismatch" },
     { name: "samples, all, by number", who: "staff", path: "/samples?scope=all&sort=number" },
     { name: "samples, all, last page", who: "staff", path: "/samples?scope=all&page=100000" },
     state ? { name: "samples, all, by place", who: "staff", path: `/samples?scope=all&place=${enc(state)}` } : null,
@@ -98,6 +101,7 @@ async function cases(bench: Bench): Promise<Case[]> {
     { name: "specimens, all, named to genus only", who: "staff", path: "/specimens?scope=all&det=genus" },
     { name: "specimens, all, one collection year", who: "staff", path: "/specimens?scope=all&year=2025" },
     { name: "samples, all, named only above genus", who: "staff", path: "/samples?scope=all&det=coarse" },
+    mismatchSample ? { name: "sample page, count warning", who: "staff", path: `/samples/${mismatchSample}` } : null,
     biggestSample ? { name: "sample page, largest", who: "staff", path: `/samples/${biggestSample}` } : null,
     busiestSpecimen ? { name: "specimen page, longest history", who: "staff", path: `/specimens/${busiestSpecimen}` } : null,
     { name: "people", who: "staff", path: "/people" },
