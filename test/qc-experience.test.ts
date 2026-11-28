@@ -122,6 +122,20 @@ describe("the front page", () => {
     expect(body).toContain('<td class="flagged blocking">BentonCo, OR</td>');
   });
 
+  it("says a blocking flag on a printed sample blocks more labels, with the sentence that it matters only then (beeline-n4tb)", async () => {
+    const { app, conn } = await qcApp();
+    const before = await (await app.request("/")).text();
+    expect(before).toContain("blocks printing");
+    expect(before).not.toContain("blocks more labels");
+    await conn.run(`INSERT INTO specimen (sample_id, specimen_number) SELECT entity_id, 1 FROM sample WHERE sample_number = 'A-7'`);
+    const body = await (await app.request("/")).text();
+    // One of two blocked samples is printed now (the other, her shared trap line's, is not).
+    expect(body).toContain("blocks more labels");
+    expect(body.match(/blocks more labels/g)).toHaveLength(1);
+    expect(body.match(/blocks printing/g)).toHaveLength(1);
+    expect(body).toContain(en.qc.printedNote);
+  });
+
   it("marks the cell a flag is about", async () => {
     const { app, conn, alice } = await qcApp();
     // A-8 is clean; give it a locality the label cannot carry.

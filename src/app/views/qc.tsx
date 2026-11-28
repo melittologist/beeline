@@ -20,6 +20,7 @@ import {
   PageHeader,
   SuggestedLocality,
   TaxonName,
+  flagWords,
 } from "./components/index.js";
 
 /**
@@ -118,6 +119,8 @@ export interface DashboardRow {
   /** Labels frozen into a run that has not printed yet, and printed but not yet mailed (schema/155). */
   printing_count: number;
   printed_count: number;
+  /** A label of the sample is on paper (printed_sample), which changes what a blocking flag says (beeline-n4tb). */
+  printed?: boolean;
   printed_at: Date | null;
   findings: Finding[];
   /** A locality named from the coordinates (beeline-7i6), offered on the row's locality flags; samples only. */
@@ -384,9 +387,9 @@ function Row({ m, row, others }: { m: Messages; row: DashboardRow; others: strin
           <td colspan={5}>
             <div class="flag-body">
               <Chip tone={f.severity === "blocking" ? "blocking" : "warning"}>
-                {f.severity === "blocking" ? m.qc.blocksPrinting : m.qc.headsUp}
+                {f.severity !== "blocking" ? m.qc.headsUp : row.printed === true ? m.qc.blocksMoreLabels : m.qc.blocksPrinting}
               </Chip>{" "}
-              {m.qcInstructions[f.rule_name] ?? f.rule_name}
+              {flagWords(m, f.rule_name, f.severity, row.printed === true).instruction}
               {(f.details || f.detail_taxon_name) && (
                 <>
                   {" "}

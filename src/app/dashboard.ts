@@ -76,6 +76,7 @@ interface RawSampleRow {
   printed_count: unknown;
   printed_at: Date | null;
   settled: boolean;
+  printed: boolean;
   suggested_locality: string | null;
   suggested_basis: LocalityBasis | null;
 }
@@ -135,6 +136,7 @@ export async function loadDashboard(db: Kysely<Database>, personId: number, dete
              coalesce(lp.printing_count, 0) AS printing_count,
              coalesce(lp.printed_count, 0) AS printed_count, lp.printed_at,
              st.sample_id IS NOT NULL AS settled,
+             ps.sample_id IS NOT NULL AS printed,
              -- Offered to adopt (beeline-7i6) only where the locality can
              -- still change and nobody set it: a printed sample's is what its
              -- labels say, and one somebody set stands until they change it.
@@ -347,6 +349,7 @@ export async function loadDashboard(db: Kysely<Database>, personId: number, dete
       pending_count: pending,
       printing_count: printing,
       printed_count: printed,
+      printed: s.printed === true,
       printed_at: s.printed_at === null ? null : new Date(s.printed_at),
       findings: findingsHere,
       locality_suggestion:

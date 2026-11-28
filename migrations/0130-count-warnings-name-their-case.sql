@@ -33,7 +33,7 @@
 --   b. another sample cites the same observation (named by date and number,
 --      the first of them if several; "your" where its primary collector is
 --      this sample's);
---   c. several observations claim the sample (sample_several_observations);
+--   c. several observations claim the sample (as sample_several_observations counts them);
 --   d. a printed sample whose observation now carries another number or a
 --      date outside the sample's dates;
 --   e. staff released the sample (sample_print_release), so its count is theirs.
@@ -48,19 +48,41 @@
 -- that small set, so a page asking about a few samples reads little of the
 -- rest (beeline-poon).
 CREATE OR REPLACE VIEW qc_rule_count_mismatch AS
-WITH m AS (
+WITH m AS NOT MATERIALIZED (
   SELECT s.entity_id AS sample_id, s.inat_observation_id, s.sample_number, s.date_start, s.date_end,
          s.specimen_count,
          trim(f.specimen_count_raw) AS raw,
          try_cast(f.specimen_count_raw AS INTEGER) AS n,
          c.sample_number AS obs_number, c.observed_on AS obs_date,
-         EXISTS (SELECT 1 FROM printed_sample ps WHERE ps.sample_id = s.entity_id) AS printed,
-         EXISTS (SELECT 1 FROM sample_print_release r WHERE r.sample_id = s.entity_id) AS released
+         ps.sample_id IS NOT NULL AS printed,
+         r.sample_id IS NOT NULL AS released
   FROM sample s
   JOIN observation_field f ON f.inat_id = s.inat_observation_id
   LEFT JOIN observation_sample_candidate c ON c.inat_id = s.inat_observation_id
+  LEFT JOIN printed_sample ps ON ps.sample_id = s.entity_id
+  LEFT JOIN sample_print_release r ON r.sample_id = s.entity_id
   WHERE nullif(trim(f.specimen_count_raw), '') IS NOT NULL
     AND try_cast(f.specimen_count_raw AS INTEGER) IS DISTINCT FROM s.specimen_count
+), claims AS (
+  -- The observations that claim each of these samples, counted as sample_claiming_observation (schema/108)
+  -- counts them but asked only of these samples. Joining sample_several_observations here instead made the
+  -- planner build it over every sample (52 ms, for a view that is 8 ms without it), whatever filter the caller
+  -- gave (beeline-n4tb).
+  SELECT sample_id, CAST(count(*) AS INTEGER) AS observations
+  FROM (
+    SELECT m.sample_id, c2.inat_id
+    FROM m
+    JOIN sample_primary_collector pc ON pc.sample_id = m.sample_id
+    JOIN inat_account a ON a.person_id = pc.person_id
+    JOIN observation_sample_candidate c2 ON c2.user_id = a.inat_user_id
+                                        AND c2.sample_number = m.sample_number
+                                        AND c2.observed_on BETWEEN m.date_start AND m.date_end
+    WHERE NOT EXISTS (SELECT 1 FROM sample o WHERE o.inat_observation_id = c2.inat_id AND o.entity_id <> m.sample_id)
+    UNION
+    SELECT m.sample_id, lo.inat_observation_id
+    FROM m JOIN sample_legacy_observation lo ON lo.sample_id = m.sample_id
+  ) claim
+  GROUP BY sample_id HAVING count(*) > 1
 ), cited AS (
   -- The other samples citing the observation: the first by date and number,
   -- and how many.
@@ -124,7 +146,7 @@ SELECT m.sample_id,
        END AS details
 FROM m
 LEFT JOIN cited o ON o.sample_id = m.sample_id AND o.rk = 1
-LEFT JOIN sample_several_observations v ON v.sample_id = m.sample_id;
+LEFT JOIN claims v ON v.sample_id = m.sample_id;
 COMMENT ON VIEW qc_rule_count_mismatch IS 'The observation''s specimen count is not the sample''s. The sample follows the observation (ingest/mint-samples.sql) except where it cannot, so this names which case: the count is zero, negative or not a number; another sample cites the observation; several observations claim the sample; a printed sample''s observation now says another number or date; or staff released the sample. Warning (beeline-n4tb).';
 
 -- Post-print trouble: count fell below the number of specimens already frozen
