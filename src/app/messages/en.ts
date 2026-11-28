@@ -512,6 +512,10 @@ export const en = {
     fixOnInat: "Fix on iNaturalist",
     editSample: "Edit this sample",
     blocksPrinting: "blocks printing",
+    /** A blocking flag on a sample whose labels are already on paper (the chip's text; the panel's is `listings.status.flagSeverityPrinted`). */
+    blocksMoreLabels: "blocks more labels",
+    /** Added to a blocking flag's explanation on such a sample, in the hold form's words (`holdPrinted`). */
+    printedNote: "Its labels are already printed, so this only matters if more labels are printed for it.",
     headsUp: "heads-up",
     /**
      * What the record actually says, where that is a name rather than a
@@ -914,8 +918,8 @@ export const en = {
         non_tracheophyte_host: "host plant",
         duplicate_sample_number: "duplicate number",
         count_mismatch: "specimen count",
-        count_below_printed: "count below labels",
-        within_sample_disagreement: "identifications differ",
+        count_below_printed: "fewer than printed",
+        within_sample_disagreement: "old records differ",
         observation_missing_upstream: "observation gone",
         observation_date_differs: "date differs",
         staff_hold: "held by staff",
@@ -930,6 +934,8 @@ export const en = {
       } as Record<string, string>,
       /** For screen readers and the hover text: colour alone cannot say it. */
       flagSeverity: { blocking: "Blocks printing", warning: "Heads-up" },
+      /** A blocking flag on a sample whose labels are on paper: nothing is waiting to print, so it holds back only more labels. */
+      flagSeverityPrinted: "Blocks more labels",
       flagMore: (count: number) => `+${n(count)} more`,
       /** In a flag's panel: its details, how far over a limit and the like, are on the sample's page. */
       flagSeeSample: "See the sample",    },
@@ -4003,13 +4009,16 @@ export const en = {
     duplicate_sample_number:
       "Each sample must have its own number, and this one appears on more than one of your samples for that date. Renumber all but one of the observations on iNaturalist. Your samples in Beeline will update automatically until their labels are printed.",
     count_mismatch:
-      "The specimen count on iNaturalist does not match this sample. Verify that the observation has a sample number, date, and a count of one or more. Some samples keep their own count: one whose count staff set, and one whose observation is shared with another sample or claimed along with others.",
+      "The number of specimens on the iNaturalist observation isn't this sample's. Beeline normally copies it, but not here, for the reason below.",
     count_below_printed:
-      "The specimen count on iNaturalist is now lower than the number of labels already printed for this sample. No action is needed. Labels not yet on a specimen can be discarded.",
+      // Peter's wording of 2026-11-26 begins "The iNaturalist observation gives fewer specimens than this
+      // sample has labels for", which is false for a sample with no observation (a trap sample whose count
+      // staff set, or a count lowered under a prepared run), so the first sentence says it of the count.
+      "This sample's count is lower than the number of labels printed for it. The labels stay as printed. If some were never used, they can be discarded. If the count is wrong, correct it on the iNaturalist observation; for a sample with no observation, ask staff.",
     observation_date_differs:
       "This sample's date doesn't match its iNaturalist observation. Beeline normally copies the observation's date onto the sample, but couldn't this time. Usually that's because another of your samples has the same number on that day. Its labels won't print until the dates match. If the observation's date is right, ask staff to change the sample's date.",
     within_sample_disagreement:
-      "Historical records merged into this sample had conflicting values for a field. The earliest record's value was retained. Review the listed alternatives and edit the sample if the retained value is incorrect.",
+      "The old Beeline had more than one record for this sample, and they disagreed. Beeline kept the earliest record's value. The others are listed here; tell staff if the kept value is wrong.",
     observation_missing_upstream:
       "iNaturalist no longer returns the observation backing this sample. It may have been deleted, or, if Beeline used to read it through a project, removed from that project or given a different date. Staff will investigate before any further printing for this sample.",
     staff_hold:
@@ -4267,6 +4276,11 @@ export const en = {
         definition:
           "The author who first published a taxonomic name, and the year of publication. Authorship is part of the formal scientific name and is not italicised.",
         example: { rank: "species", scientificName: "Bombus vosnesenskii", authorship: "Radoszkowski, 1862" },
+      },
+      "blocks-more-labels": {
+        term: "Blocks more labels",
+        definition:
+          "A flag on a sample whose labels are already printed. It does not undo them, and nothing is waiting to print; it holds back only labels printed for the sample later, such as for specimens added afterwards.",
       },
       "blocks-printing": {
         term: "Blocks printing",

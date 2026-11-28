@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import type { DuckDBConnection } from "@duckdb/node-api";
-import { createMemoryDb, insertCleanSample, currentSeasonDate, rows } from "./helpers.js";
+import { createMemoryDb, insertCleanSample, currentSeasonDate, CURRENT_SEASON, rows } from "./helpers.js";
 import { canonicalJson } from "../src/sync-inat.js";
 import { promoteObservations } from "../src/promote-observations.js";
 import { refreshObservationFields } from "../src/refresh-observation-fields.js";
@@ -659,8 +659,8 @@ describe("descriptive fields are a fill-only refresh", () => {
     // count because the observation's is not a number would otherwise print
     // that count without a word.
     expect(await rows(conn, `SELECT sample_id, details FROM qc_finding WHERE rule_name = 'count_mismatch' ORDER BY sample_id`)).toEqual([
-      [zeroed, "observation says 0 but sample count is 3"],
-      [junk, "observation says 'lots', which is not a count, but sample count is 3"],
+      [zeroed, "The observation says 0 specimens, but this sample has 3. If that's not right, please put the number back on the observation."],
+      [junk, "The observation's count is 'lots', which isn't a number, but this sample has 3. Please put the number of specimens on the observation."],
     ]);
     // And the labels follow the count: five pending for the unprinted one, and
     // for the printed one only the four places nothing holds.
@@ -735,7 +735,7 @@ describe("descriptive fields are a fill-only refresh", () => {
     await stage(obs(7, { ofvs: ofvs("7", "2") }));
     await promoteObservations(conn);
     expect(await one(`SELECT specimen_count FROM sample WHERE entity_id = ${sampleId}`)).toEqual([2]);
-    expect(await rows(conn, `SELECT details FROM qc_finding WHERE rule_name = 'count_below_printed'`)).toEqual([["3 specimens printed but count is 2"]]);
+    expect(await rows(conn, `SELECT details FROM qc_finding WHERE rule_name = 'count_below_printed'`)).toEqual([["observation: 2 specimens · labels printed: 3"]]);
     expect(await rows(conn, `SELECT 1 FROM pending_print_sample WHERE sample_id = ${sampleId} AND pending_count > 0`)).toEqual([]);
   });
 
@@ -761,7 +761,7 @@ describe("descriptive fields are a fill-only refresh", () => {
     await promoteObservations(conn);
     expect(await rows(conn, `SELECT entity_id, specimen_count FROM sample WHERE entity_id IN (${big}, ${small}) ORDER BY entity_id`)).toEqual([[big, 10], [small, 7]]);
     expect(await rows(conn, `SELECT sample_id, details FROM qc_finding WHERE rule_name = 'count_mismatch'`)).toEqual([
-      [small, "observation says 10 but sample count is 7"],
+      [small, `Your sample 7 of 14 July ${CURRENT_SEASON} also cites this observation, so each keeps its own count. The observation says 10; this sample has 7.`],
     ]);
   });
 

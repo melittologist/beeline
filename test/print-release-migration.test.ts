@@ -63,6 +63,15 @@ async function asBefore(conn: DuckDBConnection): Promise<void> {
     .replace(/\n\s*AND NOT EXISTS \(SELECT 1 FROM sample_print_release r WHERE r\.sample_id = m\.sample_id\)/, "");
   await conn.run(views);
   await conn.run(`COMMENT ON VIEW settled_sample IS 'Samples from a settled season; nothing of theirs is printed.'`);
+  const mismatchComment = (await rows(conn, `SELECT comment FROM duckdb_views() WHERE view_name = 'qc_rule_count_mismatch'`))[0]![0];
+  // qc_rule_count_mismatch (schema/120, beeline-n4tb) reads sample_print_release, which is dropped below; a store of
+  // this age has the rule as it was before, which reads nothing of it (and migration 0130, which restates it, is not
+  // under test here).
+  await conn.run(`CREATE OR REPLACE VIEW qc_rule_count_mismatch AS
+    SELECT s.entity_id AS sample_id, CAST(NULL AS INTEGER) AS specimen_id, 'count_mismatch' AS rule_name, CAST(NULL AS TEXT) AS details
+    FROM sample s JOIN observation_field f ON f.inat_id = s.inat_observation_id
+    WHERE try_cast(f.specimen_count_raw AS INTEGER) IS DISTINCT FROM s.specimen_count`);
+  await conn.run(`COMMENT ON VIEW qc_rule_count_mismatch IS '${String(mismatchComment).replaceAll("'", "''")}'`);
   for (const view of ["sample_awaiting_place", "sample_follows_point", "settled_unreleased_sample", "sample_print_release"]) await conn.run(`DROP VIEW ${view}`);
   for (const table of ["sample_place_stamped", "sample_print_release_event"]) await conn.run(`DROP TABLE ${table}`);
 }

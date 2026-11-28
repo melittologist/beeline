@@ -1176,8 +1176,10 @@ const QC_COUNT_SELECTIONS = [
  * aggregated; asked for afterwards by the page's ids, the union of rules is
  * built again over every sample, the ids not reaching inside it, which cost
  * the same. So only the two chips whose words come from a finding read
- * their rule's own view, for the page's samples (findingWords), and the rest
- * leave their details to the sample page. "rule:severity", comma-separated.
+ * their rule's own view, for the page's samples (findingWords), and
+ * count_mismatch's details, which say why the sample keeps its count, for
+ * the page's samples that carry it; the rest leave their details to the
+ * sample page. "rule:severity", comma-separated.
  */
 const FLAG_LIST = sql<string | null>`string_agg(DISTINCT concat(f.rule_name, ':', r.severity), ',')`.as("flag_list");
 
@@ -1199,17 +1201,25 @@ function parseFlags(list: string | null): ListedFlag[] {
 
 /**
  * The findings whose words make their chip — which fields are missing, and a
- * hold's reason — for one page of samples, each from its rule's own view,
+ * hold's reason — and a count warning's case, for one page of samples, each from its rule's own view,
  * which is cheap where the union is not (about 8 ms for a page of 50).
  */
-async function findingWords(db: Kysely<Database>, sampleIds: number[]) {
+async function findingWords(db: Kysely<Database>, sampleIds: number[], mismatchIds: number[]) {
   if (sampleIds.length === 0) return [];
   const ids = sql.join(sampleIds);
+  // A count warning's explanation ends "for the reason below" (beeline-n4tb), so its details, which name the case,
+  // are read for the samples on the page that carry it, and for no other.
+  const mismatch =
+    mismatchIds.length === 0
+      ? sql``
+      : sql`UNION ALL
+      SELECT sample_id, rule_name, details FROM qc_rule_count_mismatch WHERE sample_id IN (${sql.join(mismatchIds)})`;
   return (
     await sql<{ sample_id: number; rule_name: QcRuleName; details: string | null }>`
       SELECT sample_id, rule_name, details FROM qc_rule_missing_required_field WHERE sample_id IN (${ids})
       UNION ALL
-      SELECT sample_id, rule_name, details FROM qc_rule_staff_hold WHERE sample_id IN (${ids})`.execute(db)
+      SELECT sample_id, rule_name, details FROM qc_rule_staff_hold WHERE sample_id IN (${ids})
+      ${mismatch}`.execute(db)
   ).rows;
 }
 
@@ -1748,7 +1758,13 @@ export async function listSamples(
   const wordsFor = sampleRows.filter((r) => !r.location_withheld).map((r) => r.sample_id);
   const [collectors, words] = await Promise.all([
     collectorsOf(db, ids),
-    opts.withFlagWords === false ? Promise.resolve([]) : findingWords(db, wordsFor),
+    opts.withFlagWords === false
+      ? Promise.resolve([])
+      : findingWords(
+          db,
+          wordsFor,
+          wordsFor.filter((id) => findings.get(Number(id))?.some((x) => x.rule === "count_mismatch")),
+        ),
   ]);
   for (const w of words) {
     const flag = findings.get(Number(w.sample_id))?.find((x) => x.rule === w.rule_name);

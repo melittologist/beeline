@@ -407,16 +407,19 @@ function FlagsCell({
   flags,
   sampleId,
   selected,
+  printed,
 }: {
   m: Messages;
   flags: readonly ListedFlag[];
   sampleId: number;
+  /** Whether a label of the sample is on paper (a blocking flag then blocks only more labels). */
+  printed: boolean;
   /** The kind the listing is filtered to, shown first so it is never among the hidden (CodeRabbit). */
   selected: string;
 }) {
   if (flags.length === 0) return <Chip tone="success">{m.listings.status.clean}</Chip>;
   const ordered = [...flags.filter((f) => f.rule === selected), ...flags.filter((f) => f.rule !== selected)];
-  return <FlagChips m={m} flags={ordered} sampleId={sampleId} />;
+  return <FlagChips m={m} flags={ordered} sampleId={sampleId} printed={printed} />;
 }
 
 function ResultsHeader({
@@ -995,6 +998,7 @@ export function SampleListing(props: ListingProps<SampleRow> & { mayEnterTrapSam
                     flags={page.findings?.get(row.sample_id) ?? []}
                     sampleId={row.sample_id}
                     selected={query.flag}
+                    printed={row.printed}
                   />
                 </td>
                 <td>

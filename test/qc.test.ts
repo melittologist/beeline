@@ -555,7 +555,7 @@ describe("QC findings and printability", () => {
     const id = await insertCleanSample(conn, { specimen_count: "2" });
     await conn.run(`INSERT INTO specimen (sample_id, specimen_number) VALUES (${id}, 1), (${id}, 2), (${id}, 3)`);
     expect(await findings(id)).toEqual([
-      { rule: "count_below_printed", details: "3 specimens printed but count is 2" },
+      { rule: "count_below_printed", details: "count: 2 · labels printed: 3" },
     ]);
     expect(await isPrintable(id)).toBe(true); // severity 'warning'
   });

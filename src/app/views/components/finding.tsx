@@ -17,11 +17,18 @@ import { TaxonName } from "./taxon.js";
  * taxon in its own columns (schema/120) and this renders it through
  * TaxonName, which knows from the rank what to italicise.
  *
+ * Some details are whole sentences written for the reader (beeline-n4tb:
+ * `count_mismatch` says which case applies to the sample), and a sentence set
+ * in a <code> reads as a pasted value, so those rules are set in the body
+ * font.
+ *
  * A staff hold (beeline-plu) breaks it the other way: its detail is a
  * staffer's note, words from a person rather than from the record, so it
  * is set as a quotation.
  */
 const NOTE_RULES: ReadonlySet<string> = new Set(["staff_hold"]);
+/** Rules whose details are sentences, set as plain text. */
+const SENTENCE_RULES: ReadonlySet<string> = new Set(["count_mismatch"]);
 
 export function FindingDetail({
   details,
@@ -49,6 +56,7 @@ export function FindingDetail({
     return taxonLead === undefined ? name : <>{taxonLead} {name}.</>;
   }
   if (details && ruleName !== undefined && NOTE_RULES.has(ruleName)) return <q>{details}</q>;
+  if (details && ruleName !== undefined && SENTENCE_RULES.has(ruleName)) return <>{details}</>;
   if (details) return <code>{details}</code>;
   return <></>;
 }

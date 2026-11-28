@@ -75,7 +75,8 @@ describe("the Flags column", () => {
   it("shows a hold by its reason, cut short, with the whole reason in its panel", async () => {
     const { get } = await setup();
     const page = await get("/samples?scope=all");
-    expect(page).toContain(`Pin is in the river; as…<span class="visually-hidden">: ${s.flagSeverity.blocking}</span>`);
+    // The held sample has a specimen, so its labels are on paper: the hold blocks only more labels (beeline-n4tb).
+    expect(page).toContain(`Pin is in the river; as…<span class="visually-hidden">: ${s.flagSeverityPrinted}</span>`);
     expect(page).toContain("<q>Pin is in the river; asked the collector to move it</q>");
     expect(page).toContain(`${s.flag.locality_format}<span class="visually-hidden">`);
   });

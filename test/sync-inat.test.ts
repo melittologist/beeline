@@ -184,7 +184,7 @@ describe("iNat sync", () => {
       conn,
       `SELECT rule_name, details FROM qc_finding WHERE sample_id = ${sampleId} AND rule_name = 'count_mismatch'`,
     );
-    expect(findings).toEqual([["count_mismatch", "observation says 5 but sample count is 3"]]);
+    expect(findings).toEqual([["count_mismatch", "The observation says 5 specimens, but this sample has 3."]]);
     const printable = await rows(conn, `SELECT 1 FROM printable_sample WHERE sample_id = ${sampleId}`);
     expect(printable).toHaveLength(1); // warning, not blocking
   });

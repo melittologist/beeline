@@ -298,7 +298,7 @@ describe("the pending count says what the freeze will do", () => {
     expect(third).toMatchObject({ labels: 3, samples: 1 });
     expect(await rows(conn, `SELECT specimen_number FROM individuated_specimen ORDER BY 1`)).toEqual([[1], [2], [3], [4], [5]]);
     expect(await count("SELECT count(*) FROM pending_print_sample")).toBe(0);
-    expect(await rows(conn, `SELECT details FROM qc_rule_count_below_printed`)).toEqual([["5 specimens printed but count is 4"]]);
+    expect(await rows(conn, `SELECT details FROM qc_rule_count_below_printed`)).toEqual([["count: 4 · labels printed: 5"]]);
   });
 });
 

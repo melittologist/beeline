@@ -33,6 +33,7 @@ import {
   Field,
   FindingDetail,
   FlagChips,
+  flagWords,
   EmptyState,
   LinkButton,
   Meta,
@@ -830,6 +831,7 @@ export function SampleFlags({
   waivers = [],
   hold = null,
   withheld = false,
+  printed = false,
   staff = null,
 }: {
   m: Messages;
@@ -838,6 +840,8 @@ export function SampleFlags({
   hold?: RecordHold | null;
   /** Where the page withholds the location, a waiver's recorded flag text is withheld too. */
   withheld?: boolean;
+  /** Whether a label of the sample is on paper, which changes what a blocking flag says (beeline-n4tb). */
+  printed?: boolean;
   staff?: StaffQc | null;
 }) {
   const f = m.record.sample.flags;
@@ -854,9 +858,9 @@ export function SampleFlags({
             {findings.map((row) => (
               <li>
                 <Chip tone={row.severity === "blocking" ? "blocking" : "warning"}>
-                  {row.severity === "blocking" ? m.qc.blocksPrinting : m.qc.headsUp}
+                  {row.severity !== "blocking" ? m.qc.headsUp : printed ? m.qc.blocksMoreLabels : m.qc.blocksPrinting}
                 </Chip>{" "}
-                {m.qcInstructions[row.rule_name] ?? row.rule_name}
+                {flagWords(m, row.rule_name, row.severity, printed).instruction}
                 {(row.details || row.detail_taxon_name) && (
                   <>
                     {" "}
@@ -1268,6 +1272,7 @@ export function SamplePage({
           waivers={waivers}
           hold={hold}
           withheld={sample.location_withheld}
+          printed={sample.printed}
           staff={
             admin
               ? { sampleId: sample.sample_id, printed: sample.printed, hasObservation: sample.inat_observation_id !== null }
@@ -1716,7 +1721,7 @@ export function SpecimenPage({
             to say in full, and each chip's panel links there. */}
         <h2 class="heading-with-chips">
           <a href={sampleHref(sample.sample_id)}>{m.record.sample.title(sample.sample_number)}</a>{" "}
-          <FlagChips m={m} flags={asListedFlags(findings.filter((f) => f.specimen_id === null))} sampleId={sample.sample_id} />
+          <FlagChips m={m} flags={asListedFlags(findings.filter((f) => f.specimen_id === null))} sampleId={sample.sample_id} printed={sample.printed} />
         </h2>
         <SampleFacts m={m} sample={sample} personLinks={admin} />
       </Card>
@@ -1728,7 +1733,7 @@ export function SpecimenPage({
           the link to it each carries on the sample page. */}
       {mine.length > 0 && (
         <Card>
-          <SampleFlags m={m} findings={mine} />
+          <SampleFlags m={m} findings={mine} printed={sample.printed} />
         </Card>
       )}
     </>

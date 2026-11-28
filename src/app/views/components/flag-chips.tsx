@@ -9,6 +9,21 @@ const FLAGS_SHOWN = 3;
 const HOLD_CHIP_LENGTH = 24;
 
 /**
+ * What a flag's severity and explanation say. A blocking flag on a sample whose
+ * labels are already printed holds nothing up that is waiting, so it says it
+ * blocks more labels, and that it matters only if more are printed (beeline-n4tb).
+ */
+export function flagWords(m: Messages, rule: string, severity: "blocking" | "warning", printed: boolean) {
+  const s = m.listings.status;
+  const late = severity === "blocking" && printed;
+  const instruction = m.qcInstructions[rule] ?? rule;
+  return {
+    severity: late ? s.flagSeverityPrinted : s.flagSeverity[severity],
+    instruction: late ? `${instruction} ${m.qc.printedNote}` : instruction,
+  };
+}
+
+/**
  * A flag's chip text (beeline-ik0d): the problem in a word or two. A missing
  * field names the field, and a hold uses its reason (Peter, 2026-11-04),
  * since the staffer's words say more than "held by staff".
@@ -42,7 +57,18 @@ function flagName(m: Messages, flag: ListedFlag): string {
  * page lists every flag in full. Draws nothing for no flags: where a clean
  * sample is worth saying, the caller says it.
  */
-export function FlagChips({ m, flags, sampleId }: { m: Messages; flags: readonly ListedFlag[]; sampleId: number }) {
+export function FlagChips({
+  m,
+  flags,
+  sampleId,
+  printed = false,
+}: {
+  m: Messages;
+  flags: readonly ListedFlag[];
+  sampleId: number;
+  /** Whether a label of the sample is on paper, which changes what a blocking flag says. */
+  printed?: boolean;
+}) {
   const s = m.listings.status;
   if (flags.length === 0) return null;
   const more = flags.length - FLAGS_SHOWN;
@@ -50,8 +76,7 @@ export function FlagChips({ m, flags, sampleId }: { m: Messages; flags: readonly
     <span class="flag-chips">
       {flags.slice(0, FLAGS_SHOWN).map((flag) => {
         const name = flagName(m, flag);
-        const severity = s.flagSeverity[flag.severity];
-        const instruction = m.qcInstructions[flag.rule];
+        const { severity, instruction } = flagWords(m, flag.rule, flag.severity, printed);
         return (
           <details class="menu flag-menu">
             <summary class={`chip ${flag.severity}`} title={`${severity}: ${instruction}`}>
