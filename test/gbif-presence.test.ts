@@ -2,13 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { InatClient } from "../src/app/auth.js";
 import { createApp } from "../src/app/server.js";
 import { en } from "../src/app/messages/en.js";
-import { listingHref, parseListingQuery, EMPTY_QUERY } from "../src/app/listings.js";
 import { GBIF_DATASETS, gbifOccurrenceUrl } from "../src/fetch-gbif.js";
 import { createKysely } from "../src/db.js";
 import { createMemoryDb, insertCleanSample, rows, scratchPaths } from "./helpers.js";
 
 /**
- * Which specimens GBIF holds (beeline-t1ua): the filter on the listings and the
+ * Which specimens GBIF holds (beeline-t1ua): the
  * card on the specimen page. The API's field is checked in test/api-read.test.ts.
  */
 
@@ -17,7 +16,6 @@ const unusedInat: InatClient = {
   exchangeCode: () => Promise.reject(new Error("not under test")),
   identity: () => Promise.reject(new Error("not under test")),
 };
-const f = en.listings.filters;
 const c = en.record.specimen.ecdysis;
 const WSU = GBIF_DATASETS.find((d) => d.label.startsWith("WSU"))!.key;
 const OSAC = GBIF_DATASETS.find((d) => d.viaOsac)!.key;
@@ -58,54 +56,6 @@ async function setup() {
 
 const EVERYTHING = ["W-BOTH", "O-OSAC", "T-TWICE", "E-ECDYSIS", "N-NEITHER"];
 const named = (page: string) => EVERYTHING.filter((n) => page.includes(`S${n.replaceAll("-", "")}`) || page.includes(n));
-
-describe("the GBIF filter", () => {
-  it("in GBIF: the specimens with a record, a specimen published twice once", async () => {
-    const { get } = await setup();
-    const page = await get("/specimens?scope=all&gbif=in");
-    expect(named(page)).toEqual(["W-BOTH", "O-OSAC", "T-TWICE"]);
-    expect(page).toContain(`${f.gbif}: ${f.gbifIn}`);
-  });
-
-  it("not in GBIF: every other specimen", async () => {
-    const { get } = await setup();
-    expect(named(await get("/specimens?scope=all&gbif=not"))).toEqual(["E-ECDYSIS", "N-NEITHER"]);
-  });
-
-  it("any, or an unknown value, narrows nothing", async () => {
-    const { get } = await setup();
-    expect(named(await get("/specimens?scope=all"))).toEqual(EVERYTHING);
-    expect(named(await get("/specimens?scope=all&gbif=nonsense"))).toEqual(EVERYTHING);
-  });
-
-  it("offers the choice in the Field number column's menu, in words", async () => {
-    const { get } = await setup();
-    const page = await get("/specimens?scope=all");
-    expect(page).toContain(`name="gbif"`);
-    for (const word of [f.gbifAny, f.gbifIn, f.gbifNot, "In what Beeline last found on GBIF."]) expect(page).toContain(word);
-  });
-
-  it("combines with the Ecdysis filter", async () => {
-    const { get } = await setup();
-    expect(named(await get("/specimens?scope=all&gbif=in&ecdysis=in"))).toEqual(["W-BOTH"]);
-    expect(named(await get("/specimens?scope=all&gbif=not&ecdysis=in"))).toEqual(["E-ECDYSIS"]);
-  });
-
-  it("on samples, finds the samples that have such a specimen", async () => {
-    const { get } = await setup();
-    const page = await get("/samples?scope=all&gbif=in");
-    expect(page).toContain("S-O-OSAC");
-    expect(page).not.toContain("S-N-NEITHER");
-    expect(page).not.toContain("S-E-ECDYSIS");
-  });
-
-  it("survives paging and sorting in the query string", () => {
-    const q = parseListingQuery(new URLSearchParams("scope=all&gbif=in&sort=date&page=3"), { atlasCodes: [] });
-    expect(q.gbif).toBe("in");
-    expect(listingHref("/specimens", q, { page: 4 })).toContain("gbif=in");
-    expect(listingHref("/specimens", EMPTY_QUERY)).not.toContain("gbif");
-  });
-});
 
 describe("the card of where a specimen is published", () => {
   it("links the Ecdysis catalog number and the GBIF record", async () => {

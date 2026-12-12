@@ -19,4 +19,4 @@ Beeline knows which specimens Ecdysis holds from the catalog numbers the nightly
 
 The production code calls `api.gbif.org` with a User-Agent that names only Beeline. Tests never reach the network: `fetchImpl` and `apiBase` are injected, and `test/gbif.test.ts` uses a fake of the search API.
 
-Where it shows: the Published card on the specimen page, the specimen API record's `gbif` list ([One record](one-record.md)), and the GBIF filter on the listings ([Browsing](browsing-scope-filters-sort.md)).
+Where it shows: the Published card on the specimen page, the specimen API record's `gbif` list ([One record](one-record.md)); there is no GBIF filter on the listings (Peter, 2026-12-12).

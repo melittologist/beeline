@@ -282,22 +282,6 @@ function ecdysisPredicate(choice: Exclude<EcdysisFilter, "any">, spec: string, s
       WHERE ep.code IN (${programs}))`;
 }
 
-/**
- * Whether GBIF holds the specimen (beeline-t1ua): "in" is a specimen with a record in specimen_gbif_occurrence,
- * which the weekly gbif job writes, and "not" one without. It means what that job last read, so a specimen GBIF
- * published this week may not show yet. On samples each means the sample has a specimen that is so.
- */
-export type GbifFilter = "any" | "in" | "not";
-export const GBIF_FILTERS = ["any", "in", "not"] as const;
-
-/** The part of a specimen listing's query that asks about GBIF, for the specimen aliased `spec`. */
-function gbifPredicate(choice: Exclude<GbifFilter, "any">, spec: string): RawBuilder<boolean> {
-  const sp = sql.raw(spec);
-  return choice === "in"
-    ? sql<boolean>`EXISTS (SELECT 1 FROM specimen_gbif_occurrence gb WHERE gb.specimen_id = ${sp}.entity_id)`
-    : sql<boolean>`NOT EXISTS (SELECT 1 FROM specimen_gbif_occurrence gb WHERE gb.specimen_id = ${sp}.entity_id)`;
-}
-
 /** How the sample was collected: netted, or the contents of a trap. */
 export type KindFilter = "any" | SampleKind;
 export const KIND_FILTERS = ["any", "net", "trap"] as const;
@@ -832,11 +816,6 @@ const FILTER_FIELDS = {
     const f = m.listings.filters;
     return { label: f.ecdysis, value: { any: "", in: f.ecdysisIn, not: f.ecdysisNot, expected: f.ecdysisExpected }[v] };
   }, { meaning: "Whether Ecdysis holds the specimen: in, not, or expected. expected is a specimen not in Ecdysis that should be: its label is on paper (printed, or imported from before field numbering; a number from a run not yet printed does not count), its program has an Ecdysis collection, it is not marked missing, and Ecdysis already holds a specimen of that program collected in the same year. 'In Ecdysis' means in what Beeline last read from Ecdysis, which for Washington is the Washington Bee Atlas dataset (dataset 44) and not the whole museum collection. On samples: the samples that have such a specimen.", values: ECDYSIS_FILTERS }),
-  /** Whether GBIF holds the specimen (GbifFilter); on samples, a specimen of the sample. */
-  gbif: choiceField<GbifFilter>("gbif", "any", GBIF_FILTERS, (v, m) => {
-    const f = m.listings.filters;
-    return { label: f.gbif, value: { any: "", in: f.gbifIn, not: f.gbifNot }[v] };
-  }, { meaning: "Whether GBIF holds the specimen: in, or not. 'In GBIF' means Beeline's weekly read of GBIF found a record for it: Washington's and British Columbia's by catalog number, Oregon's through the dataset OSAC publishes. On samples: the samples that have such a specimen.", values: GBIF_FILTERS }),
   /** Net or trap; on specimens, the kind of the sample each came from. */
   kind: choiceField<KindFilter>("kind", "any", KIND_FILTERS, (v, m) => ({
     label: m.listings.filters.method,
@@ -2277,7 +2256,6 @@ const SAMPLE_WHERE: WhereTable<SampleCond> = {
   ecdysis: (v) => [
     sql<boolean>`EXISTS (SELECT 1 FROM specimen xsp WHERE xsp.sample_id = s.entity_id AND ${ecdysisPredicate(v as Exclude<EcdysisFilter, "any">, "xsp", "s", "a.code")})`,
   ],
-  gbif: (v) => [sql<boolean>`EXISTS (SELECT 1 FROM specimen gsp WHERE gsp.sample_id = s.entity_id AND ${gbifPredicate(v as Exclude<GbifFilter, "any">, "gsp")})`],
   qc: (v) => [qcPredicate(v)!],
   flag: (v) => [flaggedWith(v as QcRuleName)],
 };
@@ -2289,7 +2267,7 @@ const SAMPLE_WHERE: WhereTable<SampleCond> = {
  */
 const SAMPLE_STEPS: readonly Step[] = [
   "from", "to", "place", "placeKind", "area", "sample", "collector", "member", "q", "taxon", "taxonRank",
-  ["det", "band"], "year", ["det", "state"], "genus", "host", "hostRank", "protectedPlant", "kind", "exact", "labels", "ecdysis", "gbif", "qc", "flag",
+  ["det", "band"], "year", ["det", "state"], "genus", "host", "hostRank", "protectedPlant", "kind", "exact", "labels", "ecdysis", "qc", "flag",
 ];
 checkSteps("samples", SAMPLE_STEPS);
 
@@ -2887,7 +2865,6 @@ const SPECIMEN_WHERE: WhereTable<SpecimenCond> = {
       : sql<boolean>`EXISTS (SELECT 1 FROM specimen_on_paper op WHERE op.specimen_id = sp.entity_id)`,
   ],
   ecdysis: (v) => [ecdysisPredicate(v as Exclude<EcdysisFilter, "any">, "sp", "s", "a.code")],
-  gbif: (v) => [gbifPredicate(v as Exclude<GbifFilter, "any">, "sp")],
   qc: (v) => [qcPredicate(v)!],
   // By the sample's flags, as the severity filter above narrows specimens: a link to /specimens?flag= must not
   // name a filter it does not apply.
@@ -2902,7 +2879,7 @@ const specimenNamedIn =
 
 /** The order /specimens applies its filters in; see {@link SAMPLE_STEPS}. */
 const SPECIMEN_STEPS: readonly Step[] = [
-  "from", "to", "place", "placeKind", "area", "sample", "collector", "member", "q", "taxon", "taxonRank", "det", "genus", "year", "host", "hostRank", "protectedPlant", "kind", "exact", "labels", "ecdysis", "gbif", "qc", "flag",
+  "from", "to", "place", "placeKind", "area", "sample", "collector", "member", "q", "taxon", "taxonRank", "det", "genus", "year", "host", "hostRank", "protectedPlant", "kind", "exact", "labels", "ecdysis", "qc", "flag",
 ];
 checkSteps("specimens", SPECIMEN_STEPS);
 

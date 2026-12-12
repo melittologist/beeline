@@ -1210,7 +1210,7 @@ describe("how much the API lets one person ask of the machine", () => {
 describe("which parameters the listing endpoints take", () => {
   // A filter is offered by the API only when its definition (src/app/listings.ts) carries an `api` text. This
   // list is the whole of what is offered, so a new filter is not exposed to programs without somebody changing it here.
-  const FILTERS_AND_ORDER = ["scope", "q", "from", "to", "place", "collector", "member", "taxon", "host", "host_rank", "protected_plant", "det", "genus_agreement", "year", "labels", "ecdysis", "gbif", "kind", "qc", "flag"];
+  const FILTERS_AND_ORDER = ["scope", "q", "from", "to", "place", "collector", "member", "taxon", "host", "host_rank", "protected_plant", "det", "genus_agreement", "year", "labels", "ecdysis", "kind", "qc", "flag"];
   const LOOKUPS = ["sample_number", "field_number", "catalog_number", "inat_observation_id"];
 
   it("describes exactly these parameters for the samples and specimens listings and their counts", () => {

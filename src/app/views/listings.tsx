@@ -987,25 +987,6 @@ function EcdysisSelect({ m, query }: { m: Messages; query: ListingQuery }) {
   );
 }
 
-/** Whether GBIF holds the specimen (beeline-t1ua); on samples, a specimen of the sample. */
-function GbifSelect({ m, query }: { m: Messages; query: ListingQuery }) {
-  const f = m.listings.filters;
-  return (
-    <SelectField
-      id="gbif"
-      name="gbif"
-      label={f.gbif}
-      value={query.gbif}
-      hint={f.gbifHint}
-      options={[
-        ["any", f.gbifAny],
-        ["in", f.gbifIn],
-        ["not", f.gbifNot],
-      ]}
-    />
-  );
-}
-
 function DetSelect({ m, query }: { m: Messages; query: ListingQuery }) {
   const f = m.listings.filters;
   return (
@@ -1305,7 +1286,7 @@ export function SampleTable(props: {
             ...col,
             label: copy.colSpecimens,
             sort: "specimens",
-            fields: ["taxon", "taxonRank", "det", "labels", "ecdysis", "gbif", "qc", "flag"],
+            fields: ["taxon", "taxonRank", "det", "labels", "ecdysis", "qc", "flag"],
             controls: (
               <>
                 <TaxonFilterField id="taxon" name="taxon" rankName="taxon_rank" label={f.taxon} text={query.taxon} pickedRank={query.taxonRank} hint={f.taxonHint} />
@@ -1322,7 +1303,6 @@ export function SampleTable(props: {
                   ]}
                 />
                 <EcdysisSelect m={m} query={query} />
-                <GbifSelect m={m} query={query} />
                 <SelectField
                   id="qc"
                   name="qc"
@@ -1640,7 +1620,7 @@ export function SpecimenListing(
                   ...col,
                   label: copy.colFieldNumber,
                   sort: "field",
-                  fields: ["labels", "ecdysis", "gbif"],
+                  fields: ["labels", "ecdysis"],
                   controls: (
                     <>
                       <SegmentedField
@@ -1654,7 +1634,6 @@ export function SpecimenListing(
                         ]}
                       />
                       <EcdysisSelect m={m} query={query} />
-                      <GbifSelect m={m} query={query} />
                     </>
                   ),
                 }),

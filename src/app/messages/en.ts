@@ -1031,12 +1031,6 @@ export const en = {
       ecdysisExpected: "Expected in Ecdysis, not there",
       ecdysisHint:
         "In what Beeline last read from Ecdysis. For Washington that is the Washington Bee Atlas dataset, not the whole collection. Expected means it has a printed label, is not marked missing, and Ecdysis already holds bees of its program from the same year.",
-      /** Whether GBIF holds the specimen (beeline-t1ua). */
-      gbif: "GBIF",
-      gbifAny: "Any",
-      gbifIn: "In GBIF",
-      gbifNot: "Not in GBIF",
-      gbifHint: "In what Beeline last found on GBIF. Oregon's come through OSAC.",
       /** The pill of the filter to one sample's specimens (beeline-8jj2.3); its value is the sample's name. */
       sample: "Sample",
       /** The first line of a sample's Specimens cell: its total, linking to those specimens once any has a label on paper. */
