@@ -4058,6 +4058,16 @@ export function createApp({
   // The way back is a path under /specimens, so the field cannot send anyone
   // elsewhere.
   const reprintBack = (raw: string) => (/^\/specimens(\/\d+)?(\?|$)/.test(raw) ? raw : "/specimens");
+  // The result page's link back to the listing leaves the reprint mode
+  // (`act`): the marking is done, so the listing opens as it was before the
+  // admin chose to reprint (Peter, 2026-12-12, beeline-m3qo). The filters stay.
+  const withoutAction = (back: string) => {
+    const [path = "/specimens", query = ""] = back.split("?", 2);
+    const params = new URLSearchParams(query);
+    params.delete("act");
+    const rest = params.toString();
+    return rest === "" ? path : `${path}?${rest}`;
+  };
   const decideReprint = async (c: Context<AppEnv>, form: URLSearchParams | FormData) => {
     if (!c.get("admin")) return c.text("Admins only.", 403);
     const m = c.get("m");
@@ -4148,7 +4158,7 @@ export function createApp({
           m={m}
           result={result}
           notMarked={{ unnumbered: count("unnumbered"), asked: count("asked"), printing: count("printing") }}
-          back={back}
+          back={withoutAction(back)}
           backTo={/^\/specimens\/\d+/.test(back) ? "specimen" : "listing"}
           owner={c.get("session").login}
         />,
