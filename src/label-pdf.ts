@@ -141,17 +141,59 @@ export function fitText(
  * location, coordinates and collector down a column of labels, and measuring
  * each afresh was most of seven seconds on a 5,411-label run.
  */
-type FitCache = Map<string, ReturnType<typeof fitText>>;
+export type FitCache = Map<string, ReturnType<typeof fitText>>;
 
-function drawTextBox(
-  page: PDFPage,
+/** One of the label's six texts, placed: what both back ends draw. */
+export interface LabelTextLayout {
+  box: keyof typeof LABEL_BOXES;
+  text: string;
+  /** After shrink-to-fit. */
+  fontSize: number;
+  /** Where the first line's baseline starts, in points from the label's lower left (plus the origin given). */
+  x: number;
+  y: number;
+  /** Anticlockwise quarter turns of the text, in degrees. */
+  rotation: 0 | 90;
+  /** The gap between lines, which is the font size. */
+  lineHeight: number;
+  maxWidth: number;
+  /** The text as wrapped at `maxWidth`, by pdf-lib's own breakTextIntoLines. */
+  lines: string[];
+}
+
+/** A dark run of DataMatrix modules, as a rectangle in points from the label's lower left. */
+export interface LabelMatrixRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface LabelLayout {
+  texts: LabelTextLayout[];
+  matrix: LabelMatrixRect[];
+}
+
+export type LabelTexts = Pick<LabelRow, "location_text" | "coordinates_text" | "date_text" | "collector_text" | "method_text" | "number_text">;
+
+const TEXT_OF_BOX: Record<keyof typeof LABEL_BOXES, keyof LabelTexts> = {
+  location: "location_text",
+  coordinates: "coordinates_text",
+  date: "date_text",
+  collector: "collector_text",
+  method: "method_text",
+  number: "number_text",
+};
+
+function layoutTextBox(
   font: PDFFont,
+  name: keyof typeof LABEL_BOXES,
   text: string,
   originX: number,
   originY: number,
-  box: TextBox,
   fitCache: FitCache,
-): void {
+): LabelTextLayout {
+  const box = LABEL_BOXES[name];
   let fontSize = box.fontSize;
   let xOffset = box.offset.x;
   let yOffset = box.offset.y;
@@ -169,16 +211,81 @@ function drawTextBox(
       else xOffset = (box.height - textHeight) * -0.5;
     }
   }
-  page.drawText(text, {
+  return {
+    box: name,
+    text,
+    fontSize,
     x: originX + box.x + xOffset,
     y: originY + box.y + box.height + yOffset,
-    font,
-    size: fontSize,
+    rotation: box.rotation,
     lineHeight: fontSize,
-    rotate: degrees(box.rotation),
     maxWidth: box.width,
-  });
+    lines: breakTextIntoLines(text, [" "], box.width, (t) => font.widthOfTextAtSize(t, fontSize)),
+  };
 }
+
+/**
+ * The DataMatrix as one rectangle per run of dark modules in a row. It was a
+ * 1-bit image first, 18 bytes a label, and it came out blurry: PDF viewers
+ * and print drivers smooth a tiny bitmap when they scale it up, whatever the
+ * image's Interpolate flag says (seen on the first sheets anyone looked at,
+ * 2026-09-18). Vector modules are sharp at any zoom and on any printer. Runs
+ * rather than single modules keep it to about forty rectangles a symbol, and
+ * the content stream is compressed, so a 5,000-label run stays small. Each
+ * rectangle is a hair larger than its modules so neighbouring rows leave no
+ * seam for an anti-aliaser to find.
+ */
+function layoutDataMatrix(text: string, originX: number, originY: number): LabelMatrixRect[] {
+  const grid = dataMatrixModules(text);
+  const scale = Math.min(MATRIX_BOX.width / grid.width, MATRIX_BOX.height / grid.height);
+  const left = originX + MATRIX_BOX.x;
+  const bottom = originY + MATRIX_BOX.y;
+  const bleed = 0.01;
+  const rects: LabelMatrixRect[] = [];
+  for (let row = 0; row < grid.height; row++) {
+    const cells = grid.dark[row]!;
+    for (let x = 0; x < grid.width; x++) {
+      if (!cells[x]) continue;
+      let run = 1;
+      while (x + run < grid.width && cells[x + run]) run += 1;
+      // Rows run top to bottom in the grid and PDF's y runs upward.
+      rects.push({
+        x: left + x * scale - bleed,
+        y: bottom + (grid.height - 1 - row) * scale - bleed,
+        width: run * scale + 2 * bleed,
+        height: scale + 2 * bleed,
+      });
+      x += run - 1;
+    }
+  }
+  return rects;
+}
+
+/**
+ * Where everything on one label goes: the font size and wrapped lines of
+ * each of the six texts after shrink-to-fit, their positions and rotation,
+ * and the DataMatrix modules. Computed once and drawn by two back ends, the
+ * PDF one here and the SVG one in label-svg.ts, so the picture on the
+ * specimen page cannot drift from the paper. `origin` is the label's lower
+ * left on the sheet (the PDF's), or zero for a label on its own; the sums
+ * are done in the order the PDF always did them, so a run's bytes do not
+ * change.
+ */
+export function layoutLabel(
+  font: PDFFont,
+  row: LabelTexts,
+  origin: { x: number; y: number } = { x: 0, y: 0 },
+  fitCache: FitCache = new Map(),
+): LabelLayout {
+  const names = Object.keys(LABEL_BOXES) as Array<keyof typeof LABEL_BOXES>;
+  return {
+    texts: names.map((name) => layoutTextBox(font, name, row[TEXT_OF_BOX[name]], origin.x, origin.y, fitCache)),
+    matrix: layoutDataMatrix(row.number_text, origin.x, origin.y),
+  };
+}
+
+/** The label's size in points, for the SVG's view box. */
+export const LABEL_SIZE = { width: LABEL.width, height: LABEL.height } as const;
 
 /**
  * The DataMatrix as bwip-js lays it out — DMRE 8×18, the reference's
@@ -210,42 +317,20 @@ export function dataMatrixModules(text: string): { width: number; height: number
   return { width: pixy, height: pixx, dark };
 }
 
-/**
- * The DataMatrix as filled rectangles, one per run of dark modules in a row,
- * under a single fill. It was a 1-bit image first, 18 bytes a label, and it
- * came out blurry: PDF viewers and print drivers smooth a tiny bitmap when
- * they scale it up, whatever the image's Interpolate flag says (seen on the
- * first sheets anyone looked at, 2026-09-18). Vector modules are sharp at
- * any zoom and on any printer. Runs rather than single modules keep it to
- * about forty rectangles a symbol, and the content stream is compressed, so
- * a 5,000-label run stays small. Each rectangle is a hair larger than its
- * modules so neighbouring rows leave no seam for an anti-aliaser to find.
- */
-function drawDataMatrix(page: PDFPage, text: string, originX: number, originY: number): void {
-  const grid = dataMatrixModules(text);
-  const scale = Math.min(MATRIX_BOX.width / grid.width, MATRIX_BOX.height / grid.height);
-  const left = originX + MATRIX_BOX.x;
-  const bottom = originY + MATRIX_BOX.y;
-  const bleed = 0.01;
-  const ops = [pushGraphicsState(), setFillingGrayscaleColor(0)];
-  for (let row = 0; row < grid.height; row++) {
-    const cells = grid.dark[row]!;
-    for (let x = 0; x < grid.width; x++) {
-      if (!cells[x]) continue;
-      let run = 1;
-      while (x + run < grid.width && cells[x + run]) run += 1;
-      // Rows run top to bottom in the grid and PDF's y runs upward.
-      ops.push(
-        rectangle(
-          left + x * scale - bleed,
-          bottom + (grid.height - 1 - row) * scale - bleed,
-          run * scale + 2 * bleed,
-          scale + 2 * bleed,
-        ),
-      );
-      x += run - 1;
-    }
+function drawLabel(page: PDFPage, font: PDFFont, layout: LabelLayout): void {
+  for (const t of layout.texts) {
+    page.drawText(t.text, {
+      x: t.x,
+      y: t.y,
+      font,
+      size: t.fontSize,
+      lineHeight: t.lineHeight,
+      rotate: degrees(t.rotation),
+      maxWidth: t.maxWidth,
+    });
   }
+  const ops = [pushGraphicsState(), setFillingGrayscaleColor(0)];
+  for (const r of layout.matrix) ops.push(rectangle(r.x, r.y, r.width, r.height));
   ops.push(fill(), popGraphicsState());
   page.pushOperators(...ops);
 }
@@ -280,13 +365,7 @@ export async function renderLabelsPdf(rows: LabelRow[], opts: RenderOptions): Pr
     const page = pages[row.sheet - 1];
     if (!page) throw new Error(`sheet ${row.sheet} has no page`);
     const { x, y } = cellOrigin(row.cell);
-    drawTextBox(page, font, row.location_text, x, y, LABEL_BOXES.location, fitCache);
-    drawTextBox(page, font, row.coordinates_text, x, y, LABEL_BOXES.coordinates, fitCache);
-    drawTextBox(page, font, row.date_text, x, y, LABEL_BOXES.date, fitCache);
-    drawTextBox(page, font, row.collector_text, x, y, LABEL_BOXES.collector, fitCache);
-    drawTextBox(page, font, row.method_text, x, y, LABEL_BOXES.method, fitCache);
-    drawTextBox(page, font, row.number_text, x, y, LABEL_BOXES.number, fitCache);
-    drawDataMatrix(page, row.number_text, x, y);
+    drawLabel(page, font, layoutLabel(font, row, { x, y }, fitCache));
   }
   return doc.save({ useObjectStreams: false, addDefaultPage: false });
 }

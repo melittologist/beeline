@@ -257,7 +257,7 @@ describe("the print-run screens", () => {
       [number],
     ];
     const specimen = await (await app.request(`/specimens/${specimenId}`)).text();
-    expect(specimen).toContain("Labels</h2>");
+    expect(specimen).toContain("Label</h2>");
     expect(specimen).toContain(`href="${runPath}"`);
     expect(specimen).toContain("Mailed");
     expect(specimen).not.toMatch(/<td><\/td>/);
@@ -451,6 +451,8 @@ describe("the print-run screens", () => {
     ];
     const specimen = await (await app.request(`/specimens/${specimenId}`)).text();
     expect(specimen).toContain("Printed by old Beeline");
+    // Never draw what new Beeline would print: people would take it for the label in the drawer.
+    expect(specimen).not.toContain("label-image");
     // A volunteer sees the labels block without a link into the staff tool.
     expect(specimen).not.toContain(`href="/print-runs`);
   });
@@ -471,6 +473,31 @@ describe("reprints (gh-218)", () => {
     )) as [[number]];
     return { ...env, specimenId };
   }
+
+  it("draws the label as printed on the specimen page, and says nothing about printing once it has", async () => {
+    const { app, conn, specimenId } = await printed();
+    const [[numberText]] = (await rows(conn, `SELECT number_text FROM printed_label WHERE specimen_id = ${specimenId}`)) as [[string]];
+    const page = await (await app.request(`/specimens/${specimenId}`)).text();
+    expect(page).toContain("<h2>Label</h2>");
+    expect(page).toContain('class="label-image"');
+    expect(page).toContain('role="img"');
+    expect(page).toContain(`aria-label="The label as printed: `);
+    expect(page).toContain(numberText);
+    expect(page).not.toContain("has not been printed yet");
+  });
+
+  it("draws a prepared label and says it has not printed, and draws none from a canceled run", async () => {
+    const env = await printApp();
+    const prepared = await env.post("/print-runs");
+    const runPath = prepared.headers.get("location")!;
+    const [[specimenId]] = (await rows(env.conn, `SELECT entity_id FROM specimen WHERE sample_id = ${env.ashSample} AND specimen_number = 2`)) as [[number]];
+    const page = await (await env.app.request(`/specimens/${specimenId}`)).text();
+    expect(page).toContain('class="label-image"');
+    expect(page).toContain("This label has not been printed yet.");
+    expect((await env.post(`${runPath}/cancel`, { note: "wrong week" })).status).toBe(302);
+    const canceled = await (await env.app.request(`/specimens/${specimenId}`)).text();
+    expect(canceled).not.toContain("label-image");
+  });
 
   it("asks for one label from the specimen page, which says so to staff and collector alike", async () => {
     const { app, appFor, post, specimenId } = await printed();

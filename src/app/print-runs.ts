@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import type { Database, OutOfDateField, PrintRunState, ReprintReason } from "../model.js";
-import { sha256, type LabelRow } from "../label-pdf.js";
+import { sha256, type LabelRow, type LabelTexts } from "../label-pdf.js";
 import { renderLabelsPdfOffThread } from "../label-pdf-worker.js";
 import { REPRINT_BLOCKER, type ReprintBlocker } from "../print-run.js";
 import { collectorsOf } from "./listings.js";
@@ -509,6 +509,8 @@ export interface SpecimenLabelRow {
   request: ReprintRequestRow | null;
   /** Who the label went to, when that is someone other than the sample's collector (printed_label_recipient); null otherwise. */
   recipient: string | null;
+  /** The six strings as frozen on the label, which a canceled run keeps too (schema/035). Null on a row with no printed_label, which no run produces today. */
+  texts: LabelTexts | null;
 }
 
 /** Who asked for a label again, and why: the reason and note are both optional. */
@@ -551,12 +553,18 @@ export async function specimenLabels(db: Kysely<Database>, specimenId: number): 
       "l.reprint",
       "pl.reprint_request_id as answered_request_id",
       "rcp.display_name as recipient",
+      "pl.location_text",
+      "pl.coordinates_text",
+      "pl.date_text",
+      "pl.collector_text",
+      "pl.method_text",
+      "pl.number_text as printed_number_text",
     ])
     .orderBy("l.prepared_at", "desc")
     .orderBy("l.print_run_id", "desc")
     .execute();
   const requests = rows.some((r) => r.reprint) ? await reprintRequests(db, specimenId, false) : [];
-  return rows.map(({ answered_request_id, ...r }) => {
+  return rows.map(({ answered_request_id, location_text, coordinates_text, date_text, collector_text, method_text, printed_number_text, ...r }) => {
     // A label records the request it answered, which is the one to show. A
     // label printed before it did is matched as it always was: the request
     // is the latest not withdrawn before the run was prepared, pending_reprint's
@@ -573,6 +581,17 @@ export async function specimenLabels(db: Kysely<Database>, specimenId: number): 
       reprint: Boolean(r.reprint),
       request,
       recipient: r.recipient ?? null,
+      texts:
+        location_text === null || location_text === undefined
+          ? null
+          : {
+              location_text,
+              coordinates_text: coordinates_text ?? "",
+              date_text: date_text ?? "",
+              collector_text: collector_text ?? "",
+              method_text: method_text ?? "",
+              number_text: printed_number_text ?? r.number_text,
+            },
     };
   });
 }

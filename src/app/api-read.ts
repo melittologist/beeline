@@ -256,7 +256,7 @@ export const DETERMINATION_PUBLISHED: Publish<DeterminationEvent> = {
 };
 export const LABEL_PUBLISHED: Publish<SpecimenLabelRow> = {
   print_run_id: false, number_text: true, state: true, sheet: true, cell: true, prepared_at: true, printed_at: true,
-  mailed_at: true, canceled_at: true, atlas_abbreviation: true, reprint: true, request: true, recipient: true,
+  mailed_at: true, canceled_at: true, atlas_abbreviation: true, reprint: true, request: true, recipient: true, texts: false,
 };
 export const ADDITIONAL_PUBLISHED: Publish<AdditionalRequestRow> = {
   request_id: true, quantity: true, count_seen: true, through_place: true, state: true, requested_by: true, requested_at: true,

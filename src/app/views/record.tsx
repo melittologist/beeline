@@ -1,3 +1,4 @@
+import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import { liveEndOf } from "../../live-end.js";
 import type { Messages } from "../messages/index.js";
@@ -15,6 +16,7 @@ import {
   type RecordHold,
   type RecordWaiver,
   type SampleDetail,
+  type LabelPicture,
   type SampleSpecimenPage,
   type SpecimenDetail,
 } from "../record.js";
@@ -1712,7 +1714,17 @@ function SpecimenReprintBlock({
  * Only staff can open a run, so only they get the link; a volunteer reads
  * the same rows without it.
  */
-function SpecimenLabels({ m, labels, admin }: { m: Messages; labels: readonly SpecimenLabelRow[]; admin: boolean }) {
+function SpecimenLabels({
+  m,
+  labels,
+  labelPicture,
+  admin,
+}: {
+  m: Messages;
+  labels: readonly SpecimenLabelRow[];
+  labelPicture: LabelPicture | null;
+  admin: boolean;
+}) {
   const c = m.record.specimen.labels;
   const state = m.printRuns.state;
   const when = (at: Date | null) => (at === null ? <Absent label={c.notYet} /> : <>{m.format.day(at)}</>);
@@ -1723,6 +1735,12 @@ function SpecimenLabels({ m, labels, admin }: { m: Messages; labels: readonly Sp
         <Meta block>{c.legacy}</Meta>
       ) : (
         <>
+          {labelPicture !== null && (
+            <figure class="label-figure">
+              {raw(labelPicture.svg)}
+              {!labelPicture.printed && <Meta block>{c.notPrinted}</Meta>}
+            </figure>
+          )}
           <Meta block>{c.intro}</Meta>
           <DataTable
             rows={labels}
@@ -1783,6 +1801,7 @@ export function SpecimenPage({
   events,
   findings,
   labels,
+  labelPicture,
   reprint,
   admin,
 }: {
@@ -1792,6 +1811,8 @@ export function SpecimenPage({
   /** The sample's findings: its own become chips, this specimen's a card. */
   findings: readonly RecordFinding[];
   labels: readonly SpecimenLabelRow[];
+  /** The current label drawn as it printed, or null where there is none to draw (an imported specimen). */
+  labelPicture: LabelPicture | null;
   /** A reprint waiting, and whether staff may ask for one (gh-218). */
   reprint: SpecimenReprint;
   admin: boolean;
@@ -1846,7 +1867,7 @@ export function SpecimenPage({
         )}
       </Card>
       <Card>
-        <SpecimenLabels m={m} labels={labels} admin={admin} />
+        <SpecimenLabels m={m} labels={labels} labelPicture={labelPicture} admin={admin} />
         <SpecimenReprintBlock
           m={m}
           specimenId={specimen.specimen_id}

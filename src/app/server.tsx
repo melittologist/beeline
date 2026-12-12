@@ -296,11 +296,13 @@ import { SampleListing, SpecimenListing } from "./views/listings.js";
 import { READER_KINDS, SUGGESTION_KINDS } from "./suggestions.js";
 import {
   gatherSample,
+  currentLabel,
   gatherSpecimen,
   loadSample,
   parsePage,
   sampleHref,
 } from "./record.js";
+import { labelTextsInOrder, renderLabelSvg } from "../label-svg.js";
 import { SamplePage, SpecimenPage } from "./views/record.js";
 import { CollectorsEditPage, type CollectorsAnswer } from "./views/collectors-edit.js";
 import { mayChangeCollectors, nobodyCanSignIn } from "./sample-collectors.js";
@@ -1550,6 +1552,14 @@ export function createApp({
     const record = await gatherSpecimen({ db, changesPath: samplePaths.log }, Number(c.req.param("id")), c.get("acting").personId, readerOf(c));
     if (record === null) return errorResponse(c, "notFound");
     const { specimen, events, findings, labels, reprint } = record;
+    const current = currentLabel(labels);
+    const labelPicture =
+      current?.texts == null
+        ? null
+        : {
+            svg: await renderLabelSvg(current.texts, m.record.specimen.labels.picture(labelTextsInOrder(current.texts))),
+            printed: current.printed_at !== null,
+          };
     const title =
       specimen.field_number === null
         ? m.record.specimen.titleUnnumbered(specimen.specimen_number, specimen.sample.sample_number)
@@ -1559,7 +1569,7 @@ export function createApp({
         c,
         title,
         <SpecimenPage m={m} specimen={specimen} events={events} findings={findings}
-          labels={labels} reprint={reprint} admin={c.get("admin")} />,
+          labels={labels} labelPicture={labelPicture} reprint={reprint} admin={c.get("admin")} />,
       ),
     );
   });
