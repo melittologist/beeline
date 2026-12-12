@@ -1,16 +1,16 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { refreshGbif, buildJobs } from "../src/app/jobs/registry.js";
 import {
   GBIF_DATASETS,
   GbifInconsistent,
   NUMBERS_PER_REQUEST,
   PAGE,
+  SLICE_MAX,
   eventDays,
   fetchByCatalogNumbers,
   fetchDataset,
   isViaOsac,
-  lastChangedCrawl,
   toRecord,
   type GbifDataset,
   type GbifRecord,
@@ -31,31 +31,45 @@ const OSAC = GBIF_DATASETS.find((d) => d.key.startsWith("1fa69ff3"))!;
 
 type Raw = Record<string, unknown>;
 
-/** A fake of the GBIF API over some datasets' raw records, which records every address it was asked for. */
-function fakeGbif(data: Record<string, Raw[]>, extra: { crawls?: Record<string, Raw[]> } = {}) {
+/**
+ * A fake of the GBIF API over some datasets' raw records. It answers the occurrence search with the filters Beeline
+ * uses (datasetKey, catalogNumber, year, month, an eventDate range), counts, pages and the year and month facets, and
+ * records every address it was asked for and the largest offset, which a read must keep under GBIF's window.
+ */
+function fakeGbif(data: Record<string, Raw[]>) {
   const asked: Array<{ url: string; agent: string | null }> = [];
+  let maxOffset = 0;
+  const day = (r: Raw) => (typeof r.year === "number" ? `${r.year}-${String(r.month).padStart(2, "0")}-${String(r.day).padStart(2, "0")}` : null);
   const impl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     asked.push({ url: String(input), agent: new Headers(init?.headers).get("user-agent") });
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
-    const process = /\/dataset\/([^/]+)\/process$/.exec(url.pathname);
-    if (process) return json({ results: extra.crawls?.[process[1]!] ?? [] });
-    if (url.pathname.endsWith("/occurrence/search")) {
-      const key = url.searchParams.get("datasetKey")!;
-      const numbers = url.searchParams.getAll("catalogNumber").map((n) => n.toLowerCase());
-      const limit = Number(url.searchParams.get("limit"));
-      const offset = Number(url.searchParams.get("offset"));
-      const all = (data[key] ?? []).filter((r) => numbers.length === 0 || numbers.includes(String(r.catalogNumber).toLowerCase()));
-      return json({ offset, limit, endOfRecords: offset + limit >= all.length, count: all.length, results: all.slice(offset, offset + limit) });
-    }
-    return json({}, 404);
+    if (!url.pathname.endsWith("/occurrence/search")) return json({}, 404);
+    const q = url.searchParams;
+    const numbers = q.getAll("catalogNumber").map((n) => n.toLowerCase());
+    const range = q.get("eventDate")?.split(",");
+    const all = (data[q.get("datasetKey")!] ?? []).filter(
+      (r) =>
+        (numbers.length === 0 || numbers.includes(String(r.catalogNumber).toLowerCase())) &&
+        (q.get("year") === null || String(r.year) === q.get("year")) &&
+        (q.get("month") === null || String(r.month) === q.get("month")) &&
+        (range === undefined || (day(r) !== null && day(r)! >= range[0]! && day(r)! <= range[1]!)),
+    );
+    const limit = Number(q.get("limit"));
+    const offset = Number(q.get("offset") ?? 0);
+    maxOffset = Math.max(maxOffset, offset);
+    const facet = q.get("facet");
+    const tally = new Map<string, number>();
+    if (facet) for (const r of all) if (r[facet] !== undefined) tally.set(String(r[facet]), (tally.get(String(r[facet])) ?? 0) + 1);
+    const facets = facet ? [{ field: facet.toUpperCase(), counts: [...tally].map(([name, count]) => ({ name, count })) }] : [];
+    return json({ offset, limit, endOfRecords: offset + limit >= all.length, count: all.length, results: all.slice(offset, offset + limit), facets });
   }) as typeof fetch;
-  return { fetchImpl: impl, asked };
+  return { fetchImpl: impl, asked, maxOffset: () => maxOffset };
 }
 
 const quick = { requestDelayMs: 0, sleep: async () => {} };
 
-const raw = (gbifID: number, more: Raw = {}): Raw => ({
+const raw = (gbifID: number, more: Raw = {}): Raw => ({ year: 2025, month: 5, day: 2,
   key: gbifID,
   gbifID: String(gbifID),
   occurrenceID: `occ-${gbifID}`,
@@ -112,7 +126,80 @@ describe("reading GBIF's answers", () => {
     expect(PAGE).toBe(300);
     expect(records).toHaveLength(650);
     expect(requests).toBe(3);
-    expect(asked.map((a) => new URL(a.url).searchParams.get("offset"))).toEqual(["0", "300", "600"]);
+    const pages = asked.filter((a) => new URL(a.url).searchParams.get("limit") === "300");
+    expect(pages.map((a) => new URL(a.url).searchParams.get("offset"))).toEqual(["0", "300", "600"]);
+  });
+
+  /** n records in one month of a year, numbered from `from`. */
+  const inMonth = (from: number, n: number, year: number, month: number, day = 1) =>
+    Array.from({ length: n }, (_, i) => raw(from + i, { year, month, day, fieldNumber: String(from + i) }));
+
+  test("a year over the slice limit is read by month, and no page starts at or past GBIF's window", async () => {
+    const data = [...inMonth(1, 4000, 2019, 5), ...inMonth(10_001, 3000, 2019, 6), ...inMonth(20_001, 2500, 2019, 7), ...inMonth(30_001, 10, 2020, 4)];
+    const g = fakeGbif({ [OSAC.key]: data });
+    const { records } = await fetchDataset(OSAC.key, { ...quick, fetchImpl: g.fetchImpl });
+    expect(records).toHaveLength(9_510);
+    expect(SLICE_MAX).toBe(9_000);
+    const queries = g.asked.map((a) => new URL(a.url).searchParams);
+    expect(queries.some((q) => q.get("year") === "2019" && q.get("month") === "6" && q.get("limit") === "300")).toBe(true);
+    expect(queries.some((q) => q.get("year") === "2020" && q.get("month") === null && q.get("limit") === "300")).toBe(true);
+    expect(queries.some((q) => q.get("year") === "2019" && q.get("month") === null && q.get("limit") === "300")).toBe(false);
+    expect(g.maxOffset()).toBeLessThan(10_000);
+  });
+
+  test("a month over the limit is read by day, the days adding up to the month", async () => {
+    const data = [...inMonth(1, 4600, 2019, 7, 4), ...inMonth(10_001, 4600, 2019, 7, 5)];
+    const g = fakeGbif({ [OSAC.key]: data });
+    const { records } = await fetchDataset(OSAC.key, { ...quick, fetchImpl: g.fetchImpl });
+    expect(records).toHaveLength(9_200);
+    expect(g.asked.map((a) => new URL(a.url).searchParams.get("eventDate")).filter(Boolean)).toContain("2019-07-04,2019-07-04");
+    expect(g.maxOffset()).toBeLessThan(10_000);
+  });
+
+  test("a dataset whose slices do not add up to its count is refused, saying why", async () => {
+    // Two records with no year are in no year's slice.
+    const noYear = [raw(900, { fieldNumber: "a" }), raw(901, { fieldNumber: "b" })].map((r) => ({ ...r, year: undefined, month: undefined, day: undefined }));
+    const g = fakeGbif({ [OSAC.key]: [...inMonth(1, 5, 2019, 5), ...noYear] });
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: g.fetchImpl })).rejects.toThrow(/year counts add up to 5 of 7 records, so some have no year/);
+  });
+
+  test("a year whose months do not add up to it is refused", async () => {
+    const noMonth = Array.from({ length: 5 }, (_, i) => ({ ...raw(800 + i, { year: 2019 }), month: undefined, day: undefined }));
+    const g = fakeGbif({ [OSAC.key]: [...inMonth(1, 9_000, 2019, 5), ...noMonth] });
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: g.fetchImpl })).rejects.toThrow(/month counts add up/);
+  });
+
+  test("a thrown request (a reset connection, a timeout) is waited out and asked again, unless the run was stopped", async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const ok = { count: 0, endOfRecords: true, results: [], facets: [{ field: "YEAR", counts: [] }] };
+    const flaky = (async () => {
+      if (++calls <= 2) throw new TypeError("fetch failed");
+      return new Response(JSON.stringify(ok), { status: 200 });
+    }) as typeof fetch;
+    await fetchDataset(OSAC.key, { fetchImpl: flaky, requestDelayMs: 0, sleep: async (ms) => void waits.push(ms) });
+    expect(calls).toBe(3);
+    expect(waits).toEqual([2000, 4000]);
+    // Out of attempts: the last error is the one thrown.
+    calls = -10;
+    await expect(fetchDataset(OSAC.key, { fetchImpl: flaky, attempts: 2, ...quick })).rejects.toThrow(/fetch failed/);
+    // Stopped: not tried again.
+    const stop = new AbortController();
+    let after = 0;
+    const stopped = (async () => (after++, stop.abort(new Error("shutting down")), Promise.reject(new TypeError("aborted")))) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { fetchImpl: stopped, signal: stop.signal, ...quick })).rejects.toThrow(/shutting down/);
+    expect(after).toBe(1);
+  });
+
+  test("a back-off or courtesy delay that ends normally leaves no listener on the run's signal", async () => {
+    const stop = new AbortController();
+    const add = vi.spyOn(stop.signal, "addEventListener");
+    const remove = vi.spyOn(stop.signal, "removeEventListener");
+    const { fetchImpl } = fakeGbif({ [OSAC.key]: [raw(1)] });
+    await fetchDataset(OSAC.key, { fetchImpl, requestDelayMs: 1, signal: stop.signal });
+    const added = add.mock.calls.filter((c) => c[0] === "abort").length;
+    expect(added).toBeGreaterThan(0);
+    expect(remove.mock.calls.filter((c) => c[0] === "abort")).toHaveLength(added);
   });
 
   test("a 429 is waited out, by the time GBIF names, and then asked again", async () => {
@@ -139,36 +226,22 @@ describe("reading GBIF's answers", () => {
     // Counts 5, returns 4 and says it is done.
     const fetchImpl = (async () =>
       new Response(JSON.stringify({ count: 5, endOfRecords: true, results: [1, 2, 3, 4].map((i) => raw(i)) }), { status: 200 })) as typeof fetch;
-    await expect(fetchDataset(OSAC.key, { fetchImpl, ...quick })).rejects.toBeInstanceOf(GbifInconsistent);
+    await expect(fetchByCatalogNumbers(WSU.key, ["WSDA_1"], { fetchImpl, ...quick })).rejects.toBeInstanceOf(GbifInconsistent);
   });
 
-  test("a count that moves between the first page and the last is refused", async () => {
+  test("a count that moves partway through a slice is refused, even one that moves and moves back", async () => {
     let page = 0;
-    const fetchImpl = (async () => {
-      page++;
-      const results = Array.from({ length: PAGE }, (_, i) => raw(page * 1000 + i));
-      return new Response(JSON.stringify({ count: page === 1 ? PAGE * 2 : PAGE * 2 + 40, endOfRecords: page === 2, results }), { status: 200 });
+    const counts = [PAGE * 3, PAGE * 3 + 40, PAGE * 3];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("facet") === "year") {
+        return new Response(JSON.stringify({ count: PAGE * 3, endOfRecords: false, results: [], facets: [{ field: "YEAR", counts: [{ name: "2019", count: PAGE * 3 }] }] }), { status: 200 });
+      }
+      const n = page++;
+      const results = Array.from({ length: PAGE }, (_, i) => raw(n * 1000 + i));
+      return new Response(JSON.stringify({ count: counts[n], endOfRecords: n === 2, results }), { status: 200 });
     }) as typeof fetch;
-    await expect(fetchDataset(OSAC.key, { fetchImpl, ...quick })).rejects.toThrow(/counted/);
-  });
-
-  test("the last crawl that changed something is the newest NORMAL one that finished", async () => {
-    const crawl = (finishReason: string, finishedCrawling: string, processStateOccurrence = "FINISHED") => ({ finishReason, finishedCrawling, processStateOccurrence });
-    const { fetchImpl } = fakeGbif(
-      {},
-      {
-        crawls: {
-          [OSAC.key]: [
-            crawl("NOT_MODIFIED", "2026-12-10T02:05:34.058+00:00"),
-            crawl("NORMAL", "2026-12-09T00:00:00.000+00:00", "RUNNING"),
-            crawl("NORMAL", "2026-11-05T01:32:17.000+00:00"),
-          ],
-          [WSU.key]: [crawl("NOT_MODIFIED", "2026-12-10T02:05:34.058+00:00")],
-        },
-      },
-    );
-    expect((await lastChangedCrawl(OSAC.key, { fetchImpl, ...quick }))?.toISOString()).toBe("2026-11-05T01:32:17.000Z");
-    expect(await lastChangedCrawl(WSU.key, { fetchImpl, ...quick })).toBeNull();
+    await expect(fetchDataset(OSAC.key, { fetchImpl, ...quick })).rejects.toThrow(/counted 900 on the first page and 940 at offset 300/);
   });
 
   test("Oregon's records come through OSAC and the others do not", () => {
@@ -196,10 +269,16 @@ const rec = (gbifId: number, more: Partial<GbifRecord> = {}): GbifRecord => ({
 });
 
 /** A specimen of its own sample, in Ecdysis under the catalog number where one is given. */
-async function specimen(opts: { field?: string | null; catalog?: string; recordId?: string | null; year?: number; collector?: string } = {}): Promise<number> {
+async function specimen(opts: { field?: string | null; catalog?: string; recordId?: string | null; year?: number; collector?: number; from?: string; to?: string } = {}): Promise<number> {
   const year = opts.year ?? CURRENT_SEASON;
   const day = `DATE '${year}-07-14'`;
-  const sample = await insertCleanSample(conn, { sample_number: `'S${Math.random()}'`, specimen_count: "1", date_start: day, date_end: day });
+  const sample = await insertCleanSample(conn, {
+    sample_number: `'S${Math.random()}'`,
+    specimen_count: "1",
+    date_start: opts.from ? `DATE '${opts.from}'` : day,
+    date_end: opts.to ? `DATE '${opts.to}'` : day,
+    ...(opts.collector === undefined ? {} : { collector_id: String(opts.collector) }),
+  });
   const [[id]] = (await rows(
     conn,
     `INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${sample}, 1, ${opts.field === undefined || opts.field === null ? "NULL" : `'${opts.field}'`}) RETURNING entity_id`,
@@ -294,7 +373,6 @@ describe("tying Oregon's records to specimens by field number", () => {
 
   test("each doubt holds a record, the first one that applies being its reason", async () => {
     await specimen({ field: "26000010" }); // for the collector and the date to disagree about
-    await specimen({ field: "26000011" });
     await specimen({ field: "26000012" });
     await specimen({ field: "26000013" });
     await specimen({ field: "26000014" });
@@ -303,29 +381,93 @@ describe("tying Oregon's records to specimens by field number", () => {
       rec(81), // no field number
       good(82, "26000099"), // no specimen has it
       good(83, "26000014"), // several do
-      good(84, "26000011", { occurrenceId: "a" }), // the number is on two records
-      good(85, "26000011", { occurrenceId: "b" }),
       good(86, "26000012", { recordedBy: null }), // no collector
       good(87, "26000013", { eventStart: null, eventEnd: null }), // no whole day
       good(88, "26000010", { recordedBy: "Zed Stranger" }), // somebody else
-      good(89, "26000010", { eventStart: `${SETTLED_SEASON}-06-01`, eventEnd: `${SETTLED_SEASON}-06-01` }), // another year (also repeats 88's number)
+      good(89, "26000010", { eventStart: `${SETTLED_SEASON}-06-01`, eventEnd: `${SETTLED_SEASON}-06-01` }), // another year
     ]);
-    expect(r.held).toEqual({ no_number: 1, no_specimen: 1, ambiguous_number: 1, repeated_number: 4, number_unconfirmed: 2 });
+    expect(r.held).toEqual({ no_number: 1, no_specimen: 1, ambiguous_number: 1, number_unconfirmed: 2, collector_disagrees: 1, date_disagrees: 1 });
     expect(r.kept).toBe(0);
   });
 
-  test("a collector or a day the sample does not have holds the record, and a range inside the sample's days does not", async () => {
-    await specimen({ field: "26000020" });
-    await specimen({ field: "26000021" });
-    await specimen({ field: "26000022" });
-    const r = await load(OSAC, [
-      good(91, "26000020", { recordedBy: "Zed Stranger" }),
-      good(92, "26000021", { eventStart: `${SETTLED_SEASON}-06-01`, eventEnd: `${SETTLED_SEASON}-06-01` }),
-      // OSAC joins collectors with a pipe: one of them is the sample's.
-      good(93, "26000022", { recordedBy: "Zed Stranger | A. Collector" }),
+  test("a specimen OSAC publishes twice gets a row for each record that passes the checks: presence, not determinations", async () => {
+    const id = await specimen({ field: "26000011" });
+    const r = await load(OSAC, [good(84, "26000011", { occurrenceId: "a" }), good(85, "26000011", { occurrenceId: "b" }), good(86, "26000011", { recordedBy: "Zed Stranger" })]);
+    expect(r.held).toEqual({ collector_disagrees: 1 });
+    expect(await stored(OSAC.key)).toEqual([
+      [84, id, "a", "26000011"],
+      [85, id, "b", "26000011"],
     ]);
-    expect(r.held).toEqual({ collector_disagrees: 1, date_disagrees: 1 });
-    expect(r.kept).toBe(1);
+  });
+
+  test("a range of days inside the sample's is taken, and one that overhangs either end is held", async () => {
+    const y = CURRENT_SEASON;
+    await specimen({ field: "26000050", from: `${y}-07-10`, to: `${y}-07-20` });
+    await specimen({ field: "26000051", from: `${y}-07-10`, to: `${y}-07-20` });
+    await specimen({ field: "26000052", from: `${y}-07-10`, to: `${y}-07-20` });
+    await specimen({ field: "26000053", from: `${y}-07-10`, to: `${y}-07-20` });
+    const r = await load(OSAC, [
+      good(1, "26000050", { eventStart: `${y}-07-12`, eventEnd: `${y}-07-15` }), // inside
+      good(2, "26000051", { eventStart: `${y}-07-10`, eventEnd: `${y}-07-20` }), // exactly the sample's
+      good(3, "26000052", { eventStart: `${y}-07-18`, eventEnd: `${y}-07-25` }), // overhangs the end
+      good(4, "26000053", { eventStart: `${y}-07-05`, eventEnd: `${y}-07-12` }), // overhangs the start
+    ]);
+    expect(r.kept).toBe(2);
+    expect(r.held).toEqual({ date_disagrees: 2 });
+  });
+
+  describe("the collector check, as the removed OSAC loader made it", () => {
+    // Ported from `git show 82d2c1ed:test/load-archive.test.ts`, with the person added for each case.
+    const person = async (display: string, given: string | null, family: string | null) =>
+      Number(
+        ((await rows(
+          conn,
+          `INSERT INTO person (display_name, given_name, family_name) VALUES ('${display.replaceAll("'", "''")}', ${given === null ? "NULL" : `'${given.replaceAll("'", "''")}'`}, ${family === null ? "NULL" : `'${family.replaceAll("'", "''")}'`}) RETURNING entity_id`,
+        )) as [[number]])[0][0],
+      );
+    /** Whether a record by `recordedBy` is taken as the collection of a sample by `collector`. */
+    const takes = async (collector: number, recordedBy: string) => {
+      const field = `2699${Math.floor(Math.random() * 1e6)}`;
+      await specimen({ field, collector });
+      return (await load(OSAC, [good(Math.floor(Math.random() * 1e9) + 1, field, { recordedBy })], { dryRun: true })).kept === 1;
+    };
+
+    test("a given name must agree, in its first three letters or its initial; the family name alone and a pipe or a semicolon are read", async () => {
+      const ada = await person("Ada Collector", "Ada", "Collector");
+      expect(await takes(ada, "Ada Collector")).toBe(true);
+      expect(await takes(ada, "Someone Else | Ada Collector")).toBe(true);
+      expect(await takes(ada, "A. Collector")).toBe(true); // a bare initial that matches
+      expect(await takes(ada, "Someone Else; Adaline Collector")).toBe(true); // a short form, after a semicolon
+      expect(await takes(ada, "Collector")).toBe(true); // the family name alone
+      expect(await takes(ada, "Bea Collector")).toBe(false); // same family name, another given name
+      expect(await takes(ada, "Amy Collector")).toBe(false); // the same first letter confirms nothing
+      expect(await takes(ada, "Someone Else")).toBe(false);
+    });
+
+    test("John Smith does not confirm a sample of Jane Smith's", async () => {
+      const jane = await person("Jane Smith", "Jane", "Smith");
+      expect(await takes(jane, "Jane Smith")).toBe(true);
+      expect(await takes(jane, "John Smith")).toBe(false);
+      expect(await takes(jane, "Jan Smith")).toBe(true); // three letters agree
+    });
+
+    test("punctuation does not matter: O'Loughlin and OLoughlin are one", async () => {
+      const pat = await person("Pat O'Loughlin", "Pat", "O'Loughlin");
+      expect(await takes(pat, "Pat OLoughlin")).toBe(true);
+      expect(await takes(pat, "Pat O'Loughlin")).toBe(true);
+    });
+
+    test("an accented letter is kept, not dropped (the removed loader folded to A-Z only)", async () => {
+      const jose = await person("José Peña", "José", "Peña");
+      expect(await takes(jose, "José Peña")).toBe(true);
+      // Dropping accents would have turned both into "jos Pea" and "jose pena" alike; these are different names.
+      expect(await takes(jose, "Jose Pena")).toBe(false);
+    });
+
+    test("two names that fold to nothing are not the same name", async () => {
+      const odd = await person("???", null, null);
+      expect(await takes(odd, "!!!")).toBe(false);
+    });
   });
 
   test("it is not scoped to Oregon's program: a specimen of any program takes the record", async () => {
@@ -376,6 +518,55 @@ describe("the guard against deleting what a bad answer would delete", () => {
     const r = await load(WSU, records.slice(0, 100 - LOST_ALLOWANCE));
     expect(r).toMatchObject({ removed: LOST_ALLOWANCE, refused: null });
     expect(await stored(WSU.key)).toHaveLength(100 - LOST_ALLOWANCE);
+  });
+
+  test("numbers that move to other specimens count as losses: 21 specimens left with no row is refused though no record went", async () => {
+    const records = await hundred();
+    const before = await stored(WSU.key);
+    // Every record still exists, but the first 21 now name the number (and recordID) of the specimen 21 places on.
+    const moved = records.map((x, i) => (i < 21 ? { ...x, catalogNumber: `WSDA_${i + 21}`, occurrenceId: `u${i + 21}` } : x));
+    const r = await load(WSU, moved);
+    expect(r).toMatchObject({ removed: 0, refusedKind: "loss" });
+    expect(r.refused).toMatch(/21 specimens would be left/);
+    expect(await stored(WSU.key)).toEqual(before);
+  });
+
+  test("a refused loss is let through by acceptLoss, and only that", async () => {
+    const records = await hundred();
+    const short = records.slice(0, 100 - (LOST_ALLOWANCE + 1));
+    expect((await load(WSU, short, { acceptLoss: true }))).toMatchObject({ refused: null, removed: LOST_ALLOWANCE + 1 });
+    expect(await stored(WSU.key)).toHaveLength(100 - (LOST_ALLOWANCE + 1));
+  });
+
+  test("a refused run and a dry run write nothing, in either table", async () => {
+    const records = await hundred();
+    const snapshot = () => rows(conn, `SELECT CAST(gbif_id AS DOUBLE), specimen_id, occurrence_id, matched_value, CAST(first_seen_at AS VARCHAR) FROM specimen_gbif_occurrence ORDER BY 1`);
+    const before = await snapshot();
+    const dry = await load(WSU, records.slice(0, 50).map((x) => ({ ...x, gbifId: x.gbifId + 1_000_000 })), { dryRun: true, acceptLoss: true });
+    expect(dry).toMatchObject({ added: 50, removed: 100 });
+    expect(await snapshot()).toEqual(before);
+    expect((await load(WSU, records.slice(0, 10))).refused).not.toBeNull();
+    expect(await snapshot()).toEqual(before);
+  });
+
+  test("temporary tables are dropped when a load ends", async () => {
+    await specimen({ catalog: "WSDA_1", recordId: "u" });
+    await load(WSU, [rec(1, { catalogNumber: "WSDA_1", occurrenceId: "u" })]);
+    expect(await rows(conn, `SELECT count(*) FROM duckdb_tables() WHERE temporary AND table_name LIKE 'gb\\_%' ESCAPE '\\'`)).toEqual([[0n]]);
+  });
+
+  test("numbers that changed while GBIF was being read refuse the dataset, and acceptLoss does not let that through", async () => {
+    await specimen({ catalog: "WSDA_1", recordId: "u" });
+    const asked = ["WSDA_1"];
+    // The Ecdysis load numbers another specimen after the numbers were read and before the load.
+    await specimen({ catalog: "WSDA_2", recordId: "w" });
+    const records = [rec(1, { catalogNumber: "WSDA_1", occurrenceId: "u" }), rec(2, { catalogNumber: "WSDA_2", occurrenceId: "w" })];
+    const r = await load(WSU, records, { askedNumbers: asked, acceptLoss: true });
+    expect(r).toMatchObject({ refusedKind: "changed" });
+    expect(r.refused).toMatch(/changed while GBIF was being read/);
+    expect(await stored(WSU.key)).toEqual([]);
+    // The same numbers, differing only in case, are the same numbers.
+    expect((await load(WSU, records, { askedNumbers: ["wsda_1", "WSDA_2"] })).refused).toBeNull();
   });
 
   test("an empty answer is refused even where few specimens had a row", async () => {
@@ -432,57 +623,47 @@ describe("the guard against deleting what a bad answer would delete", () => {
   });
 });
 
-describe("reading the datasets, and skipping one GBIF has not crawled again", () => {
-  const crawl = (finishedCrawling: string) => ({ finishReason: "NORMAL", processStateOccurrence: "FINISHED", finishedCrawling });
-
-  test("a second read finds the crawl unchanged and the specimens as many, and asks for no records", async () => {
+describe("reading the datasets", () => {
+  test("every run reads every dataset: a second read asks for the records again", async () => {
     await specimen({ catalog: "WSDA_1", recordId: "u" });
-    const { fetchImpl, asked } = fakeGbif(
-      { [WSU.key]: [raw(1, { catalogNumber: "WSDA_1", occurrenceID: "u" })] },
-      { crawls: { [WSU.key]: [crawl("2026-12-02T15:49:08.000+00:00")] } },
-    );
+    const { fetchImpl, asked } = fakeGbif({ [WSU.key]: [raw(1, { catalogNumber: "WSDA_1", occurrenceID: "u" })] });
     const opts = { ...quick, fetchImpl, datasets: [WSU] };
-    const [first] = await readGbif(conn, opts);
-    expect(first).toMatchObject({ kind: "read" });
+    expect((await readGbif(conn, opts))[0]).toMatchObject({ kind: "read" });
+    const first = asked.length;
+    expect((await readGbif(conn, opts))[0]).toMatchObject({ kind: "read" });
+    expect(asked.length).toBe(first * 2);
     expect(await stored(WSU.key)).toHaveLength(1);
-    const askedBefore = asked.length;
-    const [second] = await readGbif(conn, opts);
-    expect(second).toMatchObject({ kind: "skipped" });
-    // Only the registry was asked.
-    expect(asked.slice(askedBefore).every((a) => a.url.includes("/process"))).toBe(true);
   });
 
-  test("a newer crawl, a different number of specimens, or force reads it again", async () => {
-    await specimen({ catalog: "WSDA_1", recordId: "u" });
-    const data = { [WSU.key]: [raw(1, { catalogNumber: "WSDA_1", occurrenceID: "u" })] };
-    const crawls = { [WSU.key]: [crawl("2026-12-02T15:49:08.000+00:00")] };
-    const g = fakeGbif(data, { crawls });
-    const opts = { ...quick, fetchImpl: g.fetchImpl, datasets: [WSU] };
-    await readGbif(conn, opts);
-    expect((await readGbif(conn, opts))[0]!.kind).toBe("skipped");
-    expect((await readGbif(conn, { ...opts, force: true }))[0]!.kind).toBe("read");
-    // A specimen Ecdysis newly numbered.
-    await specimen({ catalog: "WSDA_2", recordId: "w" });
-    expect((await readGbif(conn, opts))[0]!.kind).toBe("read");
-    // GBIF crawled again.
-    crawls[WSU.key] = [crawl("2026-12-09T00:00:00.000+00:00")];
-    expect((await readGbif(conn, opts))[0]!.kind).toBe("read");
-    expect((await readGbif(conn, opts))[0]!.kind).toBe("skipped");
-  });
-
-  test("a dataset with no registry answer is read, since any doubt means read", async () => {
-    await specimen({ catalog: "WSDA_1", recordId: "u" });
-    const { fetchImpl } = fakeGbif({ [WSU.key]: [raw(1, { catalogNumber: "WSDA_1", occurrenceID: "u" })] });
-    const opts = { ...quick, fetchImpl, datasets: [WSU] };
-    expect((await readGbif(conn, opts))[0]!.kind).toBe("read");
-    expect((await readGbif(conn, opts))[0]!.kind).toBe("read");
-  });
-
-  test("a dataset with nothing to ask about is not fetched at all", async () => {
+  test("a dataset with nothing to ask about and nothing stored is not fetched at all", async () => {
     const { fetchImpl, asked } = fakeGbif({});
     const [o] = await readGbif(conn, { ...quick, fetchImpl, datasets: [WSU] });
     expect(o).toMatchObject({ kind: "skipped" });
     expect(asked).toEqual([]);
+  });
+
+  test("a dataset with no numbers locally but links stored goes through the guard, and is refused, not skipped", async () => {
+    const id = await specimen({ catalog: "WSDA_1", recordId: "u" });
+    await load(WSU, [rec(1, { catalogNumber: "WSDA_1", occurrenceId: "u" })]);
+    await conn.run(`DELETE FROM specimen_catalog_number WHERE specimen_id = ${id}`);
+    const { fetchImpl, asked } = fakeGbif({});
+    const [o] = await readGbif(conn, { ...quick, fetchImpl, datasets: [WSU] });
+    expect(o).toMatchObject({ kind: "read", result: { refusedKind: "loss" } });
+    expect(asked).toEqual([]);
+    expect(await stored(WSU.key)).toHaveLength(1);
+  });
+
+  test("numbers that change during the fetch refuse the dataset for this run, and its links stay", async () => {
+    await specimen({ catalog: "WSDA_1", recordId: "u" });
+    await load(WSU, [rec(1, { catalogNumber: "WSDA_1", occurrenceId: "u" })]);
+    const base = fakeGbif({ [WSU.key]: [raw(1, { catalogNumber: "WSDA_1", occurrenceID: "u" }), raw(2, { catalogNumber: "WSDA_2", occurrenceID: "w" })] });
+    const racing = (async (input: string | URL | Request, init?: RequestInit) => {
+      await specimen({ catalog: "WSDA_2", recordId: "w" }); // the nightly Ecdysis load, mid-read
+      return base.fetchImpl(input, init);
+    }) as typeof fetch;
+    const [o] = await readGbif(conn, { ...quick, fetchImpl: racing, datasets: [WSU] });
+    expect(o).toMatchObject({ kind: "read", result: { refusedKind: "changed" } });
+    expect(await stored(WSU.key)).toHaveLength(1);
   });
 
   test("a dataset that fails does not stop the others, and a refused answer is trouble", async () => {
@@ -497,6 +678,18 @@ describe("reading the datasets, and skipping one GBIF has not crawled again", ()
     expect(outcomes.map((o) => o.kind)).toEqual(["failed", "read"]);
     expect(await stored(BC.key)).toHaveLength(1);
     expect(describeGbif(outcomes)).toMatch(/failed \(GBIF answered 500.*nothing written for it/);
+  });
+
+  test("a shutdown during the last dataset is rethrown after the read returns, not reported as a clean run", async () => {
+    await specimen({ catalog: "WSDA_1", recordId: "u" });
+    const stop = new AbortController();
+    const base = fakeGbif({ [WSU.key]: [raw(1, { catalogNumber: "WSDA_1", occurrenceID: "u" })] });
+    const stopping = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await base.fetchImpl(input, init);
+      stop.abort(new Error("shutting down")); // after the only request, before the load
+      return res;
+    }) as typeof fetch;
+    await expect(readGbif(conn, { ...quick, fetchImpl: stopping, datasets: [WSU], signal: stop.signal })).rejects.toThrow(/shutting down/);
   });
 });
 
@@ -526,12 +719,21 @@ describe("the weekly job", () => {
     expect(detail).toContain("1 added");
   });
 
-  test("stops at its own deadline and says so; what was written stays", async () => {
+  test("stops at its own deadline and says so, with one failure; a dataset already committed keeps its rows", async () => {
     await specimen({ catalog: "WSDA_1", recordId: "u" });
-    const slow = (async (_url: string, init?: RequestInit) =>
-      new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))) as unknown as typeof fetch;
-    const detail = await refreshGbif(conn, { ...quick, fetchImpl: slow, datasets: [WSU], deadlineMs: 20 });
-    expect(detail).toMatch(/failed|stopped/);
+    await specimen({ catalog: "BCBA_1", recordId: "v" });
+    const base = fakeGbif({ [WSU.key]: [raw(1, { catalogNumber: "WSDA_1", occurrenceID: "u" })] });
+    // Washington's answers at once; British Columbia's never does.
+    const hangs = (async (input: string | URL | Request, init?: RequestInit) =>
+      String(input).includes(BC.key)
+        ? new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))
+        : base.fetchImpl(input, init)) as typeof fetch;
+    let failed = 0;
+    const detail = await refreshGbif(conn, { ...quick, fetchImpl: hangs, datasets: [WSU, BC], deadlineMs: 1500, onFailure: () => failed++ });
+    expect(detail).toMatch(/^GBIF read stopped after \d+ minutes; what was written stays/);
+    expect(failed).toBe(1);
+    expect(await stored(WSU.key)).toHaveLength(1);
+    expect(await stored(BC.key)).toEqual([]);
   });
 
   test("a shutdown is rethrown, not reported", async () => {
@@ -551,7 +753,7 @@ describe("the weekly job", () => {
     // GBIF now answers consistently, but with half the records gone.
     data[WSU.key] = all.slice(0, 30);
     let failed = 0;
-    const detail = await refreshGbif(conn, { ...quick, fetchImpl: g.fetchImpl, datasets: [WSU], force: true, onFailure: () => failed++ });
+    const detail = await refreshGbif(conn, { ...quick, fetchImpl: g.fetchImpl, datasets: [WSU], onFailure: () => failed++ });
     expect(detail).toMatch(/REFUSED, nothing written/);
     expect(failed).toBe(1);
     expect(await stored(WSU.key)).toHaveLength(60);

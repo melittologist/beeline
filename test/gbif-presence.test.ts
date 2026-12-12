@@ -54,9 +54,6 @@ async function setup() {
   return { get, ids: { washington, oregon, twice, ecdysisOnly, neither } };
 }
 
-const EVERYTHING = ["W-BOTH", "O-OSAC", "T-TWICE", "E-ECDYSIS", "N-NEITHER"];
-const named = (page: string) => EVERYTHING.filter((n) => page.includes(`S${n.replaceAll("-", "")}`) || page.includes(n));
-
 describe("the card of where a specimen is published", () => {
   it("links the Ecdysis catalog number and the GBIF record", async () => {
     const { get, ids } = await setup();

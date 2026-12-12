@@ -209,12 +209,12 @@ export async function refreshInatTaxa(
 /**
  * How long the weekly GBIF job may run, whatever the requests are doing. Washington's and British Columbia's
  * specimens are asked for 100 numbers a request (about 540 requests) and Oregon's dataset paged 300 records at a time
- * (about 220), at a tenth of a second of courtesy after each: well under ten minutes when GBIF answers.
+ * (about 250 pages, in slices under GBIF's 10,000-result window), at a tenth of a second of courtesy after each: well under ten minutes when GBIF answers.
  */
 export const GBIF_DEADLINE_MS = 30 * 60_000;
 
 /**
- * Which specimens GBIF holds (beeline-t1ua): each dataset GBIF has crawled again, asked for and tied to specimens
+ * Which specimens GBIF holds (beeline-t1ua): each dataset asked for and tied to specimens
  * (src/load-gbif.ts). NEVER FAILS THE RUN, for refreshInatTaxa's reason: a link to GBIF a week stale costs a page
  * nothing but the newest records. A dataset that could not be read, or whose answer the deletion guard refused,
  * marks the step failed so /jobs and the menu say so, and the others still run. A shutdown is rethrown.
@@ -785,9 +785,8 @@ export function buildJobs(
       },
     },
     {
-      // Which specimens GBIF holds (beeline-t1ua), once a week on Wednesday after midnight: a
-      // dataset GBIF has not crawled again is skipped, since its crawls come about weekly. Not in the 3am
-      // slot, where the backup and the Ecdysis fetch already run, and well before the 1am jobs: a full
+      // Which specimens GBIF holds (beeline-t1ua), once a week on Wednesday after midnight. Every run reads every
+      // dataset (src/load-gbif.ts). Not in the 3am slot, where the backup and the Ecdysis fetch already run, and well before the 1am jobs: a full
       // read is about 760 requests, and the job stops itself at GBIF_DEADLINE_MS.
       name: "gbif",
       schedule: { kind: "weeklyLA", weekday: 3, hour: 0 },

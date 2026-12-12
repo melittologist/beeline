@@ -15,15 +15,22 @@
  *    for 100 at a time: `catalogNumber` repeated, with the `datasetKey`. 200
  *    numbers took 0.8 s and about 2,800 characters of address.
  *  - British Columbia's collection (9,452 records) is asked the same way.
- *  - Oregon's dataset (64,927 records) is paged whole, 300 at a time, because
- *    a record is tied to a specimen by its field number and its collector and
- *    day, which a search by number cannot carry.
+ *  - Oregon's dataset (64,927 records) is read whole, 300 a page, because a
+ *    record is tied to a specimen by its field number and its collector and
+ *    day, which a search by number cannot carry. GBIF answers a page in 2 to 3
+ *    seconds up to offset 9,700 and takes a minute or more from offset 10,200
+ *    (its 10,000-result window), so the dataset is read in slices that each
+ *    stay under {@link SLICE_MAX} records: by year (the year facet), a year over
+ *    the limit by month, a month over it by day. 2019 alone holds 29,057.
  *
  * Every answer is checked for being whole before anything is stored from it:
- * the records gathered for one question must be as many, by distinct gbifID,
- * as the count GBIF reported on the first page and again on the last. A short
- * or changing answer throws {@link GbifInconsistent} and nothing is written
- * for that dataset (the deletion guard in src/load-gbif.ts is the second line).
+ * within one question (a slice, or a batch of numbers) every page must carry
+ * the count the first page did, and the records gathered must be as many, by
+ * distinct gbifID, as that count. The slices' counts must also add up to the
+ * dataset's own: a record with no year, month or day would be in none of
+ * them, so the dataset is refused and the reason said. A short or changing
+ * answer throws {@link GbifInconsistent} and nothing is written for that
+ * dataset (the deletion guard in src/load-gbif.ts is the second line).
  *
  * The requests say only that they come from Beeline: no person, no address.
  */
@@ -117,7 +124,7 @@ export interface GbifFetchOptions {
   attempts?: number;
   /** Stops the run between requests and is passed to each; a shutdown or the job's deadline. */
   signal?: AbortSignal;
-  /** Waits; a test replaces it so a back-off costs nothing. */
+  /** Waits; a test replaces it so a back-off costs nothing. It rejects when the signal aborts. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
@@ -130,14 +137,17 @@ export class GbifInconsistent extends Error {
 export const PAGE = 300;
 /** How many numbers one question names. */
 export const NUMBERS_PER_REQUEST = 100;
-/** The search will not page past this many records (offset plus limit). */
-const SEARCH_LIMIT = 100_000;
 
 const realSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => (clearTimeout(t), reject(signal.reason)), { once: true });
+    const onAbort = () => (clearTimeout(t), reject(signal!.reason));
+    const t = setTimeout(() => {
+      // The delay ended normally: the listener must not outlive it, or a run of thousands of requests piles them on one signal.
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 
 interface GbifPage {
@@ -146,18 +156,35 @@ interface GbifPage {
   results: Array<Record<string, unknown>>;
 }
 
-/** One request, tried again after a pause on a 429 or a server error, and parsed. */
+/**
+ * One request, tried again after a pause on a 429, a server error or a request
+ * that threw (a connection reset, a DNS failure, a timeout), and parsed. A
+ * request stopped because the run's own signal aborted is not tried again.
+ */
 async function getJson(path: string, opts: GbifFetchOptions): Promise<unknown> {
   const f = opts.fetchImpl ?? fetch;
   const sleep = opts.sleep ?? realSleep;
   const attempts = opts.attempts ?? 5;
+  const pause = async (attempt: number, retryAfter: string | null) => {
+    // Retry-After in seconds where it says; otherwise 2, 4, 8 ... seconds.
+    const said = Number(retryAfter);
+    await sleep(Number.isFinite(said) && said > 0 ? Math.min(said, 120) * 1000 : 2 ** attempt * 1000, opts.signal);
+  };
   for (let attempt = 1; ; attempt++) {
     opts.signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(opts.requestTimeoutMs ?? 60_000);
-    const res = await f(`${opts.apiBase ?? GBIF_API}${path}`, {
-      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
-    });
+    let res: Response;
+    try {
+      res = await f(`${opts.apiBase ?? GBIF_API}${path}`, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+        signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
+      });
+    } catch (err) {
+      opts.signal?.throwIfAborted();
+      if (attempt >= attempts) throw err;
+      await pause(attempt, null);
+      continue;
+    }
     if (res.ok) {
       const body = (await res.json()) as unknown;
       if ((opts.requestDelayMs ?? 100) > 0) await sleep(opts.requestDelayMs ?? 100, opts.signal);
@@ -165,9 +192,7 @@ async function getJson(path: string, opts: GbifFetchOptions): Promise<unknown> {
     }
     const retryable = res.status === 429 || res.status >= 500;
     if (!retryable || attempt >= attempts) throw new Error(`GBIF answered ${res.status} to ${path.split("?")[0]}`);
-    // Retry-After in seconds where it says; otherwise 2, 4, 8 ... seconds.
-    const said = Number(res.headers.get("retry-after"));
-    await sleep(Number.isFinite(said) && said > 0 ? Math.min(said, 120) * 1000 : 2 ** attempt * 1000, opts.signal);
+    await pause(attempt, res.headers.get("retry-after"));
   }
 }
 
@@ -217,23 +242,29 @@ const asPage = (body: unknown, what: string): GbifPage => {
   return b as GbifPage;
 };
 
+/** The most records one slice of a dataset may hold: under GBIF's window of 10,000 results, so every offset is cheap. */
+export const SLICE_MAX = 9_000;
+/** GBIF's search window: a page that starts at or past this is slow, and the read refuses to ask for it. */
+const WINDOW = 10_000;
+
 /**
  * Every record a search finds, paged until GBIF says it is done, and checked
- * whole: the distinct gbifIDs gathered must equal the count on the first page
- * and on the last (a count that moved means the dataset was recrawled while it
- * was read, and a short gather means records were skipped).
+ * whole: every page must carry the count the first one did (a count that moves
+ * and moves back is as wrong as one that stays moved), and the distinct
+ * gbifIDs gathered must be as many as that count.
  */
 async function searchAll(query: string, what: string, opts: GbifFetchOptions): Promise<{ records: GbifRecord[]; count: number; requests: number }> {
   const byId = new Map<number, GbifRecord>();
   let firstCount: number | null = null;
-  let lastCount = 0;
   let requests = 0;
   for (let offset = 0; ; offset += PAGE) {
-    if (offset + PAGE > SEARCH_LIMIT) throw new GbifInconsistent(`${what}: more records than GBIF's search will page through (${SEARCH_LIMIT})`);
+    if (offset >= WINDOW) throw new GbifInconsistent(`${what}: more records than GBIF's search window (${WINDOW}); the read should have been sliced finer`);
     const page = asPage(await getJson(`/occurrence/search?${query}&limit=${PAGE}&offset=${offset}`, opts), what);
     requests++;
     firstCount ??= page.count;
-    lastCount = page.count;
+    if (page.count !== firstCount) {
+      throw new GbifInconsistent(`${what}: GBIF counted ${firstCount} on the first page and ${page.count} at offset ${offset}`);
+    }
     for (const r of page.results) {
       const rec = toRecord(r);
       if (rec !== null) byId.set(rec.gbifId, rec);
@@ -241,18 +272,96 @@ async function searchAll(query: string, what: string, opts: GbifFetchOptions): P
     if (page.endOfRecords) break;
     if (page.results.length === 0) throw new GbifInconsistent(`${what}: a page with no records before the end`);
   }
-  if (firstCount !== lastCount || byId.size !== lastCount) {
-    throw new GbifInconsistent(
-      `${what}: GBIF counted ${firstCount} on the first page and ${lastCount} on the last, and ${byId.size} distinct records were gathered`,
-    );
+  if (byId.size !== firstCount) {
+    throw new GbifInconsistent(`${what}: GBIF counted ${firstCount}, and ${byId.size} distinct records were gathered`);
   }
-  return { records: [...byId.values()], count: lastCount, requests };
+  return { records: [...byId.values()], count: firstCount, requests };
 }
 
-/** All the records of a dataset, 300 at a time (Oregon's). */
+/** The counts of one facet (year, month) of a search, as GBIF gives them, and the search's own count. */
+async function facetCounts(query: string, facet: "year" | "month", what: string, opts: GbifFetchOptions): Promise<{ total: number; counts: Map<string, number> }> {
+  const body = (await getJson(`/occurrence/search?${query}&facet=${facet}&facetLimit=400&limit=0`, opts)) as {
+    count?: unknown;
+    facets?: Array<{ field?: string; counts?: Array<{ name?: unknown; count?: unknown }> }>;
+  };
+  if (typeof body.count !== "number") throw new GbifInconsistent(`${what}: GBIF's answer to the ${facet} facet has no count`);
+  const counts = new Map<string, number>();
+  for (const c of body.facets?.find((x) => x.field?.toLowerCase() === facet)?.counts ?? []) {
+    if (typeof c.name === "string" && typeof c.count === "number") counts.set(c.name, c.count);
+  }
+  const sum = [...counts.values()].reduce((a, b) => a + b, 0);
+  if (sum !== body.count) {
+    throw new GbifInconsistent(`${what}: the ${facet} counts add up to ${sum} of ${body.count} records, so some have no ${facet}; the dataset cannot be read in slices`);
+  }
+  return { total: body.count, counts };
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * The searches that together hold every record of the query, each under
+ * {@link SLICE_MAX}: by year; a year over the limit by month; a month over it
+ * by day (an eventDate range of one day). The counts of a level must add up to
+ * the level above it, or {@link GbifInconsistent} says some records fall in
+ * none (a record with no year, month or day).
+ */
+async function slicesOf(query: string, what: string, opts: GbifFetchOptions): Promise<{ slices: Array<{ query: string; what: string }>; total: number }> {
+  const slices: Array<{ query: string; what: string }> = [];
+  const years = await facetCounts(query, "year", what, opts);
+  for (const [year, yearCount] of [...years.counts].sort()) {
+    const yq = `${query}&year=${year}`;
+    if (yearCount <= SLICE_MAX) {
+      slices.push({ query: yq, what: `${what}, ${year}` });
+      continue;
+    }
+    const months = await facetCounts(yq, "month", `${what}, ${year}`, opts);
+    if (months.total !== yearCount) throw new GbifInconsistent(`${what}, ${year}: GBIF counted ${yearCount} and then ${months.total}`);
+    for (const [month, monthCount] of [...months.counts].sort((a, b) => Number(a[0]) - Number(b[0]))) {
+      const mq = `${yq}&month=${month}`;
+      if (monthCount <= SLICE_MAX) {
+        slices.push({ query: mq, what: `${what}, ${year}-${two(Number(month))}` });
+        continue;
+      }
+      // A month with more than the limit is read a day at a time; the days must add up to the month.
+      const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+      let sum = 0;
+      for (let d = 1; d <= days; d++) {
+        const day = `${year}-${two(Number(month))}-${two(d)}`;
+        const dq = `${query}&eventDate=${day},${day}`;
+        const n = ((await getJson(`/occurrence/search?${dq}&limit=0`, opts)) as { count?: number }).count;
+        if (typeof n !== "number") throw new GbifInconsistent(`${what}, ${day}: GBIF gave no count`);
+        if (n > SLICE_MAX) throw new GbifInconsistent(`${what}, ${day}: ${n} records on one day, more than a slice may hold (${SLICE_MAX})`);
+        sum += n;
+        if (n > 0) slices.push({ query: dq, what: `${what}, ${day}` });
+      }
+      if (sum !== monthCount) {
+        throw new GbifInconsistent(`${what}, ${year}-${two(Number(month))}: the days add up to ${sum} of ${monthCount} records, so some have no day`);
+      }
+    }
+  }
+  return { slices, total: years.total };
+}
+
+/**
+ * All the records of a dataset (Oregon's), in slices that keep every offset
+ * under GBIF's 10,000-result window, 300 to a page. The slices' records must
+ * be as many as the dataset's count.
+ */
 export async function fetchDataset(datasetKey: string, opts: GbifFetchOptions = {}): Promise<{ records: GbifRecord[]; requests: number }> {
-  const { records, requests } = await searchAll(`datasetKey=${encodeURIComponent(datasetKey)}`, `dataset ${datasetKey}`, opts);
-  return { records, requests };
+  const base = `datasetKey=${encodeURIComponent(datasetKey)}`;
+  const what = `dataset ${datasetKey}`;
+  const { slices, total } = await slicesOf(base, what, opts);
+  const byId = new Map<number, GbifRecord>();
+  let requests = 0;
+  for (const slice of slices) {
+    const r = await searchAll(slice.query, slice.what, opts);
+    requests += r.requests;
+    for (const rec of r.records) byId.set(rec.gbifId, rec);
+  }
+  if (byId.size !== total) {
+    throw new GbifInconsistent(`${what}: the slices hold ${byId.size} distinct records of the dataset's ${total}`);
+  }
+  return { records: [...byId.values()], requests };
 }
 
 /**
@@ -275,21 +384,4 @@ export async function fetchByCatalogNumbers(
     for (const rec of r.records) byId.set(rec.gbifId, rec);
   }
   return { records: [...byId.values()], requests };
-}
-
-/**
- * When GBIF last finished crawling the dataset in a way that changed something
- * (a crawl that ended NORMAL; NOT_MODIFIED means the publisher had nothing
- * new), from the registry's record of the dataset's crawls, newest first.
- * Null where it shows none.
- */
-export async function lastChangedCrawl(datasetKey: string, opts: GbifFetchOptions = {}): Promise<Date | null> {
-  const body = (await getJson(`/dataset/${encodeURIComponent(datasetKey)}/process?limit=50`, opts)) as { results?: Array<Record<string, unknown>> };
-  for (const c of body.results ?? []) {
-    if (c.finishReason === "NORMAL" && c.processStateOccurrence === "FINISHED" && typeof c.finishedCrawling === "string") {
-      const at = new Date(c.finishedCrawling);
-      if (!Number.isNaN(at.getTime())) return at;
-    }
-  }
-  return null;
 }

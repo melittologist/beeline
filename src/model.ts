@@ -1506,14 +1506,6 @@ export interface SpecimenGbifOccurrenceTable {
   first_seen_at: Timestamped;
 }
 
-/** What the weekly gbif job last read of each GBIF dataset (beeline-t1ua). */
-export interface GbifDatasetReadTable {
-  dataset_key: string;
-  crawled_at: RequiredTimestamp | null;
-  specimens_asked: number;
-  read_at: RequiredTimestamp;
-}
-
 /** What became of the pin, as a staff inventory stated it (beeline-fud5): dwc:disposition and dwc:occurrenceRemarks. */
 export interface SpecimenDispositionTable {
   specimen_id: number;
@@ -2603,7 +2595,6 @@ export interface Database {
   determination_merged: DeterminationMergedTable;
   specimen_catalog_number: SpecimenCatalogNumberTable;
   specimen_gbif_occurrence: SpecimenGbifOccurrenceTable;
-  gbif_dataset_read: GbifDatasetReadTable;
   specimen_disposition: SpecimenDispositionTable;
   worksheet_determination: WorksheetDeterminationTable;
   legacy_duplicate_record: LegacyDuplicateRecordTable;

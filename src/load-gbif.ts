@@ -3,7 +3,6 @@ import {
   GBIF_DATASETS,
   fetchByCatalogNumbers,
   fetchDataset,
-  lastChangedCrawl,
   type GbifDataset,
   type GbifFetchOptions,
   type GbifRecord,
@@ -30,23 +29,38 @@ import {
  *  - Oregon, by field number: the rules the removed OSAC loader used
  *    (`git show 82d2c1ed:src/load-archive.ts`), without any of its name,
  *    determiner or version logic. A record is held with no field number
- *    (`no_number`); a number on more than one record of the dataset
- *    (`repeated_number`); no specimen with the number (`no_specimen`) or several
+ *    (`no_number`); no specimen with the number (`no_specimen`) or several
  *    (`ambiguous_number`); no collector or no whole day (`number_unconfirmed`);
  *    a collector the sample does not have (`collector_disagrees`); a day outside
- *    the sample's (`date_disagrees`). It is not scoped to Oregon's program:
- *    the removed loader found 143 of OSAC's records on Idaho specimens and 38 on
- *    Washington's.
+ *    the sample's (`date_disagrees`). The removed loader also held a number that
+ *    two records gave, because it then had to say which record's identification
+ *    stood; this claims presence only, so a specimen OSAC publishes twice gets
+ *    a row for each record that passes the collector and day checks (as a
+ *    specimen GBIF publishes twice does in the other datasets). It is not scoped
+ *    to Oregon's program: the removed loader found 143 of OSAC's records on
+ *    Idaho specimens and 38 on Washington's.
  *
  * DELETING IS GUARDED. A row goes when its record is no longer in GBIF's
  * answer, which would be wrong after a short answer. The fetch checks that the
  * answer is whole (src/fetch-gbif.ts); this checks what the answer would do:
- * if more than a small number of specimens (at least {@link LOST_ALLOWANCE}, or
- * a hundredth of those the dataset had) would be left with no row, nothing is
- * written for the dataset, and the run says so. It counts specimens, not
+ * every specimen that had a row and would have none (whether its record went
+ * or its number moved to another specimen) is counted, and if there are more
+ * than {@link LOST_ALLOWANCE}, or a hundredth of those the dataset had, nothing
+ * is written for the dataset and the run says so. `acceptLoss` (the CLI's
+ * --accept-loss) lets that one refusal through. It counts specimens, not
  * gbifIDs, so a dataset that GBIF renumbers wholesale (as British Columbia's
  * may be if it switches its occurrenceIDs, beeline-8dx9.14) passes: every
  * specimen finds its new record and the rows are replaced.
+ *
+ * EVERY RUN READS EVERY DATASET. There is no skip for a dataset GBIF has not
+ * crawled again: a crawl that finished is not a crawl that is indexed, and a
+ * skip kept the matching inputs out of its test. A weekly read is a few hundred
+ * requests.
+ *
+ * A READ THAT RACES AN IMPORT is refused. The catalog numbers are read before
+ * GBIF is asked and again inside the load's transaction; if they differ (the
+ * nightly Ecdysis load ran between), the dataset waits for the next run rather
+ * than hold the records of the new numbers as `no_specimen` and drop their links.
  *
  * The table is changed by MERGE and only where a row differs, never by
  * deleting everything and inserting it again: that leaks file space when a page
@@ -60,7 +74,6 @@ export const LOST_SHARE = 0.01;
 
 export type HeldReason =
   | "no_number"
-  | "repeated_number"
   | "no_specimen"
   | "ambiguous_number"
   | "number_unconfirmed"
@@ -94,8 +107,10 @@ export interface GbifLoadResult {
   heldExamples: string[];
   /** Held records whose specimen is known, by the season of its sample. */
   heldBySeason: BySeason;
-  /** Why nothing was written, where the deletion guard refused; null where the run wrote (or, dry, would have). */
+  /** Why nothing was written, where the deletion guard or the check of the numbers refused; null where the run wrote (or, dry, would have). */
   refused: string | null;
+  /** loss: the deletion guard, which acceptLoss lets through. changed: the numbers moved during the read, which nothing does. */
+  refusedKind: "loss" | "changed" | null;
 }
 
 const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -104,8 +119,14 @@ const rowsOf = async (conn: DuckDBConnection, sql: string, params: unknown[] = [
   (await (await conn.run(sql, params as never)).getRows()) as unknown[][];
 const num = async (conn: DuckDBConnection, sql: string): Promise<number> => Number((await rowsOf(conn, sql))[0]?.[0] ?? 0);
 
-/** A name folded to letters, so O'Loughlin and OLoughlin are one. */
-const FOLD = (col: string) => `lower(regexp_replace(${col}, '[^A-Za-z]', '', 'g'))`;
+/**
+ * A name folded to its letters, lower case, so O'Loughlin and OLoughlin are one.
+ * The removed OSAC loader kept only A-Za-z, so a name written with an accented
+ * letter lost the letter and could fold to nothing; this keeps every Unicode
+ * letter (an accent is still a difference: José is not Jose). A name that
+ * folds to nothing is never a match (see the checks below).
+ */
+const FOLD = (col: string) => `lower(regexp_replace(${col}, '[^\\p{L}]', '', 'g'))`;
 
 async function bySeason(conn: DuckDBConnection, table: string, idColumn = "specimen_id"): Promise<BySeason> {
   const [r] = await rowsOf(
@@ -124,9 +145,13 @@ export interface LoadGbifOptions {
   now?: Date;
   /** Work out what would be written and write nothing. */
   dryRun?: boolean;
-  /** When GBIF last finished a crawl that changed the dataset, and how many specimens were asked about: kept for the next run's skip. */
-  crawledAt?: Date | null;
-  specimensAsked?: number;
+  /** Let a refused loss through (the CLI's --accept-loss); nothing else is let through. */
+  acceptLoss?: boolean;
+  /**
+   * The catalog numbers the records were asked for. The load compares them with the numbers present when it
+   * runs, and refuses the dataset if they differ.
+   */
+  askedNumbers?: readonly string[];
 }
 
 /**
@@ -185,7 +210,6 @@ export async function loadGbifDataset(
         CREATE OR REPLACE TEMP TABLE gb_parsed AS
         SELECT r.*, nullif(trim(r.field_number), '') AS number,
                try_cast(r.event_start AS DATE) AS start_day, try_cast(r.event_end AS DATE) AS end_day,
-               (SELECT count(*) FROM gb_row x WHERE nullif(trim(x.field_number), '') = nullif(trim(r.field_number), '')) AS times_in_dataset,
                (SELECT count(*) FROM specimen s WHERE s.field_number = nullif(trim(r.field_number), '')) AS specimens,
                (SELECT min(s.entity_id) FROM specimen s WHERE s.field_number = nullif(trim(r.field_number), '')) AS specimen_id
         FROM gb_row r`);
@@ -200,7 +224,7 @@ export async function loadGbifDataset(
                             -- OSAC joins collectors with a pipe on some records and a semicolon on others.
                             unnest(string_split_regex(p.recorded_by, '[|;]')) AS part(collector)
                        WHERE sc.sample_id = sa.entity_id
-                         AND (${FOLD("pe.display_name")} = ${FOLD("part.collector")}
+                         AND ((${FOLD("pe.display_name")} <> '' AND ${FOLD("pe.display_name")} = ${FOLD("part.collector")})
                               -- The family name, where the given names do not contradict each other. Either side may
                               -- give none, or only an initial (J. Smith), and then the first letter decides. Where both
                               -- give a name in full they must begin with the same three letters, which takes the short
@@ -221,7 +245,6 @@ export async function loadGbifDataset(
         SELECT p.gbif_id, p.occurrence_id, p.number AS matched_value, p.specimen_id,
                CASE
                  WHEN p.number IS NULL THEN 'no_number'
-                 WHEN p.times_in_dataset > 1 THEN 'repeated_number'
                  WHEN p.specimens = 0 THEN 'no_specimen'
                  WHEN p.specimens > 1 THEN 'ambiguous_number'
                  -- A number nothing else confirms is not taken on its own word.
@@ -245,8 +268,9 @@ export async function loadGbifDataset(
     );
     await conn.run(`CREATE OR REPLACE TEMP TABLE gb_removed AS SELECT b.* FROM gb_before b WHERE NOT EXISTS (SELECT 1 FROM gb_match m WHERE m.gbif_id = b.gbif_id)`);
     const removed = await num(conn, "SELECT count(*) FROM gb_removed");
+    // Every specimen that had a row and has none now: its record may have gone, or its number moved to another specimen.
     await conn.run(
-      `CREATE OR REPLACE TEMP TABLE gb_lost AS SELECT DISTINCT specimen_id FROM gb_removed r WHERE NOT EXISTS (SELECT 1 FROM gb_match m WHERE m.specimen_id = r.specimen_id)`,
+      `CREATE OR REPLACE TEMP TABLE gb_lost AS SELECT DISTINCT specimen_id FROM gb_before b WHERE NOT EXISTS (SELECT 1 FROM gb_match m WHERE m.specimen_id = b.specimen_id)`,
     );
     const lost = await num(conn, "SELECT count(*) FROM gb_lost");
     const heldSeasons = await bySeason(conn, "(SELECT specimen_id FROM gb_outcome WHERE outcome IS NOT NULL AND specimen_id IS NOT NULL)");
@@ -269,6 +293,7 @@ export async function loadGbifDataset(
       heldExamples: examples.map((r) => `${String(r[0])}: gbifID ${String(r[1])}${r[2] === null ? "" : ` (${String(r[2])})`}`),
       heldBySeason: heldSeasons,
       refused: null,
+      refusedKind: null,
     };
 
     // The guard: counted in specimens, so that a renumbering passes.
@@ -276,8 +301,23 @@ export async function loadGbifDataset(
     const allowed = Math.max(LOST_ALLOWANCE, Math.ceil(previously * LOST_SHARE));
     if (records.length === 0 && previously > 0) {
       result.refused = `GBIF returned no records, and the dataset had ${previously} specimens with a row`;
+      result.refusedKind = "loss";
     } else if (lost > allowed) {
       result.refused = `${lost} specimens would be left with no GBIF row (more than the ${allowed} allowed of the ${previously} that had one)`;
+      result.refusedKind = "loss";
+    }
+    if (result.refusedKind === "loss" && opts.acceptLoss === true) {
+      result.refused = null;
+      result.refusedKind = null;
+    }
+    // The numbers the records were asked for are the numbers there are now, or the records of a new number would be held as unknown.
+    if (opts.askedNumbers !== undefined && dataset.match === "catalog") {
+      const now = new Set((await catalogNumbersFor(conn, dataset.catalogPrefix)).map((n) => n.toLowerCase()));
+      const asked = new Set(opts.askedNumbers.map((n) => n.toLowerCase()));
+      if (now.size !== asked.size || [...now].some((n) => !asked.has(n))) {
+        result.refused = "Beeline's catalog numbers changed while GBIF was being read, so the records are not matched this run; the dataset is read again next time";
+        result.refusedKind = "changed";
+      }
     }
 
     if (result.refused !== null || opts.dryRun === true) {
@@ -295,21 +335,18 @@ export async function loadGbifDataset(
        WHEN NOT MATCHED BY SOURCE AND t.dataset_key = '${key}' THEN DELETE`,
       [now.toISOString()] as never,
     );
-    if (opts.specimensAsked !== undefined) {
-      await conn.run(
-        `INSERT INTO gbif_dataset_read (dataset_key, crawled_at, specimens_asked, read_at)
-         VALUES ('${key}', CAST($1 AS TIMESTAMPTZ), $2, CAST($3 AS TIMESTAMPTZ))
-         ON CONFLICT (dataset_key) DO UPDATE SET crawled_at = excluded.crawled_at, specimens_asked = excluded.specimens_asked, read_at = excluded.read_at`,
-        [opts.crawledAt?.toISOString() ?? null, opts.specimensAsked, now.toISOString()] as never,
-      );
-    }
     await conn.run("COMMIT");
     return result;
   } catch (err) {
     await conn.run("ROLLBACK").catch(() => undefined);
     throw err;
+  } finally {
+    for (const t of TEMP_TABLES) await conn.run(`DROP TABLE IF EXISTS ${t}`).catch(() => undefined);
   }
 }
+
+/** What a load makes in the connection's temporary schema, dropped when it ends. */
+const TEMP_TABLES = ["gb_row", "gb_parsed", "gb_sample", "gb_outcome", "gb_before", "gb_match", "gb_removed", "gb_lost"];
 
 /** What reading one dataset came to. */
 export type GbifDatasetOutcome =
@@ -320,10 +357,10 @@ export type GbifDatasetOutcome =
 export interface ReadGbifOptions extends GbifFetchOptions {
   now?: Date;
   dryRun?: boolean;
+  /** Let a refused loss through (see {@link LoadGbifOptions.acceptLoss}). */
+  acceptLoss?: boolean;
   /** Read these datasets, not all of GBIF_DATASETS; a test reads one. */
   datasets?: readonly GbifDataset[];
-  /** Read even a dataset GBIF has not crawled again. */
-  force?: boolean;
 }
 
 /** The numbers a catalog-number dataset is asked for: one per number whatever its case, as Beeline holds it. */
@@ -337,10 +374,10 @@ async function catalogNumbersFor(conn: DuckDBConnection, prefix: string): Promis
 }
 
 /**
- * Read each dataset GBIF has crawled again since the last read (or whose
- * specimens Beeline has more or fewer of), and bring its rows into line. A
- * dataset that fails is reported and the others still run; nothing is thrown
- * for a dataset's own failure, only for a shutdown.
+ * Read every dataset and bring its rows into line. A dataset that fails is
+ * reported and the others still run; a failure of a dataset's own is never
+ * thrown, only a shutdown or the job's deadline, which is checked again at the
+ * end so a stop during the last dataset is not reported as a clean run.
  */
 export async function readGbif(conn: DuckDBConnection, opts: ReadGbifOptions = {}): Promise<GbifDatasetOutcome[]> {
   const outcomes: GbifDatasetOutcome[] = [];
@@ -348,35 +385,20 @@ export async function readGbif(conn: DuckDBConnection, opts: ReadGbifOptions = {
     opts.signal?.throwIfAborted();
     try {
       const numbers = dataset.match === "catalog" ? await catalogNumbersFor(conn, dataset.catalogPrefix) : null;
-      const asked =
-        numbers !== null ? numbers.length : await num(conn, "SELECT count(*) FROM specimen WHERE field_number IS NOT NULL");
-      if (asked === 0) {
+      const [[stored]] = (await rowsOf(conn, `SELECT count(*) FROM specimen_gbif_occurrence WHERE dataset_key = '${dataset.key}'`)) as [[bigint | number]];
+      const specimens = numbers !== null ? numbers.length : await num(conn, "SELECT count(*) FROM specimen WHERE field_number IS NOT NULL");
+      // Nothing to ask about and nothing stored: nothing to do. With links stored, the load runs, and the guard decides.
+      if (specimens === 0 && Number(stored) === 0) {
         outcomes.push({ dataset, kind: "skipped", why: "no specimens to ask about" });
         continue;
       }
-      // Any doubt means read: a registry that cannot be asked is no reason to skip.
-      const crawl = await lastChangedCrawl(dataset.key, opts).catch(() => {
-        opts.signal?.throwIfAborted();
-        return null;
-      });
-      const [stored] = await rowsOf(conn, `SELECT epoch_ms(crawled_at), specimens_asked FROM gbif_dataset_read WHERE dataset_key = '${dataset.key}'`);
-      if (
-        opts.force !== true &&
-        crawl !== null &&
-        stored !== undefined &&
-        stored[0] !== null &&
-        Number(stored[0]) === crawl.getTime() &&
-        Number(stored[1]) === asked
-      ) {
-        outcomes.push({ dataset, kind: "skipped", why: `GBIF has not crawled it again since ${crawl.toISOString().slice(0, 16)}Z and Beeline's specimens are as many` });
-        continue;
-      }
-      const fetched = numbers !== null ? await fetchByCatalogNumbers(dataset.key, numbers, opts) : await fetchDataset(dataset.key, opts);
+      const fetched =
+        numbers === null ? await fetchDataset(dataset.key, opts) : numbers.length === 0 ? { records: [], requests: 0 } : await fetchByCatalogNumbers(dataset.key, numbers, opts);
       const result = await loadGbifDataset(conn, dataset, fetched.records, {
         now: opts.now,
         dryRun: opts.dryRun,
-        crawledAt: crawl,
-        specimensAsked: asked,
+        acceptLoss: opts.acceptLoss,
+        askedNumbers: numbers ?? undefined,
       });
       outcomes.push({ dataset, kind: "read", result, requests: fetched.requests });
     } catch (err) {
@@ -384,6 +406,7 @@ export async function readGbif(conn: DuckDBConnection, opts: ReadGbifOptions = {
       outcomes.push({ dataset, kind: "failed", error: (err as Error).message });
     }
   }
+  opts.signal?.throwIfAborted();
   return outcomes;
 }
 

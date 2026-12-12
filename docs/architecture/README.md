@@ -12,7 +12,7 @@ How each part of Beeline works, one file per area. Read the file for the area yo
 - [One record](one-record.md) — `src/app/record.ts`, `src/app/views/record.tsx`
 - [Printing](printing.md) — `schema/035`, `schema/117_views_additional_specimens.sql`, `schema/155`, `schema/156`, `src/print-run.ts`, `src/additional-specimens.ts`, `src/registry-mark.ts`
 - [Determinations from Ecdysis](determinations-from-ecdysis.md) — `src/load-ecdysis.ts`, `src/adopt-ecdysis.ts`
-- [Where specimens are published](where-specimens-are-published.md) — `schema/179`, `src/fetch-gbif.ts`, `src/load-gbif.ts`, `src/app/ecdysis-link.ts`
+- [Where specimens are published](where-specimens-are-published.md) — `schema/179`, `src/fetch-gbif.ts`, `src/load-gbif.ts`, `src/read-gbif.ts`, `src/app/ecdysis-link.ts`
 - [The upload to Ecdysis](the-upload-to-ecdysis.md) — `src/app/ecdysis-upload.ts`, `src/app/dwc-archive.ts`, `src/app/views/program-data.tsx`, `src/app/views/exports.tsx`
 - [Volunteers identifying their own specimens](volunteers-identifying-their-own-specimens.md) — `src/app/determine.ts`, `src/app/views/determine.tsx`
 - [Determinations from worksheets](determinations-from-worksheets.md) — `src/fetch-worksheets.ts`, `src/load-worksheets.ts`
