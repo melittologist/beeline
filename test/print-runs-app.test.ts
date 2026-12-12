@@ -800,9 +800,12 @@ describe("reprints (gh-218)", () => {
       expect(html).toContain("1 goes to Bo Birch.");
       expect(html).toContain("1 label was not marked");
       expect(html).toContain("1 was already waiting.");
-      // Back to the listing in its mode; the page clears the stored ticks itself, under the key the island stores them by (the admin's login).
+      // Back to the listing with its filters but out of the reprint mode; the page clears the stored ticks itself, under the key the island stores them by (the admin's login).
       expect(html).toMatch(/<span hidden(="")? data-clear-ticks="beeline:ticks:reprint:[^"]+"><\/span>/);
-      expect(html).toContain(`href="/specimens?scope=all&amp;act=reprint">Back to the specimens`);
+      expect(html).toContain(`href="/specimens?scope=all">Back to the specimens`);
+      // A second question mark in the query survives.
+      const withMark = (await app.request(location.replace(/back=[^&]*/, `back=${encodeURIComponent("/specimens?act=reprint&q=what?&scope=all")}`))).text();
+      expect(await withMark).toContain(`href="/specimens?q=what%3F&amp;scope=all">Back to the specimens`);
       expect(html).not.toContain("Open the specimen");
       // Reloading shows the same page and writes nothing; so does a visit with a made-up instant.
       expect(await (await app.request(location)).text()).toBe(html);
