@@ -20,8 +20,8 @@
  *    day, which a search by number cannot carry. GBIF answers a page in 2 to 3
  *    seconds up to offset 9,700 and takes a minute or more from offset 10,200
  *    (its 10,000-result window), so the dataset is read in slices that each
- *    stay under {@link SLICE_MAX} records: by year (the year facet), a year over
- *    the limit by month, a month over it by day. 2019 alone holds 29,057.
+ *    stay under {@link SLICE_MAX} records: by year (the year facet), and a year over
+ *    the limit by month (a month over it refuses the dataset). 2019 alone holds 29,057.
  *
  * Every answer is checked for being whole before anything is stored from it:
  * within one question (a slice, or a batch of numbers) every page must carry
@@ -186,7 +186,17 @@ async function getJson(path: string, opts: GbifFetchOptions): Promise<unknown> {
       continue;
     }
     if (res.ok) {
-      const body = (await res.json()) as unknown;
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch (err) {
+        opts.signal?.throwIfAborted();
+        // JSON that does not parse will not parse on a second try: fail at once. A body cut off in transit
+        // (a reset connection, a timeout while reading) is a transport failure, tried again as a thrown fetch is.
+        if (err instanceof SyntaxError || attempt >= attempts) throw err;
+        await pause(attempt, null);
+        continue;
+      }
       if ((opts.requestDelayMs ?? 100) > 0) await sleep(opts.requestDelayMs ?? 100, opts.signal);
       return body;
     }
@@ -204,20 +214,30 @@ const text = (v: unknown): string | null => {
 
 const WHOLE_DAY = /^(\d{4}-\d{2}-\d{2})(?![\d])/;
 
-/** The first and last day of a record's collecting event: its year, month and day where it has all three, else its eventDate. */
+/**
+ * The first and last day of a record's collecting event. A valid interval in
+ * eventDate ("2023-01-13/2023-02-03") wins: for an interval GBIF sets year,
+ * month and day to a midpoint, which would make a long event look like one day.
+ * Otherwise the year, month and day where it has all three, else a whole day in
+ * eventDate.
+ */
 export function eventDays(r: Record<string, unknown>): { eventStart: string | null; eventEnd: string | null } {
+  const none = { eventStart: null, eventEnd: null };
+  const date = text(r.eventDate);
+  if (date !== null && date.includes("/")) {
+    const [a, b] = date.split("/");
+    const start = WHOLE_DAY.exec(a ?? "")?.[1];
+    const end = WHOLE_DAY.exec(b ?? "")?.[1];
+    // An interval that is not two whole days (a month to a month) says nothing to the day.
+    return start === undefined || end === undefined ? none : { eventStart: start, eventEnd: end };
+  }
   const { year, month, day } = r;
   if (typeof year === "number" && typeof month === "number" && typeof day === "number") {
     const d = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    // GBIF writes an event that spans days as a range in eventDate and gives no day.
     return { eventStart: d, eventEnd: d };
   }
-  const date = text(r.eventDate);
-  if (date === null) return { eventStart: null, eventEnd: null };
-  const [a, b] = date.split("/");
-  const start = WHOLE_DAY.exec(a ?? "")?.[1] ?? null;
-  const end = b === undefined ? start : (WHOLE_DAY.exec(b)?.[1] ?? null);
-  return start === null || end === null ? { eventStart: null, eventEnd: null } : { eventStart: start, eventEnd: end };
+  const only = WHOLE_DAY.exec(date ?? "")?.[1];
+  return only === undefined ? none : { eventStart: only, eventEnd: only };
 }
 
 /** What a search result is reduced to; null where it has no usable gbifID. */
@@ -300,43 +320,35 @@ const two = (n: number) => String(n).padStart(2, "0");
 
 /**
  * The searches that together hold every record of the query, each under
- * {@link SLICE_MAX}: by year; a year over the limit by month; a month over it
- * by day (an eventDate range of one day). The counts of a level must add up to
- * the level above it, or {@link GbifInconsistent} says some records fall in
- * none (a record with no year, month or day).
+ * {@link SLICE_MAX}: by year, and a year over the limit by month. Each slice
+ * carries the count the facet planned for it. The counts of a level must add up
+ * to the level above it, or {@link GbifInconsistent} says some records fall in
+ * none (a record with no year or month). A month over the limit is not split
+ * further: GBIF's date filter matches only events wholly inside the range, so a
+ * multi-day event would fall out of every one-day query; the dataset is refused
+ * and the month named (the largest in Oregon's is 8,144).
  */
-async function slicesOf(query: string, what: string, opts: GbifFetchOptions): Promise<{ slices: Array<{ query: string; what: string }>; total: number }> {
-  const slices: Array<{ query: string; what: string }> = [];
+async function slicesOf(
+  query: string,
+  what: string,
+  opts: GbifFetchOptions,
+): Promise<{ slices: Array<{ query: string; what: string; count: number }>; total: number }> {
+  const slices: Array<{ query: string; what: string; count: number }> = [];
   const years = await facetCounts(query, "year", what, opts);
   for (const [year, yearCount] of [...years.counts].sort()) {
     const yq = `${query}&year=${year}`;
     if (yearCount <= SLICE_MAX) {
-      slices.push({ query: yq, what: `${what}, ${year}` });
+      slices.push({ query: yq, what: `${what}, ${year}`, count: yearCount });
       continue;
     }
     const months = await facetCounts(yq, "month", `${what}, ${year}`, opts);
     if (months.total !== yearCount) throw new GbifInconsistent(`${what}, ${year}: GBIF counted ${yearCount} and then ${months.total}`);
     for (const [month, monthCount] of [...months.counts].sort((a, b) => Number(a[0]) - Number(b[0]))) {
-      const mq = `${yq}&month=${month}`;
-      if (monthCount <= SLICE_MAX) {
-        slices.push({ query: mq, what: `${what}, ${year}-${two(Number(month))}` });
-        continue;
+      const label = `${year}-${two(Number(month))}`;
+      if (monthCount > SLICE_MAX) {
+        throw new GbifInconsistent(`${what}, ${label}: ${monthCount} records in one month, more than a slice may hold (${SLICE_MAX}); the read cannot slice finer`);
       }
-      // A month with more than the limit is read a day at a time; the days must add up to the month.
-      const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
-      let sum = 0;
-      for (let d = 1; d <= days; d++) {
-        const day = `${year}-${two(Number(month))}-${two(d)}`;
-        const dq = `${query}&eventDate=${day},${day}`;
-        const n = ((await getJson(`/occurrence/search?${dq}&limit=0`, opts)) as { count?: number }).count;
-        if (typeof n !== "number") throw new GbifInconsistent(`${what}, ${day}: GBIF gave no count`);
-        if (n > SLICE_MAX) throw new GbifInconsistent(`${what}, ${day}: ${n} records on one day, more than a slice may hold (${SLICE_MAX})`);
-        sum += n;
-        if (n > 0) slices.push({ query: dq, what: `${what}, ${day}` });
-      }
-      if (sum !== monthCount) {
-        throw new GbifInconsistent(`${what}, ${year}-${two(Number(month))}: the days add up to ${sum} of ${monthCount} records, so some have no day`);
-      }
+      slices.push({ query: `${yq}&month=${month}`, what: `${what}, ${label}`, count: monthCount });
     }
   }
   return { slices, total: years.total };
@@ -356,6 +368,8 @@ export async function fetchDataset(datasetKey: string, opts: GbifFetchOptions = 
   for (const slice of slices) {
     const r = await searchAll(slice.query, slice.what, opts);
     requests += r.requests;
+    // The count the facet planned for the slice must be what the slice held: one record gone from one slice and one added to another keeps the total.
+    if (r.count !== slice.count) throw new GbifInconsistent(`${slice.what}: the facet counted ${slice.count} and the slice ${r.count}`);
     for (const rec of r.records) byId.set(rec.gbifId, rec);
   }
   if (byId.size !== total) {

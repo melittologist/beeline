@@ -128,6 +128,14 @@ const num = async (conn: DuckDBConnection, sql: string): Promise<number> => Numb
  */
 const FOLD = (col: string) => `lower(regexp_replace(${col}, '[^\\p{L}]', '', 'g'))`;
 
+/**
+ * The first word of a name that has a letter in it, folded (a quote or a
+ * stray dot standing apart is not a word), so “J.” Smith reads as J, as J.
+ * Smith does. Empty where the name has no such word.
+ */
+const GIVEN = (col: string) =>
+  `lower(regexp_replace(coalesce(list_filter(string_split_regex(trim(${col}), '\\s+'), lambda t: regexp_replace(t, '[^\\p{L}]', '', 'g') <> '')[1], ''), '[^\\p{L}]', '', 'g'))`;
+
 async function bySeason(conn: DuckDBConnection, table: string, idColumn = "specimen_id"): Promise<BySeason> {
   const [r] = await rowsOf(
     conn,
@@ -234,10 +242,9 @@ export async function loadGbifDataset(
                                   AND ${FOLD("pe.family_name")} = ${FOLD("regexp_extract(trim(part.collector), '([^ ]+)$', 1)")}
                                   AND (nullif(trim(pe.given_name), '') IS NULL
                                        OR NOT contains(trim(part.collector), ' ')
-                                       OR CASE WHEN length(${FOLD("split_part(trim(pe.given_name), ' ', 1)")}) > 1
-                                                AND length(${FOLD("split_part(trim(part.collector), ' ', 1)")}) > 1
-                                               THEN left(${FOLD("split_part(trim(pe.given_name), ' ', 1)")}, 3) = left(${FOLD("split_part(trim(part.collector), ' ', 1)")}, 3)
-                                               ELSE lower(left(trim(pe.given_name), 1)) = lower(left(trim(part.collector), 1)) END)))) AS collector_matches
+                                       OR CASE WHEN length(${GIVEN("pe.given_name")}) > 1 AND length(${GIVEN("part.collector")}) > 1
+                                               THEN left(${GIVEN("pe.given_name")}, 3) = left(${GIVEN("part.collector")}, 3)
+                                               ELSE ${GIVEN("pe.given_name")} <> '' AND left(${GIVEN("pe.given_name")}, 1) = left(${GIVEN("part.collector")}, 1) END)))) AS collector_matches
         FROM gb_parsed p JOIN specimen sp ON sp.entity_id = p.specimen_id JOIN sample sa ON sa.entity_id = sp.sample_id
         WHERE p.specimens = 1 AND p.recorded_by IS NOT NULL`);
       await conn.run(`
@@ -428,7 +435,7 @@ export function describeGbif(outcomes: readonly GbifDatasetOutcome[]): string {
       }
       return (
         `${lead}; ${r.added} added, ${r.changed} changed, ${r.removed} removed` +
-        (r.removed > 0 ? ` (leaving ${seasons(r.specimensLost)} with no row)` : "") +
+        (r.specimensLost.active + r.specimensLost.settled > 0 ? ` (leaving ${seasons(r.specimensLost)} with no row)` : "") +
         (held.length > 0
           ? `; held ${held.join(", ")} (those with a known specimen: ${seasons(r.heldBySeason)}); first held: ${r.heldExamples.slice(0, 5).join("; ")}`
           : "")

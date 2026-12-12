@@ -82,6 +82,10 @@ describe("reading GBIF's answers", () => {
     expect(eventDays({ year: 2025, month: 3, day: 7 })).toEqual({ eventStart: "2025-03-07", eventEnd: "2025-03-07" });
     expect(eventDays({ eventDate: "2025-03-07T10:00:00" })).toEqual({ eventStart: "2025-03-07", eventEnd: "2025-03-07" });
     expect(eventDays({ eventDate: "2025-03-07/2025-03-09" })).toEqual({ eventStart: "2025-03-07", eventEnd: "2025-03-09" });
+    // For an interval GBIF sets year, month and day to a midpoint: the interval wins.
+    expect(eventDays({ eventDate: "2023-01-13/2023-02-03", year: 2023, month: 1, day: 24 })).toEqual({ eventStart: "2023-01-13", eventEnd: "2023-02-03" });
+    // An interval that is not two whole days says nothing to the day, whatever the midpoint says.
+    expect(eventDays({ eventDate: "2023-01/2023-02", year: 2023, month: 1, day: 24 })).toEqual({ eventStart: null, eventEnd: null });
     // A month or a year alone is not a day.
     expect(eventDays({ eventDate: "2025-03" })).toEqual({ eventStart: null, eventEnd: null });
     expect(eventDays({ year: 2025, month: 3 })).toEqual({ eventStart: null, eventEnd: null });
@@ -147,13 +151,47 @@ describe("reading GBIF's answers", () => {
     expect(g.maxOffset()).toBeLessThan(10_000);
   });
 
-  test("a month over the limit is read by day, the days adding up to the month", async () => {
-    const data = [...inMonth(1, 4600, 2019, 7, 4), ...inMonth(10_001, 4600, 2019, 7, 5)];
+  test("a month over the limit refuses the dataset, naming the year and month, and is not split by day", async () => {
+    const g = fakeGbif({ [OSAC.key]: [...inMonth(1, 4600, 2019, 7, 4), ...inMonth(10_001, 4600, 2019, 7, 5)] });
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: g.fetchImpl })).rejects.toThrow(/2019-07: 9200 records in one month/);
+    expect(g.asked.some((a) => new URL(a.url).searchParams.has("eventDate"))).toBe(false);
+  });
+
+  test("a slice that holds other than its facet's count is refused, though the total is unchanged", async () => {
+    // One record leaves 2019-05 and another joins 2019-06 after the facets were read: both slices move, the total does not.
+    const data = [...inMonth(1, 8_000, 2019, 5), ...inMonth(20_001, 1_500, 2019, 6)];
     const g = fakeGbif({ [OSAC.key]: data });
-    const { records } = await fetchDataset(OSAC.key, { ...quick, fetchImpl: g.fetchImpl });
-    expect(records).toHaveLength(9_200);
-    expect(g.asked.map((a) => new URL(a.url).searchParams.get("eventDate")).filter(Boolean)).toContain("2019-07-04,2019-07-04");
-    expect(g.maxOffset()).toBeLessThan(10_000);
+    let pages = 0;
+    const shifting = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).searchParams.get("limit") === "300" && pages++ === 0) {
+        const moved = data.shift()!;
+        data.push({ ...moved, month: 6 });
+      }
+      return g.fetchImpl(input, init);
+    }) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: shifting })).rejects.toThrow(/2019-05: the facet counted 8000 and the slice 7999/);
+  });
+
+  test("a body cut off while it is read is retried like a thrown fetch; JSON that does not parse is not", async () => {
+    let calls = 0;
+    const good = JSON.stringify({ count: 0, endOfRecords: true, results: [], facets: [{ field: "YEAR", counts: [] }] });
+    const cut = (async () => {
+      calls++;
+      if (calls === 1) return { ok: true, status: 200, headers: new Headers(), json: () => Promise.reject(new TypeError("terminated")) } as unknown as Response;
+      return new Response(good, { status: 200 });
+    }) as typeof fetch;
+    await fetchDataset(OSAC.key, { fetchImpl: cut, ...quick });
+    expect(calls).toBe(2);
+    let tries = 0;
+    const garbled = (async () => (tries++, new Response("<html>bad gateway</html>", { status: 200 }))) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { fetchImpl: garbled, ...quick })).rejects.toBeInstanceOf(SyntaxError);
+    expect(tries).toBe(1);
+    // A cancelled run is not retried.
+    const stop = new AbortController();
+    let after = 0;
+    const cancelled = (async () => (after++, { ok: true, status: 200, headers: new Headers(), json: async () => (stop.abort(new Error("shutting down")), Promise.reject(new TypeError("aborted"))) }) as unknown as Response) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { fetchImpl: cancelled, signal: stop.signal, ...quick })).rejects.toThrow(/shutting down/);
+    expect(after).toBe(1);
   });
 
   test("a dataset whose slices do not add up to its count is refused, saying why", async () => {
@@ -416,6 +454,22 @@ describe("tying Oregon's records to specimens by field number", () => {
     expect(r.held).toEqual({ date_disagrees: 2 });
   });
 
+  test("an eventDate interval that overhangs a one-day sample is held, though GBIF's midpoint day is the sample's day", async () => {
+    const y = CURRENT_SEASON;
+    await specimen({ field: "26000060" }); // collected on the 14th of July
+    const r = toRecord({
+      gbifID: "70",
+      fieldNumber: "26000060",
+      recordedBy: "Ada Collector",
+      eventDate: `${y}-07-01/${y}-07-27`,
+      year: y,
+      month: 7,
+      day: 14,
+    })!;
+    expect(r).toMatchObject({ eventStart: `${y}-07-01`, eventEnd: `${y}-07-27` });
+    expect((await load(OSAC, [r])).held).toEqual({ date_disagrees: 1 });
+  });
+
   describe("the collector check, as the removed OSAC loader made it", () => {
     // Ported from `git show 82d2c1ed:test/load-archive.test.ts`, with the person added for each case.
     const person = async (display: string, given: string | null, family: string | null) =>
@@ -449,6 +503,10 @@ describe("tying Oregon's records to specimens by field number", () => {
       expect(await takes(jane, "Jane Smith")).toBe(true);
       expect(await takes(jane, "John Smith")).toBe(false);
       expect(await takes(jane, "Jan Smith")).toBe(true); // three letters agree
+      // An initial with stray punctuation standing apart (curly quotes) is still the initial.
+      expect(await takes(jane, "J. Smith")).toBe(true);
+      expect(await takes(jane, "\u201CJ.\u201D Smith")).toBe(true);
+      expect(await takes(jane, "K. Smith")).toBe(false);
     });
 
     test("punctuation does not matter: O'Loughlin and OLoughlin are one", async () => {
@@ -567,6 +625,17 @@ describe("the guard against deleting what a bad answer would delete", () => {
     expect(await stored(WSU.key)).toEqual([]);
     // The same numbers, differing only in case, are the same numbers.
     expect((await load(WSU, records, { askedNumbers: ["wsda_1", "WSDA_2"] })).refused).toBeNull();
+  });
+
+  test("the summary says which specimens lost their link by season even where no gbifID was removed", async () => {
+    const a = await specimen({ catalog: "WSDA_1", recordId: "u1" });
+    await specimen({ catalog: "WSDA_2", recordId: "u2" });
+    await load(WSU, [rec(1, { catalogNumber: "WSDA_1", occurrenceId: "u1" }), rec(2, { catalogNumber: "WSDA_2", occurrenceId: "u2" })]);
+    // Record 1 now names the second specimen's number: the first specimen has no link, and no gbifID went.
+    const r = await load(WSU, [rec(1, { catalogNumber: "WSDA_2", occurrenceId: "u2" }), rec(2, { catalogNumber: "WSDA_2", occurrenceId: "u2" })]);
+    expect(r).toMatchObject({ removed: 0, specimensLost: { active: 1, settled: 0 } });
+    expect(a).toBeGreaterThan(0);
+    expect(describeGbif([{ dataset: WSU, kind: "read", result: r, requests: 1 }])).toContain("leaving 1 in active seasons and 0 in settled ones with no row");
   });
 
   test("an empty answer is refused even where few specimens had a row", async () => {
