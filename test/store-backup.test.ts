@@ -16,7 +16,9 @@ import {
   backupsToTrash,
   backupTakenAt,
   checkBackup,
+  abortableSleep,
   confirmUpload,
+  listUntilFound,
   writeArchive,
 } from "../src/store-backup.js";
 import { fillOrder, snapshotCatalog, verifySnapshot } from "../src/store-snapshot.js";
@@ -159,13 +161,39 @@ describe("the archive", () => {
 describe("the upload", () => {
   const uploaded: DriveFile = { id: "new", name: "b.tar.gz", size: 10, md5Checksum: "abc", createdTime: "" };
 
-  it("must hold the bytes that were sent, and be in the folder", () => {
-    expect(() => confirmUpload([uploaded], uploaded, { bytes: 10, md5: "abc" })).not.toThrow();
-    // Listed, if not first: a listing a moment behind does not fail a good copy.
-    expect(() => confirmUpload([{ ...uploaded, id: "old" }, uploaded], uploaded, { bytes: 10, md5: "abc" })).not.toThrow();
-    expect(() => confirmUpload([{ ...uploaded, id: "old" }], uploaded, { bytes: 10, md5: "abc" })).toThrow(/does not list it/);
-    expect(() => confirmUpload([uploaded], uploaded, { bytes: 10, md5: "abd" })).toThrow(/MD5/);
-    expect(() => confirmUpload([uploaded], uploaded, { bytes: 11, md5: "abc" })).toThrow(/10 bytes/);
+  it("must hold the bytes that were sent", () => {
+    expect(() => confirmUpload(uploaded, { bytes: 10, md5: "abc" })).not.toThrow();
+    expect(() => confirmUpload(uploaded, { bytes: 10, md5: "abd" })).toThrow(/MD5/);
+    expect(() => confirmUpload(uploaded, { bytes: 11, md5: "abc" })).toThrow(/10 bytes/);
+  });
+
+  it("is listed again, after growing waits, until the folder holds it", async () => {
+    const other = { ...uploaded, id: "old" };
+    const sleeps: number[] = [];
+    const sleep = async (ms: number) => void sleeps.push(ms);
+    let calls = 0;
+    const list = async () => (++calls < 3 ? [other] : [other, uploaded]);
+    expect(await listUntilFound(list, uploaded, { sleep })).toEqual([other, uploaded]);
+    expect(sleeps).toEqual([2000, 5000]);
+  });
+
+  it("gives up after the last listing and says how many there were and over how long", async () => {
+    const sleeps: number[] = [];
+    let calls = 0;
+    const list = async () => (calls++, []);
+    await expect(listUntilFound(list, uploaded, { sleep: async (ms) => void sleeps.push(ms) })).rejects.toThrow(
+      /did not list it after 5 listings over 37 s/,
+    );
+    expect(calls).toBe(5);
+    expect(sleeps).toEqual([2000, 5000, 10000, 20000]);
+  });
+
+  it("stops waiting at once when the run is aborted", async () => {
+    const controller = new AbortController();
+    const pending = listUntilFound(async () => [], uploaded, { sleep: abortableSleep, signal: controller.signal });
+    controller.abort(new Error("stopped"));
+    await expect(pending).rejects.toThrow("stopped");
+    await expect(abortableSleep(60_000, controller.signal)).rejects.toThrow("stopped");
   });
 });
 
@@ -174,7 +202,7 @@ describe("the upload", () => {
  * the folder listing and the bin. Files it holds are whatever it was sent, so
  * the MD5 it reports is computed, not assumed.
  */
-function fakeDrive(folderId: string, existing: string[], opts: { corrupt?: boolean } = {}) {
+function fakeDrive(folderId: string, existing: string[], opts: { corrupt?: boolean; unlistedFor?: number } = {}) {
   const files = existing.map((name, i) => ({
     id: `old${i}`,
     name,
@@ -186,6 +214,9 @@ function fakeDrive(folderId: string, existing: string[], opts: { corrupt?: boole
     bytes: Buffer.alloc(0),
   }));
   let uploading: { name: string; parent: string } | null = null;
+  // The listings so far that leave the new file out, as Drive's search index does for a while.
+  let unlisted = opts.unlistedFor ?? 0;
+  let listings = 0;
   const fetchImpl = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
     const method = init.method ?? "GET";
@@ -217,15 +248,18 @@ function fakeDrive(folderId: string, existing: string[], opts: { corrupt?: boole
       return Response.json({});
     }
     if (method === "GET" && url.pathname === "/drive/v3/files") {
+      listings++;
+      const hide = unlisted > 0 && files.some((f) => f.id === "new");
+      if (hide) unlisted--;
       const listed = files
-        .filter((f) => !f.trashed && f.parent === folderId)
+        .filter((f) => !f.trashed && f.parent === folderId && !(hide && f.id === "new"))
         .sort((a, b) => b.createdTime.localeCompare(a.createdTime))
         .map((f) => ({ id: f.id, name: f.name, md5Checksum: f.md5Checksum, createdTime: f.createdTime, size: String(f.size) }));
       return Response.json({ files: listed });
     }
     return new Response("not faked", { status: 500 });
   };
-  return { files, fetchImpl };
+  return { files, fetchImpl, listingCount: () => listings };
 }
 
 function testServiceAccount(): ServiceAccountKey {
@@ -248,6 +282,7 @@ describe("a night's backup", () => {
     authored?: (dir: string) => string[],
   ) => {
     vi.stubGlobal("fetch", drive.fetchImpl);
+    const sleeps: number[] = [];
     const { conn, dir, catalog } = await storeWithData();
     await writeFile(join(dir, "person-change.csv"), "when,person_ref\n");
     await before?.(dir);
@@ -260,8 +295,9 @@ describe("a night's backup", () => {
       drive: { key: testServiceAccount(), folderId: "folder" },
       step: (_label, fn) => fn(),
       now: () => now,
+      sleep: async (ms) => void sleeps.push(ms),
     });
-    return { result, dir };
+    return { result, dir, sleeps };
   };
 
   it("uploads one archive that restores, and moves what the retention rule lets go to the bin", async () => {
@@ -466,6 +502,24 @@ describe("a night's backup", () => {
     // The bad upload must not stay under a backup's name, where it could be
     // the month's copy kept for a year; and retention, which never ran, has
     // binned nothing else.
+    expect(drive.files.filter((f) => f.trashed).map((f) => f.id)).toEqual(["new"]);
+    // A wrong checksum is final: the folder was not listed again.
+    expect(drive.listingCount()).toBe(0);
+  });
+
+  it("lists the folder again when Drive's index is behind, then goes on as usual", async () => {
+    const drive = fakeDrive("folder", [backupName(new Date("2026-09-20T10:00:00Z")), backupName(new Date("2026-09-01T10:00:00Z"))], { unlistedFor: 2 });
+    const { result, sleeps } = await run(drive, new Date("2026-10-12T10:00:00Z"));
+    expect(sleeps).toEqual([2000, 5000]);
+    expect(drive.listingCount()).toBe(3);
+    expect(result.trashed).toEqual([backupName(new Date("2026-09-20T10:00:00Z"))]);
+    expect(drive.files.filter((f) => f.trashed).map((f) => f.id)).not.toContain("new");
+  });
+
+  it("fails, and bins the upload, when the folder never lists it", async () => {
+    const drive = fakeDrive("folder", [backupName(new Date("2026-08-15T10:00:00Z"))], { unlistedFor: 99 });
+    await expect(run(drive, new Date("2026-10-12T10:00:00Z"))).rejects.toThrow(/^confirm the upload: .*did not list it after 5 listings over 37 s/);
+    expect(drive.listingCount()).toBe(5);
     expect(drive.files.filter((f) => f.trashed).map((f) => f.id)).toEqual(["new"]);
   });
 });

@@ -225,6 +225,8 @@ export interface BackupOptions {
   step: <T>(label: string, fn: () => Promise<T>) => Promise<T>;
   signal?: AbortSignal;
   now?: () => Date;
+  /** Waits between listings of the folder while the new file is missing from it. Tests pass a stub. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 export interface BackupResult {
@@ -346,9 +348,12 @@ export async function backUp(conn: DuckDBConnection, opts: BackupOptions): Promi
       uploadFile(token, { folderId: opts.drive.folderId, path: archive, name, mimeType: BACKUP_MIME, signal: opts.signal }),
     );
     const listed = await step("confirm the upload", async () => {
-      const found = await listFolder(token, opts.drive.folderId, opts.signal);
       try {
-        confirmUpload(found, uploaded, { bytes, md5 });
+        confirmUpload(uploaded, { bytes, md5 });
+        return await listUntilFound(() => listFolder(token, opts.drive.folderId, opts.signal), uploaded, {
+          sleep: opts.sleep ?? abortableSleep,
+          signal: opts.signal,
+        });
       } catch (err) {
         // A file that failed its check must not stay in the folder under a
         // backup's name: the retention rule keeps the FIRST copy of each
@@ -359,7 +364,6 @@ export async function backUp(conn: DuckDBConnection, opts: BackupOptions): Promi
         });
         throw err;
       }
-      return found;
     });
 
     const trash = backupsToTrash(listed, takenAt);
@@ -525,20 +529,63 @@ export async function keepQueryCopy(source: string, target: string, protectedPat
 /**
  * What Drive stored must be what was sent: Drive computes the MD5 from the
  * bytes it holds, so a match is the only evidence on offer that the bytes
- * there are the bytes here. And the folder, listed afterwards, must hold it,
- * since the retention rule is worked out from that listing. Holding it, not
- * leading with it: a listing a moment behind is no reason to fail a good copy.
+ * there are the bytes here. This check is strict and made once.
  */
-export function confirmUpload(listed: DriveFile[], uploaded: DriveFile, local: { bytes: number; md5: string }): void {
+export function confirmUpload(uploaded: DriveFile, local: { bytes: number; md5: string }): void {
   if (uploaded.size !== local.bytes || uploaded.md5Checksum !== local.md5) {
     throw new Error(
       `${uploaded.name} on Drive is ${uploaded.size} bytes with MD5 ${uploaded.md5Checksum ?? "unknown"}; ` +
         `the archive sent was ${local.bytes} bytes with MD5 ${local.md5}`,
     );
   }
-  if (!listed.some((f) => f.id === uploaded.id)) {
-    throw new Error(`uploaded ${uploaded.name}, but the folder does not list it`);
+}
+
+/** Milliseconds to wait before each further listing of the folder: the first listing is at once, so five listings in all. */
+export const LISTING_WAITS_MS = [2000, 5000, 10000, 20000];
+
+/**
+ * The folder, listed after the upload, must hold the new file, since the
+ * retention rule is worked out from that listing. Drive builds a folder
+ * listing from its search index, which can lag a finished upload by a minute
+ * (the nightly backup failed twice on 2026-12-12 with the right size and MD5),
+ * so a listing without the file is repeated, after a longer wait each time,
+ * before the upload is called missing. Returns the listing that holds it.
+ */
+export async function listUntilFound(
+  list: () => Promise<DriveFile[]>,
+  uploaded: DriveFile,
+  opts: { sleep: (ms: number, signal?: AbortSignal) => Promise<void>; signal?: AbortSignal; waits?: number[] },
+): Promise<DriveFile[]> {
+  const waits = opts.waits ?? LISTING_WAITS_MS;
+  let waited = 0;
+  for (let listings = 1; ; listings++) {
+    const found = await list();
+    if (found.some((f) => f.id === uploaded.id)) return found;
+    if (listings > waits.length) {
+      throw new Error(
+        `uploaded ${uploaded.name}, but the folder did not list it after ${listings} listings over ${Math.round(waited / 1000)} s`,
+      );
+    }
+    const wait = waits[listings - 1]!;
+    await opts.sleep(wait, opts.signal);
+    waited += wait;
   }
+}
+
+/** Wait, and stop at once if the run is aborted meanwhile. */
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(0)} MB`;
