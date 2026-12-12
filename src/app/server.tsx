@@ -4062,11 +4062,9 @@ export function createApp({
   // (`act`): the marking is done, so the listing opens as it was before the
   // admin chose to reprint (Peter, 2026-12-12, beeline-m3qo). The filters stay.
   const withoutAction = (back: string) => {
-    const [path = "/specimens", query = ""] = back.split("?", 2);
-    const params = new URLSearchParams(query);
-    params.delete("act");
-    const rest = params.toString();
-    return rest === "" ? path : `${path}?${rest}`;
+    const url = new URL(back, "http://beeline.invalid");
+    url.searchParams.delete("act");
+    return `${url.pathname}${url.search}`;
   };
   const decideReprint = async (c: Context<AppEnv>, form: URLSearchParams | FormData) => {
     if (!c.get("admin")) return c.text("Admins only.", 403);
