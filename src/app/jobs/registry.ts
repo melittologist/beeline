@@ -39,6 +39,7 @@ import { revokeOrphanedKeys } from "../api-keys.js";
 import { forgetEntryTaxa } from "../determine.js";
 import { describeRefresh, refreshEcdysisTaxonomy } from "../../load-ecdysis-taxonomy.js";
 import { basename, join } from "node:path";
+import { describeGbif, gbifTrouble, readGbif, type ReadGbifOptions } from "../../load-gbif.js";
 import { describeDiscoverLife, refreshDiscoverLife } from "../../load-discoverlife.js";
 import { fetchEcdysisTaxonomyInChild } from "../../fetch-ecdysis-taxonomy-child.js";
 import type { Job, JobContext } from "./framework.js";
@@ -202,6 +203,39 @@ export async function refreshInatTaxa(
     }
     opts.onFailure?.();
     return `taxa fetch failed (${(err as Error).message}); what it had stored stays`;
+  }
+}
+
+/**
+ * How long the weekly GBIF job may run, whatever the requests are doing. Washington's and British Columbia's
+ * specimens are asked for 100 numbers a request (about 540 requests) and Oregon's dataset paged 300 records at a time
+ * (about 220), at a tenth of a second of courtesy after each: well under ten minutes when GBIF answers.
+ */
+export const GBIF_DEADLINE_MS = 30 * 60_000;
+
+/**
+ * Which specimens GBIF holds (beeline-t1ua): each dataset GBIF has crawled again, asked for and tied to specimens
+ * (src/load-gbif.ts). NEVER FAILS THE RUN, for refreshInatTaxa's reason: a link to GBIF a week stale costs a page
+ * nothing but the newest records. A dataset that could not be read, or whose answer the deletion guard refused,
+ * marks the step failed so /jobs and the menu say so, and the others still run. A shutdown is rethrown.
+ */
+export async function refreshGbif(
+  conn: JobContext["conn"],
+  opts: ReadGbifOptions & Tolerant & { deadlineMs?: number } = {},
+): Promise<string> {
+  const deadlineMs = opts.deadlineMs ?? GBIF_DEADLINE_MS;
+  const deadline = AbortSignal.timeout(deadlineMs);
+  const signal = opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline;
+  try {
+    const outcomes = await readGbif(conn, { ...opts, signal });
+    if (gbifTrouble(outcomes)) opts.onFailure?.();
+    return describeGbif(outcomes);
+  } catch (err) {
+    opts.signal?.throwIfAborted();
+    opts.onFailure?.();
+    return deadline.aborted
+      ? `GBIF read stopped after ${Math.round(deadlineMs / 60_000)} minutes; what was written stays and the rest waits for next week`
+      : `GBIF read failed (${(err as Error).message}); what was written stays`;
   }
 }
 
@@ -748,6 +782,18 @@ export function buildJobs(
           fetchTaxonomy: fetchEcdysisTaxonomyInChild,
         });
         return describeRefresh(result);
+      },
+    },
+    {
+      // Which specimens GBIF holds (beeline-t1ua), once a week on Wednesday after midnight: a
+      // dataset GBIF has not crawled again is skipped, since its crawls come about weekly. Not in the 3am
+      // slot, where the backup and the Ecdysis fetch already run, and well before the 1am jobs: a full
+      // read is about 760 requests, and the job stops itself at GBIF_DEADLINE_MS.
+      name: "gbif",
+      schedule: { kind: "weeklyLA", weekday: 3, hour: 0 },
+      window: "night",
+      async run(ctx) {
+        return tolerantStep(ctx, "read GBIF", (onFailure) => refreshGbif(ctx.conn, { signal: ctx.signal, onFailure }));
       },
     },
     {

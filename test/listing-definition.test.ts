@@ -26,6 +26,7 @@ const NON_DEFAULT: { [K in FilterKey]: ListingQuery[K] } = {
   year: 2025,
   labels: "waiting",
   ecdysis: "expected",
+  gbif: "in",
   kind: "trap",
   qc: "warning",
   flag: "staff_hold",

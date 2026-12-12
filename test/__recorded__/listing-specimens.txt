@@ -1039,6 +1039,45 @@ specimens / staff / filter ecdysis=expected / countSpecimens by atlas
 specimens / staff / filter ecdysis=expected / countSpecimens by kind
   1. e503a030  ["WaBA", "BC", "WaBA", "BC"]
 
+specimens / staff / filter gbif=in / listSpecimens
+  1. 2c185ca2  [50, 0]
+  2. e28c833b  []
+
+specimens / staff / filter gbif=in / specimenListingBase total
+  1. e28c833b  []
+
+specimens / staff / filter gbif=in / countSpecimens
+  1. 988e835f  []
+
+specimens / staff / filter gbif=in / countSpecimens by season
+  1. a0a8e7ba  []
+
+specimens / staff / filter gbif=in / countSpecimens by atlas
+  1. e989ab0c  []
+
+specimens / staff / filter gbif=in / countSpecimens by kind
+  1. c126de33  []
+
+specimens / staff / filter gbif=not / listSpecimens
+  1. 14fbb851  [50, 0]
+  2. d220cd35  [15, 22, 29, 36, 19, 26, 33, 40]
+  3. fc58697a  []
+
+specimens / staff / filter gbif=not / specimenListingBase total
+  1. fc58697a  []
+
+specimens / staff / filter gbif=not / countSpecimens
+  1. e1f4dbbe  []
+
+specimens / staff / filter gbif=not / countSpecimens by season
+  1. 49d79caa  []
+
+specimens / staff / filter gbif=not / countSpecimens by atlas
+  1. 8d06b111  []
+
+specimens / staff / filter gbif=not / countSpecimens by kind
+  1. 23ccc346  []
+
 specimens / staff / filter qc=flagged / listSpecimens
   1. 77bed939  [50, 0]
   2. e3b9178e  []
@@ -4119,6 +4158,45 @@ specimens / volunteer / filter ecdysis=expected / countSpecimens by atlas
 
 specimens / volunteer / filter ecdysis=expected / countSpecimens by kind
   1. fca7b22c  [9, "WaBA", "BC", "WaBA", "BC"]
+
+specimens / volunteer / filter gbif=in / listSpecimens
+  1. 32c4b1cc  [9, 50, 0, 9]
+  2. 8e130add  [9]
+
+specimens / volunteer / filter gbif=in / specimenListingBase total
+  1. 8e130add  [9]
+
+specimens / volunteer / filter gbif=in / countSpecimens
+  1. d35c8ea7  [9]
+
+specimens / volunteer / filter gbif=in / countSpecimens by season
+  1. 07fc0547  [9]
+
+specimens / volunteer / filter gbif=in / countSpecimens by atlas
+  1. 0162c2be  [9]
+
+specimens / volunteer / filter gbif=in / countSpecimens by kind
+  1. a1200d8d  [9]
+
+specimens / volunteer / filter gbif=not / listSpecimens
+  1. 2b28835b  [9]
+  2. a4fccd4c  [9, 50, 0, 9]
+  3. d220cd35  [15, 22, 29, 36, 19, 26, 33, 40]
+
+specimens / volunteer / filter gbif=not / specimenListingBase total
+  1. 2b28835b  [9]
+
+specimens / volunteer / filter gbif=not / countSpecimens
+  1. 74dc0ccb  [9]
+
+specimens / volunteer / filter gbif=not / countSpecimens by season
+  1. f86990bb  [9]
+
+specimens / volunteer / filter gbif=not / countSpecimens by atlas
+  1. c04c09b0  [9]
+
+specimens / volunteer / filter gbif=not / countSpecimens by kind
+  1. a9113b41  [9]
 
 specimens / volunteer / filter qc=flagged / listSpecimens
   1. 1878d0b4  [9, 50, 0, 9]

@@ -1496,6 +1496,24 @@ export interface SpecimenCatalogNumberTable {
   loaded_at: Timestamped;
 }
 
+/** A record GBIF holds for a specimen (beeline-t1ua): one row per GBIF record, written only by the weekly gbif job. */
+export interface SpecimenGbifOccurrenceTable {
+  gbif_id: BigIntCol;
+  specimen_id: number;
+  dataset_key: string;
+  occurrence_id: string | null;
+  matched_value: string;
+  first_seen_at: Timestamped;
+}
+
+/** What the weekly gbif job last read of each GBIF dataset (beeline-t1ua). */
+export interface GbifDatasetReadTable {
+  dataset_key: string;
+  crawled_at: RequiredTimestamp | null;
+  specimens_asked: number;
+  read_at: RequiredTimestamp;
+}
+
 /** What became of the pin, as a staff inventory stated it (beeline-fud5): dwc:disposition and dwc:occurrenceRemarks. */
 export interface SpecimenDispositionTable {
   specimen_id: number;
@@ -2584,6 +2602,8 @@ export interface Database {
   ecdysis_identification: EcdysisIdentificationTable;
   determination_merged: DeterminationMergedTable;
   specimen_catalog_number: SpecimenCatalogNumberTable;
+  specimen_gbif_occurrence: SpecimenGbifOccurrenceTable;
+  gbif_dataset_read: GbifDatasetReadTable;
   specimen_disposition: SpecimenDispositionTable;
   worksheet_determination: WorksheetDeterminationTable;
   legacy_duplicate_record: LegacyDuplicateRecordTable;

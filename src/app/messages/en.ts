@@ -1031,6 +1031,12 @@ export const en = {
       ecdysisExpected: "Expected in Ecdysis, not there",
       ecdysisHint:
         "In what Beeline last read from Ecdysis. For Washington that is the Washington Bee Atlas dataset, not the whole collection. Expected means it has a printed label, is not marked missing, and Ecdysis already holds bees of its program from the same year.",
+      /** Whether GBIF holds the specimen (beeline-t1ua). */
+      gbif: "GBIF",
+      gbifAny: "Any",
+      gbifIn: "In GBIF",
+      gbifNot: "Not in GBIF",
+      gbifHint: "In what Beeline last found on GBIF. Oregon's come through OSAC.",
       /** The pill of the filter to one sample's specimens (beeline-8jj2.3); its value is the sample's name. */
       sample: "Sample",
       /** The first line of a sample's Specimens cell: its total, linking to those specimens once any has a label on paper. */
@@ -1956,9 +1962,15 @@ export const en = {
         statedBy: (name: string, date: string) => `Stated by ${name}, ${date}.`,
       },
       /** What Ecdysis reported for this specimen, shown only where it has (beeline-8dx9.11). */
+      /** Where the specimen is published: Ecdysis's catalog number and GBIF's records (beeline-8dx9.11, beeline-t1ua). */
       ecdysis: {
-        heading: "Ecdysis",
-        catalogNumber: "Catalog number",
+        heading: "Published",
+        catalogNumber: "Ecdysis catalog number",
+        gbif: "GBIF",
+        /** The row's text for one record: its number, which opens the record on GBIF. */
+        gbifRecord: (id: number) => `Record ${id}`,
+        /** After the number, for Oregon: the record is OSAC's, and Beeline found it by field number, collector and day. */
+        viaOsac: "published through OSAC",
       },
       /** Every time a label for this specimen went into a print run (schema/035). */
       labels: {
@@ -3570,6 +3582,8 @@ export const en = {
         "Checks Ecdysis and always downloads a fresh copy, which a program's Data tab needs before it makes a specimens file for upload. Started from a Data tab by a lead or an admin, never by the clock.",
       "ecdysis-fetch":
         "Brings back the determinations made in Ecdysis, Washington's museum database. Downloads the collection only when Ecdysis says something changed, and otherwise reloads the copy it kept; names Beeline lacks are taken from Ecdysis's own list of names where it accepts them, and the rest are listed in the run.",
+      gbif:
+        "Asks GBIF which records it holds for Beeline's specimens, once a week: Washington's and British Columbia's by catalog number, and Oregon's through the Oregon Bee Atlas dataset that OSAC publishes, by field number, collector and day. It keeps only the record number that opens the record on GBIF, and no identification. A dataset GBIF has not crawled again is skipped. The run lists the records it held back and why, and refuses to remove rows when an answer would leave many specimens without one.",
       "ideal-logic-registrants":
         "Reads who has registered for Master Melittology from Ideal Logic, OSU Extension's registration system. It keeps each registrant's name, the atlases they named and the iNaturalist handle they typed, and never their email or home address. A person is linked to their registration when the handle they typed is their iNaturalist login and the name is theirs; the rest are left for staff.",
       discoverlife:

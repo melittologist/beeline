@@ -136,6 +136,11 @@ async function world({ extras = false }: { extras?: boolean } = {}) {
   await conn.run(
     `INSERT INTO specimen_catalog_number (specimen_id, catalog_number) SELECT entity_id, 'OSAC_0001234' FROM specimen WHERE field_number = 'OBA00001'`,
   );
+  // GBIF holds that specimen: Oregon's records come through OSAC's dataset (beeline-t1ua).
+  await conn.run(
+    `INSERT INTO specimen_gbif_occurrence (gbif_id, specimen_id, dataset_key, occurrence_id, matched_value)
+     SELECT 5141278094, entity_id, '1fa69ff3-3e40-465f-927f-12b1484d3731', 'https://osac.oregonstate.edu/OBS/OBA_1', 'OBA00001' FROM specimen WHERE field_number = 'OBA00001'`,
+  );
   // Staff's notes on Bob's obscured sample, which can say where it was.
   await conn.run(`INSERT INTO sample_hold (sample_id, reason, held_by) VALUES (${b2}, '${SECRET.note}', ${sam})`);
   await conn.run(
@@ -940,8 +945,10 @@ describe("what the API publishes of a record, field by field", () => {
     );
     const specimen = await w.json(w.keys.alice, `/specimens/${sample.specimens.rows[0].id}`);
     expect(Object.keys(specimen.specimen).sort()).toEqual(
-      ["catalog_number", "disposition", "ecdysis_record_id", "field_number", "id", "remarks", "remarks_by", "remarks_on", "specimen_id", "specimen_number", "url"].sort(),
+      ["catalog_number", "disposition", "ecdysis_record_id", "field_number", "gbif", "id", "remarks", "remarks_by", "remarks_on", "specimen_id", "specimen_number", "url"].sort(),
     );
+    // The GBIF records of the specimen, with whether they come through OSAC (beeline-t1ua).
+    expect(specimen.specimen.gbif).toEqual([{ gbif_id: 5141278094, dataset_key: "1fa69ff3-3e40-465f-927f-12b1484d3731", via_osac: true }]);
     // The sample inside a specimen has none of the specimen's own columns.
     expect(Object.keys(specimen.sample).sort()).toEqual(Object.keys(sample.sample).sort());
     for (const own of ["specimen_number", "field_number", "disposition", "remarks"]) expect(specimen.sample).not.toHaveProperty(own);
@@ -1203,7 +1210,7 @@ describe("how much the API lets one person ask of the machine", () => {
 describe("which parameters the listing endpoints take", () => {
   // A filter is offered by the API only when its definition (src/app/listings.ts) carries an `api` text. This
   // list is the whole of what is offered, so a new filter is not exposed to programs without somebody changing it here.
-  const FILTERS_AND_ORDER = ["scope", "q", "from", "to", "place", "collector", "member", "taxon", "host", "host_rank", "protected_plant", "det", "genus_agreement", "year", "labels", "ecdysis", "kind", "qc", "flag"];
+  const FILTERS_AND_ORDER = ["scope", "q", "from", "to", "place", "collector", "member", "taxon", "host", "host_rank", "protected_plant", "det", "genus_agreement", "year", "labels", "ecdysis", "gbif", "kind", "qc", "flag"];
   const LOOKUPS = ["sample_number", "field_number", "catalog_number", "inat_observation_id"];
 
   it("describes exactly these parameters for the samples and specimens listings and their counts", () => {

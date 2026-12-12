@@ -239,7 +239,7 @@ export const SAMPLE_PUBLISHED: Publish<SampleDetail> = {
 };
 export const SPECIMEN_PUBLISHED: Publish<Omit<SpecimenDetail, "sample">> = {
   specimen_id: true, specimen_number: true, field_number: true, disposition: true, remarks: true, remarks_by: true, remarks_on: true,
-  catalog_number: true, ecdysis_record_id: true,
+  catalog_number: true, ecdysis_record_id: true, gbif: true,
 };
 export const SPECIMEN_ROW_PUBLISHED: Publish<SampleSpecimenRow> = {
   specimen_id: true, specimen_number: true, field_number: true, label_state: true, label_at: true, reprint_requested: true, reprint_to: true,

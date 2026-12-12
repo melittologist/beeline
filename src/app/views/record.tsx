@@ -3,6 +3,7 @@ import { liveEndOf } from "../../live-end.js";
 import type { Messages } from "../messages/index.js";
 import { determineHref } from "./determine.js";
 import { ecdysisRecordUrl } from "../ecdysis-link.js";
+import { gbifOccurrenceUrl } from "../../fetch-gbif.js";
 import { inatObservationUrl } from "../inat-link.js";
 import type { SpecimenLabelRow, SpecimenReprint } from "../print-runs.js";
 import type { PrintRunState } from "../../model.js";
@@ -1855,25 +1856,39 @@ export function SpecimenPage({
         />
       </Card>
 
-      {/* The number Ecdysis reported, as a link to its record where it gave
-          one (beeline-8dx9.11). No card for a specimen Ecdysis has not
-          reported: there is nothing to say about it. */}
-      {specimen.catalog_number !== null && (
+      {/* Where the specimen is published: the number Ecdysis reported, as a
+          link to its record where it gave one (beeline-8dx9.11), and the
+          records GBIF holds (beeline-t1ua). No card for a specimen in
+          neither: there is nothing to say about it. */}
+      {(specimen.catalog_number !== null || specimen.gbif.length > 0) && (
         <Card>
           <h2>{c.ecdysis.heading}</h2>
           <DetailList
             items={[
-              {
-                term: c.ecdysis.catalogNumber,
-                value:
-                  ecdysisRecordUrl(specimen.ecdysis_record_id) === null ? (
-                    <span class="mono">{specimen.catalog_number}</span>
-                  ) : (
-                    <a class="mono" href={ecdysisRecordUrl(specimen.ecdysis_record_id)!}>
-                      {specimen.catalog_number}
+              specimen.catalog_number === null
+                ? null
+                : {
+                    term: c.ecdysis.catalogNumber,
+                    value:
+                      ecdysisRecordUrl(specimen.ecdysis_record_id) === null ? (
+                        <span class="mono">{specimen.catalog_number}</span>
+                      ) : (
+                        <a class="mono" href={ecdysisRecordUrl(specimen.ecdysis_record_id)!}>
+                          {specimen.catalog_number}
+                        </a>
+                      ),
+                  },
+              ...specimen.gbif.map((g) => ({
+                term: c.ecdysis.gbif,
+                value: (
+                  <>
+                    <a class="mono" href={gbifOccurrenceUrl(g.gbif_id)}>
+                      {c.ecdysis.gbifRecord(g.gbif_id)}
                     </a>
-                  ),
-              },
+                    {g.via_osac && <Meta> {c.ecdysis.viaOsac}</Meta>}
+                  </>
+                ),
+              })),
             ]}
           />
         </Card>

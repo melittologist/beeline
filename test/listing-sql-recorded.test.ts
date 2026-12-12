@@ -215,6 +215,7 @@ function listingCases(sorts: readonly ListingQuery["sort"][]): Case[] {
   for (const genus of ["agreed", "disagreed"] as const) cases.push(q(`filter genus_agreement=${genus}`, { genus }));
   for (const labels of ["waiting", "printed"] as const) cases.push(q(`filter labels=${labels}`, { labels }));
   for (const ecdysis of ["in", "not", "expected"] as const) cases.push(q(`filter ecdysis=${ecdysis}`, { ecdysis }));
+  for (const gbif of ["in", "not"] as const) cases.push(q(`filter gbif=${gbif}`, { gbif }));
   for (const qc of ["flagged", "blocking", "warning", "clean", "locality"] as const) cases.push(q(`filter qc=${qc}`, { qc }));
   for (const flag of QC_RULE_NAMES) cases.push(q(`filter flag=${flag}`, { flag }));
   cases.push(q("filter page=2", { page: 2 }));

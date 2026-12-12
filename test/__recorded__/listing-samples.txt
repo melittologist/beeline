@@ -1077,6 +1077,46 @@ samples / staff / filter ecdysis=expected / countSamples by atlas
 samples / staff / filter ecdysis=expected / countSamples by kind
   1. f956f259  ["WaBA", "BC", "WaBA", "BC"]
 
+samples / staff / filter gbif=in / listSamples
+  1. 93ad2d3e  [50, 0, 11, 11, 11]
+  2. e29e40bb  []
+
+samples / staff / filter gbif=in / samplesCountQuery
+  1. e29e40bb  []
+
+samples / staff / filter gbif=in / countSamples
+  1. e29e40bb  []
+
+samples / staff / filter gbif=in / countSamples by season
+  1. e5cb3df9  []
+
+samples / staff / filter gbif=in / countSamples by atlas
+  1. 5833b709  []
+
+samples / staff / filter gbif=in / countSamples by kind
+  1. 46ccf10d  []
+
+samples / staff / filter gbif=not / listSamples
+  1. 4d5d98e6  []
+  2. 56c2ce82  [50, 0, 11, 11, 11]
+  3. c8e32b6b  [15, 22, 29, 36, 19, 26, 33, 40]
+  4. d220cd35  [15, 22, 29, 36, 19, 26, 33, 40]
+
+samples / staff / filter gbif=not / samplesCountQuery
+  1. 4d5d98e6  []
+
+samples / staff / filter gbif=not / countSamples
+  1. 4d5d98e6  []
+
+samples / staff / filter gbif=not / countSamples by season
+  1. f535e4e1  []
+
+samples / staff / filter gbif=not / countSamples by atlas
+  1. 3dc480cc  []
+
+samples / staff / filter gbif=not / countSamples by kind
+  1. 7871edde  []
+
 samples / staff / filter qc=flagged / listSamples
   1. 01fdb5f6  [50, 0, 11, 11, 11]
   2. 8587aa8e  []
@@ -3988,6 +4028,46 @@ samples / volunteer / filter ecdysis=expected / countSamples by atlas
 
 samples / volunteer / filter ecdysis=expected / countSamples by kind
   1. a2d9f86a  [9, "WaBA", "BC", "WaBA", "BC"]
+
+samples / volunteer / filter gbif=in / listSamples
+  1. 27e10d89  [9, 50, 0, 9, 9, 9, 9]
+  2. 54cbff73  [9]
+
+samples / volunteer / filter gbif=in / samplesCountQuery
+  1. 54cbff73  [9]
+
+samples / volunteer / filter gbif=in / countSamples
+  1. 54cbff73  [9]
+
+samples / volunteer / filter gbif=in / countSamples by season
+  1. 2a5dbbfd  [9]
+
+samples / volunteer / filter gbif=in / countSamples by atlas
+  1. 24a0f095  [9]
+
+samples / volunteer / filter gbif=in / countSamples by kind
+  1. 6aa82891  [9]
+
+samples / volunteer / filter gbif=not / listSamples
+  1. 127655e1  [9, 50, 0, 9, 9, 9, 9]
+  2. 4d4bb9a7  [15, 22, 29, 36, 26, 40]
+  3. 5187be2b  [9]
+  4. d220cd35  [15, 22, 29, 36, 19, 26, 33, 40]
+
+samples / volunteer / filter gbif=not / samplesCountQuery
+  1. 5187be2b  [9]
+
+samples / volunteer / filter gbif=not / countSamples
+  1. 5187be2b  [9]
+
+samples / volunteer / filter gbif=not / countSamples by season
+  1. 9b122eb8  [9]
+
+samples / volunteer / filter gbif=not / countSamples by atlas
+  1. ac8838f0  [9]
+
+samples / volunteer / filter gbif=not / countSamples by kind
+  1. ada6a5ff  [9]
 
 samples / volunteer / filter qc=flagged / listSamples
   1. 3a82030b  [9, 50, 0, 9, 9, 9, 9]
