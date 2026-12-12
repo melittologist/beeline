@@ -787,7 +787,7 @@ export function buildJobs(
     {
       // Which specimens GBIF holds (beeline-t1ua), once a week on Wednesday after midnight. Every run reads every
       // dataset (src/load-gbif.ts). Not in the 3am slot, where the backup and the Ecdysis fetch already run, and well before the 1am jobs: a full
-      // read is about 760 requests, and the job stops itself at GBIF_DEADLINE_MS.
+      // read is about 790 requests (450 Washington, 95 BC, 242 Oregon), and the job stops itself at GBIF_DEADLINE_MS.
       name: "gbif",
       schedule: { kind: "weeklyLA", weekday: 3, hour: 0 },
       window: "night",
