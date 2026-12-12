@@ -209,7 +209,7 @@ export async function refreshInatTaxa(
 /**
  * How long the weekly GBIF job may run, whatever the requests are doing. Washington's and British Columbia's
  * specimens are asked for 100 numbers a request (about 540 requests) and Oregon's dataset paged 300 records at a time
- * (about 250 pages, in slices under GBIF's 10,000-result window), at a tenth of a second of courtesy after each: well under ten minutes when GBIF answers.
+ * (about 240 pages, in slices under GBIF's 10,000-result window), at a tenth of a second of courtesy after each. Oregon alone took 242 requests and 403 s from Hostess on 2026-12-12; the whole job is expected to take about 15 minutes.
  */
 export const GBIF_DEADLINE_MS = 30 * 60_000;
 
