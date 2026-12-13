@@ -1307,7 +1307,9 @@ export async function gatherSpecimen(
     recordFindings(deps.db, specimen.sample.sample_id).then((f) => visibleFindings(f, specimen.sample)),
     specimenLabels(deps.db, specimen.specimen_id),
     specimenReprint(deps.db, specimen.specimen_id),
-    specimenPhotos(deps.db, specimen.specimen_id),
+    // A photo of a pinned bee often shows its label, which prints the coordinates and locality, so where the
+    // sample's location is withheld from this reader the photos are not even read.
+    specimen.sample.location_withheld ? Promise.resolve([]) : specimenPhotos(deps.db, specimen.specimen_id),
   ]);
   return { specimen, events, findings, labels, reprint, photos };
 }

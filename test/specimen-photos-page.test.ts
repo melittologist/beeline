@@ -43,9 +43,13 @@ async function fetchPhotos(results: unknown[]) {
   await syncSpecimenField(conn, WABA, { token: "test-jwt", perPage: 50, pageDelayMs: 0, fetchImpl: fetched(results) });
 }
 
-async function scene() {
+async function scene(signedInAs: "ada" | "bob" | "staff" = "ada") {
   const [[ada]] = (await (await conn.run(`INSERT INTO person (display_name) VALUES ('Ada Adams') RETURNING entity_id`)).getRows()) as [[number]];
   await conn.run(`INSERT INTO inat_account (person_id, inat_user_id, login) VALUES (${ada}, ${ADA_INAT}, 'ada')`);
+  const [[bob]] = (await (await conn.run(`INSERT INTO person (display_name) VALUES ('Bob Barnes') RETURNING entity_id`)).getRows()) as [[number]];
+  const [[staff]] = (await (await conn.run(`INSERT INTO person (display_name) VALUES ('Sam Staff') RETURNING entity_id`)).getRows()) as [[number]];
+  await conn.run(`INSERT INTO person_admin (person_id) VALUES (${staff})`);
+  const reader = { ada, bob, staff }[signedInAs];
   const sample = await insertCleanSample(conn, {
     collector_id: String(ada),
     atlas_id: `(SELECT entity_id FROM program WHERE code = 'WaBA')`,
@@ -62,7 +66,7 @@ async function scene() {
     db: createKysely(instance),
     config: { environment: "sandbox" as const, origin: "http://localhost:3054" },
     inat: unusedInat,
-    resolveSession: async () => ({ personId: ada, login: "ada", iconUrl: null }),
+    resolveSession: async () => ({ personId: reader, login: signedInAs, iconUrl: null }),
   });
   return { app, first: await idOf("25012345"), second: await idOf("25012346") };
 }
@@ -205,6 +209,32 @@ describe("photo display", () => {
     const body = await page(app, `/specimens/${first}`);
     // Only the observation by a stranger says it; the collector's own does not.
     expect(body.split(en.record.specimen.photos.byOther).length - 1).toBe(1);
+  });
+});
+
+describe("a sample whose location is withheld", () => {
+  const shows = async (as: "ada" | "bob" | "staff") => {
+    const { app, first } = await scene(as);
+    // iNaturalist keeps the true location of a taxon it protects from everyone but the observer.
+    await conn.run(`UPDATE sample SET taxon_geoprivacy = 'obscured'`);
+    await fetchPhotos([observation(700020, "25012345", [{ url: "https://static.inaturalist.org/photos/71/square.jpg", attribution: "(c) Ada Adams" }])]);
+    return page(app, `/specimens/${first}`);
+  };
+
+  test("shows no photos to a volunteer who may not see the location, and no photo address in the page", async () => {
+    const body = await shows("bob");
+    expect(body).not.toContain(en.record.specimen.photos.heading);
+    expect(body).not.toContain("photos/71");
+    expect(body).not.toContain("700020");
+  });
+
+  test("shows them to the collector and to staff", async () => {
+    for (const as of ["ada", "staff"] as const) {
+      ({ conn, instance } = await createMemoryDb());
+      const body = await shows(as);
+      expect(body, as).toContain(en.record.specimen.photos.heading);
+      expect(body, as).toContain("photos/71/small.jpg");
+    }
   });
 });
 
