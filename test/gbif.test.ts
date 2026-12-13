@@ -10,6 +10,7 @@ import {
   eventDays,
   fetchByCatalogNumbers,
   fetchDataset,
+  FACET_LIMIT,
   isViaOsac,
   toRecord,
   type GbifDataset,
@@ -224,6 +225,19 @@ describe("reading GBIF's answers", () => {
       return new Response(JSON.stringify(body), { status: 200 });
     }) as typeof fetch;
     await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: malformed })).rejects.toThrow(/year facet has a malformed entry/);
+  });
+
+  test("a full facet answer that falls short is refused: it may be cut off, not records with no year", async () => {
+    const g = fakeGbif({ [OSAC.key]: inMonth(1, 5, 2019, 5) });
+    const full = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await g.fetchImpl(input, init);
+      if (new URL(String(input)).searchParams.get("facet") !== "year") return res;
+      const body = (await res.json()) as { count: number; facets: Array<{ counts: unknown[] }> };
+      body.facets[0]!.counts = Array.from({ length: FACET_LIMIT }, (_, i) => ({ name: String(1600 + i), count: 1 }));
+      body.count = FACET_LIMIT + 1;
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: full })).rejects.toThrow(/holds as many values as GBIF returns \(400\)/);
   });
 
   test("a no-year remainder is still checked: slices that hold fewer than the year counts give are refused", async () => {

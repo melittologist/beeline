@@ -298,6 +298,9 @@ async function searchAll(query: string, what: string, opts: GbifFetchOptions): P
   return { records: [...byId.values()], count: firstCount, requests };
 }
 
+/** The most buckets GBIF returns for one facet: a full answer may have left some out. */
+export const FACET_LIMIT = 400;
+
 /** The counts of one facet (year, month) of a search, as GBIF gives them, and the search's own count. */
 async function facetCounts(
   query: string,
@@ -306,7 +309,7 @@ async function facetCounts(
   opts: GbifFetchOptions,
   allowShort = false,
 ): Promise<{ total: number; counts: Map<string, number>; missing: number }> {
-  const body = (await getJson(`/occurrence/search?${query}&facet=${facet}&facetLimit=400&limit=0`, opts)) as {
+  const body = (await getJson(`/occurrence/search?${query}&facet=${facet}&facetLimit=${FACET_LIMIT}&limit=0`, opts)) as {
     count?: unknown;
     facets?: Array<{ field?: string; counts?: Array<{ name?: unknown; count?: unknown }> }>;
   };
@@ -318,6 +321,10 @@ async function facetCounts(
       throw new GbifInconsistent(`${what}: the ${facet} facet has a malformed entry (${JSON.stringify(c)})`);
     }
     counts.set(c.name, c.count);
+  }
+  // A full answer that falls short may be cut off, and its missing records are not "no year": refuse, whatever the facet.
+  if (counts.size >= FACET_LIMIT && [...counts.values()].reduce((x, y) => x + y, 0) < body.count) {
+    throw new GbifInconsistent(`${what}: the ${facet} facet holds as many values as GBIF returns (${FACET_LIMIT}) and does not add up to ${body.count} records, so some may be cut off`);
   }
   const sum = [...counts.values()].reduce((a, b) => a + b, 0);
   // GBIF's search cannot select the records that have no year (year=null, year=*, isNull=YEAR and year=!* were each ignored or
