@@ -3,7 +3,7 @@ import type { Database, Geoprivacy, QcSeverity } from "../model.js";
 import type { ListedFlag, QcRuleName } from "./listings.js";
 import { identificationBatches, type Batches } from "./your-bees.js";
 import { entrySeasons } from "./determine.js";
-import { DASHBOARD_RULES, type CoCollectors, type DashboardRow, type Finding, type SkippedDay } from "./views/qc.js";
+import { DASHBOARD_RULES, type CoCollectors, type DashboardRow, type Finding, type PhotoObservation, type SkippedDay } from "./views/qc.js";
 
 /**
  * What the front page reads: the person's samples from the active seasons
@@ -47,6 +47,11 @@ export interface Dashboard {
   toName: { season: number; unnamed: number } | null;
   /** The newest days experts identified this person's bees (beeline-xegx); the rest are on /bees. */
   identifications: Batches;
+  /**
+   * The person's own iNaturalist photos of pinned specimens whose number matches no specimen they could mean
+   * (specimen_observation_unlinked, beeline-l58q.1), from the active seasons, newest first.
+   */
+  photoObservations: PhotoObservation[];
 }
 
 /** How many days of identifications the front page shows before pointing to /bees. */
@@ -97,7 +102,7 @@ export async function loadDashboard(db: Kysely<Database>, personId: number, dete
   // locality and place are looked up only for the rows that need one.
   const mine = (col: string) =>
     sql`EXISTS (SELECT 1 FROM sample_collector mine WHERE mine.sample_id = ${sql.ref(col)} AND mine.person_id = ${personId})`;
-  const [samples, findings, placeholders, unnumbered, skipped, partners, sync, season, atlas, seasons, identifications] = await Promise.all([
+  const [samples, findings, placeholders, unnumbered, skipped, partners, sync, season, atlas, seasons, identifications, photoObservations] = await Promise.all([
     // Every sample of theirs from an active season, a settled one staff have
     // released for printing (sample_print_release; its labels are on their
     // way, so it is asked about like an active one), or a settled one whose
@@ -242,6 +247,16 @@ export async function loadDashboard(db: Kysely<Database>, personId: number, dete
       .executeTakeFirst(),
     entrySeasons(db, personId, determinerId),
     identificationBatches(db, personId, { maxBatches: BATCHES_ON_FRONT_PAGE, countUndated: false }),
+    // The observer is the person, through their iNaturalist account, as every section here is the person's: a staff
+    // member sees their own and no other observer's, and the shared Catalog Number field's observers who are not
+    // Beeline people never match an account.
+    sql<{ inat_id: bigint; field_name: string; value: string; observed_on: Date; reason: PhotoObservation["reason"] }>`
+      SELECT u.inat_id, u.field_name, u.value, u.observed_on, u.reason
+      FROM specimen_observation_unlinked u
+      CROSS JOIN season
+      WHERE u.observer_inat_id IN (SELECT inat_user_id FROM inat_account WHERE person_id = ${personId})
+        AND u.observed_on >= season.active_since
+      ORDER BY u.observed_on DESC, u.inat_id DESC`.execute(db),
   ]);
 
   // Where the observations on the page are. The two are stored tables
@@ -436,6 +451,13 @@ export async function loadDashboard(db: Kysely<Database>, personId: number, dete
     skipped: [...skippedDays.values()],
     toName: seasonToName(seasons, Number(season.rows[0]?.oldest_active)),
     identifications,
+    photoObservations: photoObservations.rows.map((r) => ({
+      inat_id: Number(r.inat_id),
+      field_name: r.field_name,
+      value: r.value,
+      observed_on: r.observed_on,
+      reason: r.reason,
+    })),
   };
 }
 

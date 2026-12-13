@@ -573,6 +573,31 @@ export const en = {
         "If you collected bees from the plant, enter the sample number on the observation.",
     },
     /**
+     * The person's own iNaturalist photos of pinned specimens whose number does not match a specimen they could mean
+     * (beeline-l58q.1): one section for each reason, the note said once, the fix made on iNaturalist.
+     */
+    photoObservations: {
+      heading: {
+        noSpecimen: "Photo numbers that match no specimen",
+        notYours: "Photo numbers that match a specimen you did not collect",
+        several: "Photo numbers that match more than one specimen",
+      },
+      note: {
+        noSpecimen:
+          "You wrote a specimen number on these iNaturalist observations, but Beeline has no specimen with that number. " +
+          "Check it against the label on the pin and correct it on the observation.",
+        notYours:
+          "These numbers belong to specimens that were not collected by you. " +
+          "If you mistyped one, correct it on the observation.",
+        several:
+          "More than one specimen has these numbers, so Beeline cannot tell which one the photo shows. " +
+          "Write the number as it is printed on the label.",
+      },
+      colNumber: "Number you wrote",
+      colField: "Field",
+      noNumber: "blank",
+    },
+    /**
      * The headings of the sections of samples, keyed by the rule, and for a missing required field by the rule and the
      * field (`missing_required_field:locality`). A rule not here is headed with its name in the Flags filter.
      */

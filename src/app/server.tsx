@@ -1065,6 +1065,7 @@ export function createApp({
           skipped={dashboard.skipped}
           toName={dashboard.toName}
           identifications={dashboard.identifications}
+          photoObservations={dashboard.photoObservations}
           newsletters={await frontPageIssues(db, dataPersonOf(c))}
           check={check}
         />,
