@@ -371,9 +371,34 @@ export async function refreshCitedObservations(
  */
 export const NIGHTLY_SPECIMEN_PHOTOS_DEADLINE_MS = 10 * 60_000;
 
-/** Whether an error is the deadline's own stop (its abort reason), not some other failure that came near it. */
+/**
+ * Whether an error is the deadline's own stop: its abort reason, or an error caused by it. Judged by identity and
+ * not by the error's name, since a request's own 60-second timeout is a TimeoutError too and is a failure even when
+ * the deadline also passes while the run rolls back.
+ */
 function isDeadlineStop(err: unknown, deadline: AbortSignal): boolean {
-  return deadline.aborted && (err === deadline.reason || (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")));
+  return deadline.aborted && (err === deadline.reason || (err instanceof Error && err.cause === deadline.reason));
+}
+
+/**
+ * "N linked, M not" in the active seasons and again in the settled ones, by the store's own line (season.active_since):
+ * a link by the date its specimen's sample was collected, an observation that links to nothing by its own date. One
+ * with no date counts as active, since nothing says it has settled.
+ */
+async function matchSummary(conn: JobContext["conn"], m: { links: number; unlinkedObservations: number }): Promise<string> {
+  const [[linkedActive, unlinkedActive]] = (await (
+    await conn.run(
+      `SELECT
+         (SELECT count(*) FROM specimen_observation_link l
+            JOIN specimen sp ON sp.entity_id = l.specimen_id
+            JOIN sample s ON s.entity_id = sp.sample_id
+            CROSS JOIN season WHERE s.date_start >= season.active_since),
+         (SELECT count(DISTINCT u.inat_id) FROM specimen_observation_unlinked u
+            CROSS JOIN season WHERE u.observed_on IS NULL OR u.observed_on >= season.active_since)`,
+    )
+  ).getRows()) as [[bigint | number, bigint | number]];
+  const la = Number(linkedActive), ua = Number(unlinkedActive);
+  return `active seasons ${la} linked, ${ua} not; settled ${m.links - la} linked, ${m.unlinkedObservations - ua} not`;
 }
 
 /**
@@ -437,7 +462,7 @@ export async function refreshSpecimenObservations(
   try {
     opts.signal?.throwIfAborted();
     const m = await refreshSpecimenObservationMatches(conn, { transaction: true });
-    parts.push(`${m.links} linked, ${m.unlinkedObservations} not`);
+    parts.push(await matchSummary(conn, m));
   } catch (err) {
     opts.signal?.throwIfAborted();
     opts.onFailure?.();

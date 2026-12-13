@@ -40,7 +40,7 @@ const fetchAll = (results: unknown[]) =>
     token: "test-jwt",
     perPage: 50,
     pageDelayMs: 0,
-    fetchImpl: (async () => new Response(JSON.stringify({ results }), { status: 200 })) as unknown as typeof fetch,
+    fetchImpl: (async () => new Response(JSON.stringify({ results, total_results: results.length }), { status: 200 })) as unknown as typeof fetch,
   });
 
 async function people() {
@@ -91,7 +91,7 @@ test("an observation whose two number fields name different specimens has a sect
     ],
     photos: [],
   };
-  const respond = (results: unknown[]) => (async () => new Response(JSON.stringify({ results }), { status: 200 })) as unknown as typeof fetch;
+  const respond = (results: unknown[]) => (async () => new Response(JSON.stringify({ results, total_results: results.length }), { status: 200 })) as unknown as typeof fetch;
   for (const field of [CATALOG, WABA]) {
     await syncSpecimenField(conn, field, { token: "test-jwt", perPage: 50, pageDelayMs: 0, fetchImpl: respond([both]) });
   }

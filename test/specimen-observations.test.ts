@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { createKysely } from "../src/db.js";
-import { createMemoryDb, currentSeasonDate, insertCleanSample, rows } from "./helpers.js";
+import { createMemoryDb, currentSeasonDate, insertCleanSample, rows, SETTLED_SEASON } from "./helpers.js";
 import { loadDashboard } from "../src/app/dashboard.js";
 import { refreshSpecimenObservationMatches } from "../src/refresh-specimen-observations.js";
 import { lastSyncStart, refreshSpecimenObservations } from "../src/app/jobs/registry.js";
@@ -44,7 +44,9 @@ function fakeApi(pages: Array<Array<Record<string, unknown>>>, asked: URL[] = []
     asked.push(new URL(String(input)));
     const page = pages[Math.min(call, pages.length - 1)] ?? [];
     call += 1;
-    return new Response(JSON.stringify({ results: page }), { status: 200 });
+    // What iNaturalist says is left above the cursor: this page and every one after it.
+    const left = pages.slice(call - 1).reduce((n, p) => n + p.length, 0) || page.length;
+    return new Response(JSON.stringify({ results: page, total_results: left }), { status: 200 });
   }) as typeof fetch;
 }
 
@@ -205,6 +207,14 @@ describe("the fetch", () => {
     expect(await rows(conn, `SELECT inat_id FROM specimen_observation ORDER BY 1`)).toEqual([[1n], [2n]]);
   });
 
+  test("refuses a short page that does not say how many remain, rather than take it for the last", async () => {
+    await run(WABA, [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")]]);
+    const fetchImpl = withTotals([[[photoObs(1, WABA, "26000001")], undefined]]);
+    await expect(syncSpecimenField(conn, WABA, { token: "t", perPage: 2, pageDelayMs: 0, fetchImpl })).rejects.toThrow(/no total_results/);
+    // The run rolled back, so the earlier sightings stand.
+    expect(await rows(conn, `SELECT inat_id FROM specimen_observation ORDER BY 1`)).toEqual([[1n], [2n]]);
+  });
+
   test("a later page's smaller total_results is not a cut: only a short page is checked against it", async () => {
     const fetchImpl = withTotals([
       [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")], 3],
@@ -219,7 +229,7 @@ describe("the fetch", () => {
     const fetchImpl = withTotals([
       [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")], 6],
       [[photoObs(3, WABA, "26000003"), photoObs(4, WABA, "26000004")], 4],
-      [[], undefined],
+      [[], 0],
     ]);
     await expect(syncSpecimenField(conn, WABA, { token: "t", perPage: 2, pageDelayMs: 0, fetchImpl })).rejects.toThrow(/4 of the 6 observations it announced/);
     expect(await rows(conn, `SELECT inat_id FROM specimen_observation ORDER BY 1`)).toEqual([[1n], [2n]]);
@@ -502,10 +512,10 @@ describe("the nightly step", () => {
       asked.push(url);
       const field = url.searchParams.has("field:WABA") ? WABA : CATALOG;
       const results = field === WABA ? [photoObs(3, WABA, "26000003")] : [photoObs(1, CATALOG, "BCBA_1"), photoObs(2, CATALOG, "chatter")];
-      return new Response(JSON.stringify({ results }), { status: 200 });
+      return new Response(JSON.stringify({ results, total_results: results.length }), { status: 200 });
     }) as typeof fetch;
     const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: byField });
-    expect(detail).toBe("specimen photos on iNaturalist, Catalog Number: 1 of 2 observations kept (1 new); WABA: 1 of 1 observations kept (1 new); 0 linked, 1 not");
+    expect(detail).toBe("specimen photos on iNaturalist, Catalog Number: 1 of 2 observations kept (1 new); WABA: 1 of 1 observations kept (1 new); active seasons 0 linked, 1 not; settled 0 linked, 0 not");
     expect(asked).toHaveLength(2);
   });
 
@@ -540,12 +550,38 @@ describe("the nightly step", () => {
     expect(asked).toBe(1);
   });
 
+  test("a request's own timeout is a failure even when the deadline has also passed", async () => {
+    let failed = 0;
+    const deadline = new AbortController();
+    const timesOut = (async () => {
+      deadline.abort();
+      // The request's own 60-second timer, not the deadline's reason.
+      throw new DOMException("The operation timed out", "TimeoutError");
+    }) as typeof fetch;
+    const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: timesOut, deadline: deadline.signal, onFailure: () => (failed += 1) });
+    expect(failed).toBe(1);
+    expect(detail).toMatch(/not read \(The operation timed out/);
+    expect(detail).not.toMatch(/stopped at the/);
+  });
+
+  test("a stop caused by the deadline's own reason is not a failure", async () => {
+    let failed = 0;
+    const deadline = new AbortController();
+    const stopped = (async () => {
+      deadline.abort();
+      throw new Error("the fetch stopped", { cause: deadline.signal.reason });
+    }) as typeof fetch;
+    const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: stopped, deadline: deadline.signal, onFailure: () => (failed += 1) });
+    expect(failed).toBe(0);
+    expect(detail).toMatch(/stopped at the/);
+  });
+
   test("never throws: a failure is reported and the failure callback called, and the other field still runs", async () => {
     let failed = 0;
     let call = 0;
     const flaky = (async () => {
       call += 1;
-      return call === 1 ? new Response("no", { status: 503 }) : new Response(JSON.stringify({ results: [photoObs(3, WABA, "26000003")] }), { status: 200 });
+      return call === 1 ? new Response("no", { status: 503 }) : new Response(JSON.stringify({ results: [photoObs(3, WABA, "26000003")], total_results: 1 }), { status: 200 });
     }) as typeof fetch;
     const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: flaky, onFailure: () => (failed += 1) });
     expect(detail).toMatch(/Catalog Number: not read \(iNat API 503/);
@@ -593,12 +629,32 @@ describe("the stored matching", () => {
     const detail = await refreshSpecimenObservations(conn, {
       token: "t", pageDelayMs: 0,
       fetchImpl: (async (input: string | URL | Request) =>
-        new Response(JSON.stringify({ results: new URL(String(input)).searchParams.has("field:WABA") ? [photoObs(1, WABA, "26000001", CLEO)] : [photoObs(5, CATALOG, "BCBA_5", CLEO)] }), { status: 200 })) as typeof fetch,
+        new Response(JSON.stringify({ results: new URL(String(input)).searchParams.has("field:WABA") ? [photoObs(1, WABA, "26000001", CLEO)] : [photoObs(5, CATALOG, "BCBA_5", CLEO)], total_results: 1 }), { status: 200 })) as typeof fetch,
     });
-    expect(detail).toMatch(/0 linked, 2 not/);
+    expect(detail).toMatch(/active seasons 0 linked, 2 not; settled 0 linked, 0 not/);
     expect(await stale()).toEqual(none);
     expect(await links()).toEqual([]);
     expect(await unlinked()).toEqual([[1n, "matches without passing the tests"], [5n, "matches no specimen"]]);
+  });
+
+  test("the nightly's summary splits links by their sample's season and unlinked observations by their own date", async () => {
+    // One link in a settled season, one in the active one, and an unlinked observation in each.
+    const settledSample = await insertCleanSample(conn, { collector_id: String(ada), sample_number: "'26000010'", date_start: `DATE '${SETTLED_SEASON}-07-14'`, date_end: `DATE '${SETTLED_SEASON}-07-14'` });
+    await conn.run(`INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${settledSample}, 1, '26000010')`);
+    await specimenOf(ada, "WaBA", "26000011");
+    const settledDay = `${SETTLED_SEASON}-07-20`;
+    const results = [
+      photoObs(1, WABA, "26000010", ADA, { observed_on: settledDay }),
+      photoObs(2, WABA, "26000011", ADA),
+      photoObs(3, WABA, "99999991", ADA, { observed_on: settledDay }),
+      photoObs(4, WABA, "99999992", ADA),
+    ];
+    const detail = await refreshSpecimenObservations(conn, {
+      token: "t", pageDelayMs: 0,
+      fetchImpl: (async (input: string | URL | Request) =>
+        new Response(JSON.stringify({ results: new URL(String(input)).searchParams.has("field:WABA") ? results : [], total_results: new URL(String(input)).searchParams.has("field:WABA") ? 4 : 0 }), { status: 200 })) as typeof fetch,
+    });
+    expect(detail).toMatch(/active seasons 1 linked, 1 not; settled 1 linked, 1 not/);
   });
 
   test("is stale when the observations change under a link and nothing has refreshed", async () => {

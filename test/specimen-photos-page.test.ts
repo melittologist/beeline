@@ -37,7 +37,7 @@ function observation(id: number, value: string, photos: Array<{ url: string; att
 }
 
 const fetched = (results: unknown[]) =>
-  (async () => new Response(JSON.stringify({ results }), { status: 200 })) as unknown as typeof fetch;
+  (async () => new Response(JSON.stringify({ results, total_results: results.length }), { status: 200 })) as unknown as typeof fetch;
 
 async function fetchPhotos(results: unknown[]) {
   await syncSpecimenField(conn, WABA, { token: "test-jwt", perPage: 50, pageDelayMs: 0, fetchImpl: fetched(results) });

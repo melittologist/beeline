@@ -60,7 +60,7 @@ describe("a specimen with a photo on iNaturalist in Your bees", () => {
       perPage: 50,
       pageDelayMs: 0,
       // Two observations of one specimen, the later id first.
-      fetchImpl: (async () => new Response(JSON.stringify({ results: [observation(900002, "25012345"), observation(900001, "25012345")] }), { status: 200 })) as unknown as typeof fetch,
+      fetchImpl: (async () => new Response(JSON.stringify({ results: [observation(900002, "25012345"), observation(900001, "25012345")], total_results: 2 }), { status: 200 })) as unknown as typeof fetch,
     });
     const { batches } = await identificationBatches(db, ada);
     const specimens = batches.flatMap((b) => b.names.flatMap((n) => n.specimens));
@@ -76,7 +76,7 @@ describe("a specimen with a photo on iNaturalist in Your bees", () => {
       token: "test-jwt",
       perPage: 50,
       pageDelayMs: 0,
-      fetchImpl: (async () => new Response(JSON.stringify({ results: [observation(900001, "25012345")] }), { status: 200 })) as unknown as typeof fetch,
+      fetchImpl: (async () => new Response(JSON.stringify({ results: [observation(900001, "25012345")], total_results: 1 }), { status: 200 })) as unknown as typeof fetch,
     });
     const app = createApp({
       ...(await scratchPaths()),

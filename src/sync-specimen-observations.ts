@@ -154,6 +154,11 @@ async function syncField(
       // page and no other: a page shorter than a full one ends the fetch, and
       // it must then hold everything the API says is left.
       if (idAbove === 0 && typeof body.total_results === "number") firstTotal = body.total_results;
+      // A short page ends the fetch, so it must say how many remain: a reply that omits the total cannot be told from
+      // one cut short, and accepting it as the last page would let the run delete every sighting it did not reach.
+      if (results.length < perPage && typeof body.total_results !== "number") {
+        throw new Error(`iNat returned ${results.length} observations at id_above=${idAbove} with no total_results — refusing to take it for the last page`);
+      }
       if (results.length < perPage && typeof body.total_results === "number" && body.total_results > results.length) {
         throw new Error(
           `iNat returned ${results.length} observations at id_above=${idAbove} but says ${body.total_results} remain — ` +
