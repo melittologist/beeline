@@ -20,6 +20,7 @@ import { readSampleHistory, STORE_IDENTITY_SQL, personRefSql, tripleCountSql, ty
 import { fromOldRecords } from "./sample-method.js";
 import { personHandle } from "./roster.js";
 import { specimenLabels, specimenReprint, type SpecimenLabelRow, type SpecimenReprint } from "./print-runs.js";
+import { linkedObservations } from "./specimen-observations.js";
 
 /**
  * One record: the query layer behind /samples/:id and /specimens/:id.
@@ -392,6 +393,15 @@ export interface SpecimenGbifRecord {
   gbif_id: number;
   dataset_key: string;
   via_osac: boolean;
+}
+
+/** One iNaturalist photo of the pinned specimen, with the observation it was posted in (beeline-xydp). */
+export interface SpecimenPhoto {
+  inat_id: number;
+  /** The photo's address as iNaturalist gives it (its square size). */
+  url: string;
+  /** iNaturalist's credit line for the photo, as given: it names the photographer and the licence. */
+  attribution: string | null;
 }
 
 /** A row of the sample page's specimen list: its number and its conclusion. */
@@ -1240,6 +1250,24 @@ export interface SpecimenRecord {
   findings: RecordFinding[];
   labels: SpecimenLabelRow[];
   reprint: SpecimenReprint;
+  /** The photos on iNaturalist of observations that link to the specimen, oldest observation first. */
+  photos: SpecimenPhoto[];
+}
+
+/**
+ * The photos of the observations that link to one specimen (beeline-l58q), shown whatever their licence (Peter,
+ * 2026-12-12). Only the observations that could name this specimen are matched and read (`linkedObservations`).
+ */
+export async function specimenPhotos(db: Kysely<Database>, specimenId: number): Promise<SpecimenPhoto[]> {
+  const linked = await linkedObservations(db, [specimenId]);
+  if (linked.length === 0) return [];
+  const found = await sql<{ inat_id: bigint; url: string; attribution: string | null }>`
+    SELECT DISTINCT o.inat_id, p.url, p.attribution, o.observed_on, p.id AS photo_id
+    FROM specimen_observation o
+    CROSS JOIN unnest(o.photos) AS u(p)
+    WHERE o.inat_id IN (${sql.join(linked.map((l) => l.inat_id))})
+    ORDER BY o.observed_on, o.inat_id, p.id`.execute(db);
+  return found.rows.map((r) => ({ inat_id: Number(r.inat_id), url: r.url, attribution: r.attribution }));
 }
 
 /** The specimen's current label drawn as an SVG, and whether its run has printed yet. */
@@ -1262,11 +1290,12 @@ export async function gatherSpecimen(
 ): Promise<SpecimenRecord | null> {
   const specimen = await loadSpecimen(deps.db, specimenId, personId, reader);
   if (specimen === null) return null;
-  const [events, findings, labels, reprint] = await Promise.all([
+  const [events, findings, labels, reprint, photos] = await Promise.all([
     determinationHistory(deps.db, specimen.specimen_id),
     recordFindings(deps.db, specimen.sample.sample_id).then((f) => visibleFindings(f, specimen.sample)),
     specimenLabels(deps.db, specimen.specimen_id),
     specimenReprint(deps.db, specimen.specimen_id),
+    specimenPhotos(deps.db, specimen.specimen_id),
   ]);
-  return { specimen, events, findings, labels, reprint };
+  return { specimen, events, findings, labels, reprint, photos };
 }

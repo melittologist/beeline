@@ -5,6 +5,7 @@ import type { Messages } from "../messages/index.js";
 import { determineHref } from "./determine.js";
 import { ecdysisRecordUrl } from "../ecdysis-link.js";
 import { gbifOccurrenceUrl } from "../../fetch-gbif.js";
+import { inatThumbnailUrl } from "../inat-photo.js";
 import { inatObservationUrl } from "../inat-link.js";
 import type { SpecimenLabelRow, SpecimenReprint } from "../print-runs.js";
 import type { PrintRunState } from "../../model.js";
@@ -20,6 +21,7 @@ import {
   type LabelPicture,
   type SampleSpecimenPage,
   type SpecimenDetail,
+  type SpecimenPhoto,
 } from "../record.js";
 import { programHref } from "../programs.js";
 import { plantNameKey } from "../../plant-name-key.js";
@@ -1808,6 +1810,7 @@ export function SpecimenPage({
   labels,
   labelPicture,
   reprint,
+  photos = [],
   admin,
 }: {
   m: Messages;
@@ -1820,6 +1823,8 @@ export function SpecimenPage({
   labelPicture: LabelPicture | null;
   /** A reprint waiting, and whether staff may ask for one (gh-218). */
   reprint: SpecimenReprint;
+  /** The iNaturalist photos of observations that name this specimen. */
+  photos?: readonly SpecimenPhoto[];
   admin: boolean;
 }) {
   const sample = specimen.sample;
@@ -1916,6 +1921,38 @@ export function SpecimenPage({
               })),
             ]}
           />
+        </Card>
+      )}
+
+      {/* Photos of this pin posted on iNaturalist, where there are any
+          (beeline-xydp): after the determinations and the labels, since
+          they are what a reader may want next, not why the page exists.
+          Never on /determinations, where a link would put the community
+          identification one click from a volunteer naming their own bee. */}
+      {photos.length > 0 && (
+        <Card>
+          <h2>{c.photos.heading}</h2>
+          <Meta block>{c.photos.intro}</Meta>
+          <ul class="specimen-photos">
+            {photos.map((photo, i) => (
+              <li>
+                <figure>
+                  <a href={inatObservationUrl(photo.inat_id)}>
+                    <img
+                      src={inatThumbnailUrl(photo.url)}
+                      alt={c.photos.alt(specimen.field_number)}
+                      loading={i === 0 ? undefined : "lazy"}
+                      decoding="async"
+                    />
+                  </a>
+                  <figcaption class="meta">
+                    {photo.attribution ?? c.photos.noCredit} ·{" "}
+                    <a href={inatObservationUrl(photo.inat_id)}>{c.photos.observation(photo.inat_id)}</a>
+                  </figcaption>
+                </figure>
+              </li>
+            ))}
+          </ul>
         </Card>
       )}
 

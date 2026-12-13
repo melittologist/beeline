@@ -1955,6 +1955,18 @@ export const en = {
         remarks: "Remarks",
         statedBy: (name: string, date: string) => `Stated by ${name}, ${date}.`,
       },
+      /**
+       * The photos on iNaturalist of observations that name this specimen (beeline-xydp), shown only where there
+       * are any. The credit is iNaturalist's own line, which names the photographer and the licence.
+       */
+      photos: {
+        heading: "Photos on iNaturalist",
+        intro: "Posted on iNaturalist by volunteers. Each photo opens its observation there.",
+        alt: (fieldNumber: string | null) =>
+          fieldNumber === null ? "A photo of this specimen on iNaturalist" : `A photo of specimen ${fieldNumber} on iNaturalist`,
+        noCredit: "Credit not given",
+        observation: (inatId: number) => `Observation ${inatId}`,
+      },
       /** What Ecdysis reported for this specimen, shown only where it has (beeline-8dx9.11). */
       /** Where the specimen is published: Ecdysis's catalog number and GBIF's records (beeline-8dx9.11, beeline-t1ua). */
       ecdysis: {

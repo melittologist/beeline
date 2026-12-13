@@ -18,9 +18,10 @@ export const CALENDAR_FRAME_ORIGIN = "https://calendar.google.com";
  *   attributes are allowed through `style-src-attr` alone — the /design pages
  *   and the static error page use them (Peter, 2026-10-03) — and inline
  *   `<style>` elements stay forbidden, since nothing uses one.
- * - images: same-origin, plus iNaturalist's static host for the account
- *   menu's avatar (`inat_sign_in.icon_url`). Pinned to the host
- *   rather than `https:`.
+ * - images: same-origin, plus iNaturalist's static host (the account menu's
+ *   avatar, `inat_sign_in.icon_url`, and all-rights-reserved photos of
+ *   pinned specimens) and its open-data bucket (openly licensed photos,
+ *   beeline-xydp). Pinned to the hosts rather than `https:`.
  * - connections: the islands fetch only same-origin JSON.
  * - forms: same-origin only. Sign-in starts from a link, not a form, so the
  *   redirect to iNaturalist is a top-level navigation `form-action` does not
@@ -45,7 +46,7 @@ export function securityHeaders(environment: string) {
       scriptSrc: ["'self'"],
       styleSrc: ["'self'"],
       styleSrcAttr: ["'unsafe-inline'"],
-      imgSrc: ["'self'", "https://static.inaturalist.org"],
+      imgSrc: ["'self'", "https://static.inaturalist.org", "https://inaturalist-open-data.s3.amazonaws.com"],
       fontSrc: ["'self'"],
       connectSrc: ["'self'"],
       formAction: ["'self'"],

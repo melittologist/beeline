@@ -1,6 +1,6 @@
 # Photos of pinned specimens
 
-Volunteers photograph a pinned bee and post the photo to iNaturalist with the number from its label in an observation field. Beeline fetches those observations each night and matches each to its specimen. This file covers the fetch, the storage and the matching. The pages that show the photos, and the staff list of observations that did not match, come later (beeline-l58q).
+Volunteers photograph a pinned bee and post the photo to iNaturalist with the number from its label in an observation field. Beeline fetches those observations each night and matches each to its specimen. This file covers the fetch, the storage, the matching and the pages that show the result.
 
 ## Which fields
 
@@ -47,3 +47,8 @@ The views cost too much to read on every request. On production's store of 2026-
 `refreshSpecimenObservationMatches` (`src/refresh-specimen-observations.ts`) brings each table level by `MERGE`, writing only rows that differ and deleting rows the definition no longer has, never by deleting everything and inserting it again: in DuckDB a rewrite made while a read transaction is open leaves space no checkpoint frees (beeline-pw1q.1). It runs inside every specimen-field run's transaction before it commits, and once more at the end of the nightly and the weekly sweep, after promotion, which makes specimens, and the steps that change collectors, atlases and iNaturalist accounts (it is the last part of the "fetch specimen photos" step). That standalone refresh is one transaction, so a page never reads between its statements and a failure halfway changes nothing; the refresh inside a field's run uses the run's own transaction.
 
 A link can therefore lag a day behind a change made in the app during the day, a staff edit to a sample's collectors for one. A catalog number reaches the links the next night: the Ecdysis fetch that writes `specimen_catalog_number` runs at 3am, after the 2am nightly. That is acceptable here: these are photos, and nothing printed or exported depends on them yet. Where something does, refresh at that point.
+
+## Where it shows
+
+- **The specimen page** (beeline-xydp) has a card of photos after the labels, only for a specimen with a link. Each photo is iNaturalist's `small` size (the API gives `square`, and `inatThumbnailUrl` in `src/app/inat-photo.ts` swaps the name only where the address ends in `/square.<extension>`), linked to its observation, with iNaturalist's credit line as given, which names the photographer and the licence. Every photo is shown whatever its licence, including all rights reserved (Peter, 2026-12-12); [/design/imagery](../../src/app/views/design/imagery.tsx) records the rule. The browser loads the photos from iNaturalist: the image policy allows `static.inaturalist.org`, which serves all-rights-reserved photos, and `inaturalist-open-data.s3.amazonaws.com`, which serves the openly licensed ones.
+- **Never on Identify specimens** (`/determinations`). A photo's observation carries the community's identification, one click from a volunteer naming their own bee. `test/specimen-photos-page.test.ts` holds this.

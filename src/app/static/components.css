@@ -53,6 +53,12 @@
 .carousel-controls[hidden] { display: none; }
 /* At its end of the row, as the determination grid draws a button that cannot act. */
 .carousel-controls button[disabled] { opacity: 0.45; cursor: not-allowed; filter: none; }
+/* The iNaturalist photos on a specimen's page: thumbnails in a wrapping row,
+   each one height so nothing is cropped, with its credit beneath. */
+.specimen-photos { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.specimen-photos figure { margin: 0; width: min-content; }
+.specimen-photos img { display: block; height: 9rem; width: auto; max-width: calc(100vw - 4rem); object-fit: contain; border-radius: var(--radius-md); }
+.specimen-photos figcaption { margin-top: var(--space-1); min-width: 9rem; }
 /* The member atlases on the signed-out page, each mark beside its name. */
 .atlas-links { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-4); }
 .atlas-links li { display: flex; align-items: center; gap: var(--space-3); }
