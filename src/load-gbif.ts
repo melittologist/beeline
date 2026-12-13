@@ -52,12 +52,12 @@ import {
  * may be if it switches its occurrenceIDs, beeline-8dx9.14) passes: every
  * specimen finds its new record and the rows are replaced.
  *
- * RECORDS WITH NO YEAR are not read: GBIF's search cannot select them (src/fetch-gbif.ts),
- * and the summary says how many. They never had a row, since a record with no date is
- * held (`number_unconfirmed`), so leaving them out loses nothing. But a stored row
- * whose record has since lost its year is not in the answer: it is removed like any
- * row whose record went, counts toward the guard as a lost specimen, and is listed
- * among the removed examples.
+ * A RECORD WITH NO YEAR makes Oregon's year counts fall short of its count, which
+ * refuses Oregon for that week and shows on /jobs (src/fetch-gbif.ts). GBIF's search
+ * cannot select such records. Reading the dated slices and tolerating the shortfall
+ * was tried and dropped (beeline-we1k, Peter 2026-12-13): a short or malformed
+ * answer could not be told apart from records with no year, and the guard could
+ * then delete links.
  *
  * EVERY RUN READS EVERY DATASET. There is no skip for a dataset GBIF has not
  * crawled again: a crawl that finished is not a crawl that is indexed, and a
@@ -374,7 +374,7 @@ const TEMP_TABLES = ["gb_row", "gb_parsed", "gb_sample", "gb_outcome", "gb_befor
 /** What reading one dataset came to. */
 export type GbifDatasetOutcome =
   | { dataset: GbifDataset; kind: "skipped"; why: string }
-  | { dataset: GbifDataset; kind: "read"; result: GbifLoadResult; requests: number; noYear: number }
+  | { dataset: GbifDataset; kind: "read"; result: GbifLoadResult; requests: number }
   | { dataset: GbifDataset; kind: "failed"; error: string };
 
 export interface ReadGbifOptions extends GbifFetchOptions {
@@ -416,14 +416,14 @@ export async function readGbif(conn: DuckDBConnection, opts: ReadGbifOptions = {
         continue;
       }
       const fetched =
-        numbers === null ? await fetchDataset(dataset.key, opts) : numbers.length === 0 ? { records: [], requests: 0, noYear: 0 } : await fetchByCatalogNumbers(dataset.key, numbers, opts);
+        numbers === null ? await fetchDataset(dataset.key, opts) : numbers.length === 0 ? { records: [], requests: 0 } : await fetchByCatalogNumbers(dataset.key, numbers, opts);
       const result = await loadGbifDataset(conn, dataset, fetched.records, {
         now: opts.now,
         dryRun: opts.dryRun,
         acceptLoss: opts.acceptLoss,
         askedNumbers: numbers ?? undefined,
       });
-      outcomes.push({ dataset, kind: "read", result, requests: fetched.requests, noYear: fetched.noYear });
+      outcomes.push({ dataset, kind: "read", result, requests: fetched.requests });
     } catch (err) {
       opts.signal?.throwIfAborted();
       outcomes.push({ dataset, kind: "failed", error: (err as Error).message });
@@ -445,7 +445,7 @@ export function describeGbif(outcomes: readonly GbifDatasetOutcome[]): string {
       const r = o.result;
       const held = Object.entries(r.held).map(([reason, n]) => `${n} ${reason}`);
       const lead =
-        `${name}: ${r.records} records from ${o.requests} request(s)${o.noYear > 0 ? ` and ${o.noYear} without a year, not read` : ""}; ${r.kept} tied to specimens (${seasons(r.specimens)})`;
+        `${name}: ${r.records} records from ${o.requests} request(s); ${r.kept} tied to specimens (${seasons(r.specimens)})`;
       const removedList = r.removedExamples.length > 0 ? ` (first removed: ${r.removedExamples.join("; ")})` : "";
       if (r.refused !== null) {
         // Only a loss can be accepted, and only by the on-demand job (or the command line); the other refusals wait for the next run.

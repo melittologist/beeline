@@ -298,41 +298,32 @@ async function searchAll(query: string, what: string, opts: GbifFetchOptions): P
   return { records: [...byId.values()], count: firstCount, requests };
 }
 
-/** The most buckets GBIF returns for one facet: a full answer may have left some out. */
+/** The most buckets GBIF returns for one facet. */
 export const FACET_LIMIT = 400;
 
 /** The counts of one facet (year, month) of a search, as GBIF gives them, and the search's own count. */
-async function facetCounts(
-  query: string,
-  facet: "year" | "month",
-  what: string,
-  opts: GbifFetchOptions,
-  allowShort = false,
-): Promise<{ total: number; counts: Map<string, number>; missing: number }> {
+async function facetCounts(query: string, facet: "year" | "month", what: string, opts: GbifFetchOptions): Promise<{ total: number; counts: Map<string, number> }> {
   const body = (await getJson(`/occurrence/search?${query}&facet=${facet}&facetLimit=${FACET_LIMIT}&limit=0`, opts)) as {
     count?: unknown;
     facets?: Array<{ field?: string; counts?: Array<{ name?: unknown; count?: unknown }> }>;
   };
   if (typeof body.count !== "number") throw new GbifInconsistent(`${what}: GBIF's answer to the ${facet} facet has no count`);
   const counts = new Map<string, number>();
-  for (const c of body.facets?.find((x) => x.field?.toLowerCase() === facet)?.counts ?? []) {
-    // A malformed entry is refused, never skipped: skipping lowers the sum, which for the year facet would read as records with no year.
+  const answer = body.facets?.find((x) => x.field?.toLowerCase() === facet);
+  // An answer with no such facet or no counts is not "no values": refused, unless there are no records to count.
+  if (body.count > 0 && !Array.isArray(answer?.counts)) throw new GbifInconsistent(`${what}: GBIF's answer to the ${facet} facet has no counts`);
+  for (const c of answer?.counts ?? []) {
+    // A malformed entry is refused, never skipped: skipping would lower the sum.
     if (typeof c.name !== "string" || typeof c.count !== "number" || !Number.isInteger(c.count) || c.count < 0) {
       throw new GbifInconsistent(`${what}: the ${facet} facet has a malformed entry (${JSON.stringify(c)})`);
     }
     counts.set(c.name, c.count);
   }
-  // A full answer that falls short may be cut off, and its missing records are not "no year": refuse, whatever the facet.
-  if (counts.size >= FACET_LIMIT && [...counts.values()].reduce((x, y) => x + y, 0) < body.count) {
-    throw new GbifInconsistent(`${what}: the ${facet} facet holds as many values as GBIF returns (${FACET_LIMIT}) and does not add up to ${body.count} records, so some may be cut off`);
-  }
   const sum = [...counts.values()].reduce((a, b) => a + b, 0);
-  // GBIF's search cannot select the records that have no year (year=null, year=*, isNull=YEAR and year=!* were each ignored or
-  // refused, 2026-12-12), so where the caller allows it the shortfall is reported and left unread. More than the count is never right.
-  if (sum > body.count || (sum < body.count && !allowShort)) {
+  if (sum !== body.count) {
     throw new GbifInconsistent(`${what}: the ${facet} counts add up to ${sum} of ${body.count} records, so some have no ${facet}; the dataset cannot be read in slices`);
   }
-  return { total: body.count, counts, missing: body.count - sum };
+  return { total: body.count, counts };
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -342,9 +333,7 @@ const two = (n: number) => String(n).padStart(2, "0");
  * {@link SLICE_MAX}: by year, and a year over the limit by month. Each slice
  * carries the count the facet planned for it. The counts of a level must add up
  * to the level above it, or {@link GbifInconsistent} says some records fall in
- * none (a record with no month). The one exception is the year facet of the whole
- * dataset, which may add up to less than the count: the records with no year
- * cannot be asked for, and are returned as `noYear` (beeline-we1k). A month over the limit is not split
+ * none (a record with no year or month). A month over the limit is not split
  * further: GBIF's date filter matches only events wholly inside the range, so a
  * multi-day event would fall out of every one-day query; the dataset is refused
  * and the month named (the largest in Oregon's is 8,144).
@@ -353,9 +342,9 @@ async function slicesOf(
   query: string,
   what: string,
   opts: GbifFetchOptions,
-): Promise<{ slices: Array<{ query: string; what: string; count: number }>; total: number; noYear: number }> {
+): Promise<{ slices: Array<{ query: string; what: string; count: number }>; total: number }> {
   const slices: Array<{ query: string; what: string; count: number }> = [];
-  const years = await facetCounts(query, "year", what, opts, true);
+  const years = await facetCounts(query, "year", what, opts);
   for (const [year, yearCount] of [...years.counts].sort()) {
     const yq = `${query}&year=${year}`;
     if (yearCount <= SLICE_MAX) {
@@ -372,21 +361,18 @@ async function slicesOf(
       slices.push({ query: `${yq}&month=${month}`, what: `${what}, ${label}`, count: monthCount });
     }
   }
-  return { slices, total: years.total, noYear: years.missing };
+  return { slices, total: years.total };
 }
 
 /**
  * All the records of a dataset (Oregon's), in slices that keep every offset
  * under GBIF's 10,000-result window, 300 to a page. The slices' records must
- * be as many as the dataset's count less `noYear`, the records with no year,
- * which GBIF's search cannot select and so are not read. A record with no year
- * can never be linked (its day must fall within the sample's), and never had a
- * row, so nothing is lost by leaving it.
+ * be as many as the dataset's count.
  */
-export async function fetchDataset(datasetKey: string, opts: GbifFetchOptions = {}): Promise<{ records: GbifRecord[]; requests: number; noYear: number }> {
+export async function fetchDataset(datasetKey: string, opts: GbifFetchOptions = {}): Promise<{ records: GbifRecord[]; requests: number }> {
   const base = `datasetKey=${encodeURIComponent(datasetKey)}`;
   const what = `dataset ${datasetKey}`;
-  const { slices, total, noYear } = await slicesOf(base, what, opts);
+  const { slices, total } = await slicesOf(base, what, opts);
   const byId = new Map<number, GbifRecord>();
   let requests = 0;
   for (const slice of slices) {
@@ -396,10 +382,10 @@ export async function fetchDataset(datasetKey: string, opts: GbifFetchOptions = 
     if (r.count !== slice.count) throw new GbifInconsistent(`${slice.what}: the facet counted ${slice.count} and the slice ${r.count}`);
     for (const rec of r.records) byId.set(rec.gbifId, rec);
   }
-  if (byId.size !== total - noYear) {
-    throw new GbifInconsistent(`${what}: the slices hold ${byId.size} distinct records of the ${total - noYear} the year counts give (the dataset has ${total})`);
+  if (byId.size !== total) {
+    throw new GbifInconsistent(`${what}: the slices hold ${byId.size} distinct records of the dataset's ${total}`);
   }
-  return { records: [...byId.values()], requests, noYear };
+  return { records: [...byId.values()], requests };
 }
 
 /**
@@ -411,7 +397,7 @@ export async function fetchByCatalogNumbers(
   datasetKey: string,
   numbers: readonly string[],
   opts: GbifFetchOptions = {},
-): Promise<{ records: GbifRecord[]; requests: number; noYear: number }> {
+): Promise<{ records: GbifRecord[]; requests: number }> {
   const byId = new Map<number, GbifRecord>();
   let requests = 0;
   for (let i = 0; i < numbers.length; i += NUMBERS_PER_REQUEST) {
@@ -421,6 +407,5 @@ export async function fetchByCatalogNumbers(
     requests += r.requests;
     for (const rec of r.records) byId.set(rec.gbifId, rec);
   }
-  // Asked for by number, so a record's year is no part of the question.
-  return { records: [...byId.values()], requests, noYear: 0 };
+  return { records: [...byId.values()], requests };
 }
