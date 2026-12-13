@@ -53,6 +53,13 @@
 .carousel-controls[hidden] { display: none; }
 /* At its end of the row, as the determination grid draws a button that cannot act. */
 .carousel-controls button[disabled] { opacity: 0.45; cursor: not-allowed; filter: none; }
+/* The iNaturalist photos on a specimen's page: one block for each observation,
+   its credit and link on a line, its photos under it at one height so
+   nothing is cropped. */
+.specimen-observations { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-4); }
+.specimen-observations > li > p { margin: 0 0 var(--space-2); }
+.specimen-photos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.specimen-photos img { display: block; height: 9rem; width: auto; max-width: calc(100vw - 4rem); object-fit: contain; border-radius: var(--radius-md); }
 /* The member atlases on the signed-out page, each mark beside its name. */
 .atlas-links { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-4); }
 .atlas-links li { display: flex; align-items: center; gap: var(--space-3); }
@@ -1074,6 +1081,8 @@ ul.batches .batch-when { font-weight: 600; }
 ul.batches details > summary { cursor: pointer; font-size: 0.875rem; color: var(--md-sys-color-primary); }
 ul.batch-names .batch-specimens { color: var(--md-sys-color-on-surface-variant); }
 ul.batch-names .batch-specimens a { font-variant-numeric: tabular-nums; }
+/* The mark after a specimen that has a photo on iNaturalist: words, smaller, so the numbers stay what the eye reads. */
+ul.batch-names .batch-specimens a.batch-photo { font-size: 0.875em; margin-inline-end: var(--space-2); }
 ul.batch-names details.batch-more { display: inline; }
 ul.batch-names details.batch-more > summary { display: inline; cursor: pointer; }
 /* The reader's own specimens of a name, on its taxon page (beeline-nstp). */

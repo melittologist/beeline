@@ -1065,6 +1065,7 @@ export function createApp({
           skipped={dashboard.skipped}
           toName={dashboard.toName}
           identifications={dashboard.identifications}
+          photoObservations={dashboard.photoObservations}
           newsletters={await frontPageIssues(db, dataPersonOf(c))}
           check={check}
         />,
@@ -1551,7 +1552,7 @@ export function createApp({
     const m = c.get("m");
     const record = await gatherSpecimen({ db, changesPath: samplePaths.log }, Number(c.req.param("id")), c.get("acting").personId, readerOf(c));
     if (record === null) return errorResponse(c, "notFound");
-    const { specimen, events, findings, labels, reprint } = record;
+    const { specimen, events, findings, labels, reprint, photos } = record;
     // The label prints the coordinates and locality, so a reader from whom
     // the sample's location is withheld gets no picture (record.ts, top).
     const current = specimen.sample.location_withheld ? undefined : currentLabel(labels);
@@ -1571,7 +1572,7 @@ export function createApp({
         c,
         title,
         <SpecimenPage m={m} specimen={specimen} events={events} findings={findings}
-          labels={labels} labelPicture={labelPicture} reprint={reprint} admin={c.get("admin")} />,
+          labels={labels} labelPicture={labelPicture} reprint={reprint} photos={photos} admin={c.get("admin")} />,
       ),
     );
   });

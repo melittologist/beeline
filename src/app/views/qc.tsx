@@ -117,6 +117,25 @@ export interface DashboardRow {
   findings: Finding[];
 }
 
+/**
+ * One of the person's own iNaturalist observations of a pinned specimen whose number does not match a specimen they
+ * could mean (specimen_observation_unlinked, beeline-l58q.1). `reason` is the view's own wording.
+ */
+export interface PhotoObservation {
+  inat_id: number;
+  /** The observation field the number was written in. */
+  field_name: string;
+  /** What they wrote, trimmed and otherwise as written. */
+  value: string;
+  /** Null where iNaturalist gave the observation no date. */
+  observed_on: Date | null;
+  reason:
+    | "matches no specimen"
+    | "matches without passing the tests"
+    | "matches several specimens with no way to choose"
+    | "its fields name different specimens";
+}
+
 /** sample_id → the other people who collected it, in recordedBy order. */
 export type CoCollectors = ReadonlyMap<number, string[]>;
 
@@ -473,6 +492,45 @@ function ObservationSection({ m, rows, kind }: { m: Messages; rows: DashboardRow
   );
 }
 
+/** The reasons a photo's number does not match, in the order their sections come, with the catalog's key for each. */
+const PHOTO_REASONS = [
+  ["matches no specimen", "noSpecimen"],
+  ["matches without passing the tests", "notYours"],
+  ["matches several specimens with no way to choose", "several"],
+  ["its fields name different specimens", "different"],
+] as const;
+
+/**
+ * The person's photos of pinned specimens whose number matches no specimen they could mean, as sections like the
+ * observations': what is wrong said once, then a table, each row linking to the observation on iNaturalist, where
+ * the number is corrected.
+ */
+function PhotoSections({ m, observations }: { m: Messages; observations: readonly PhotoObservation[] }) {
+  const c = m.qc.photoObservations;
+  return (
+    <>
+      {PHOTO_REASONS.map(([reason, key]) => {
+        const rows = observations.filter((o) => o.reason === reason);
+        if (rows.length === 0) return null;
+        const columns: CellColumn<PhotoObservation>[] = [
+          { label: c.colNumber, align: "code", cell: (o) => <a href={inatObservationEditUrl(o.inat_id)}>{o.value === "" ? <Absent label={c.noNumber} /> : o.value}</a> },
+          { label: c.colField, cell: (o) => o.field_name },
+          { label: m.listings.samples.colDate, align: "date", cell: (o) => (o.observed_on === null ? <Absent label={m.absence.notRecorded} /> : m.format.dateRange(o.observed_on, o.observed_on)) },
+        ];
+        return (
+          <>
+            <h2>
+              {c.heading[key]} · {m.format.number(rows.length)} <Chip tone="warning">{m.qc.headsUp}</Chip>
+            </h2>
+            <p>{c.note[key]}</p>
+            <DataTable rows={rows} columns={columns} />
+          </>
+        );
+      })}
+    </>
+  );
+}
+
 /** What "Check iNaturalist now" did, said at the top of the page it answers with (beeline-yso). */
 export type CheckNotice =
   | { kind: "done"; fetched: number; changed: number }
@@ -517,6 +575,8 @@ export function QcHome(props: {
   toName?: { season: number; unnamed: number } | null;
   /** The newest days experts identified the person's bees; absent on proofing surfaces. */
   identifications?: Batches;
+  /** The person's photos of pinned specimens with a number that matches no specimen they could mean (beeline-l58q.1); absent on proofing surfaces. */
+  photoObservations?: readonly PhotoObservation[];
   /** The latest issue of each newsletter this person may read (beeline-2zej.7); absent on proofing surfaces and where there is none. */
   newsletters?: { newsletter: Newsletter; issue: IssueSummary }[];
   /**
@@ -530,6 +590,7 @@ export function QcHome(props: {
   const withOthers: CoCollectors = props.withOthers ?? new Map();
   const skipped = props.skipped ?? [];
   const settledFlagged = props.settledFlagged ?? 0;
+  const photoObservations = props.photoObservations ?? [];
 
   // The note about when the data is read sits under the sections, where the issues it explains are.
   return (
@@ -582,13 +643,14 @@ export function QcHome(props: {
         </Callout>
       )}
       {rows.length === 0 ? (
-        <EmptyState>{m.qc.allClear}</EmptyState>
+        photoObservations.length === 0 && <EmptyState>{m.qc.allClear}</EmptyState>
       ) : (
         <IssueSections m={m} rows={rows} sampleTable={props.sampleTable} withOthers={withOthers}>
           <ObservationSection m={m} rows={rows.filter(isPlaceholder)} kind="stillZero" />
           <ObservationSection m={m} rows={rows.filter(isUnnumbered)} kind="noNumber" />
         </IssueSections>
       )}
+      <PhotoSections m={m} observations={photoObservations} />
       {skipped.length > 0 && <Skipped m={m} days={skipped} />}
       <Meta block>{props.everSynced ? m.qc.refreshNote : m.qc.neverSynced}</Meta>
       {props.check?.hasAccount && (

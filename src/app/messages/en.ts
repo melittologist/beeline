@@ -533,7 +533,7 @@ export const en = {
         `Beeline read ${n(fetched)} of your recent ${fetched === 1 ? "observation" : "observations"} again. ` +
         (changed === 0
           ? "None had changed since it last read them."
-          : `${n(changed)} had changed, and this page shows them as they are now.`),
+          : `${n(changed)} had changed, and this page shows them as they are now, except the photo numbers, which update each night.`),
       tooSoon: (seconds: number) =>
         `Beeline checked iNaturalist recently. It can check again in ${n(seconds)} ${seconds === 1 ? "second" : "seconds"}.`,
       busy: "Beeline is reading everybody's observations from iNaturalist right now. Try again after 5am Pacific.",
@@ -571,6 +571,35 @@ export const en = {
       noNumber:
         "These observations are in your atlas's iNaturalist project with their sample numbers left blank, so they are not samples yet. " +
         "If you collected bees from the plant, enter the sample number on the observation.",
+    },
+    /**
+     * The person's own iNaturalist photos of pinned specimens whose number does not match a specimen they could mean
+     * (beeline-l58q.1): one section for each reason, the note said once, the fix made on iNaturalist.
+     */
+    photoObservations: {
+      heading: {
+        noSpecimen: "Photo numbers that match no specimen",
+        notYours: "Photo numbers that match a specimen you did not collect",
+        several: "Photo numbers that match more than one specimen",
+        different: "Photos whose number fields name different specimens",
+      },
+      note: {
+        noSpecimen:
+          "You wrote a specimen number on these iNaturalist observations, but Beeline has no specimen with that number. " +
+          "Check it against the label on the pin and correct it on the observation.",
+        notYours:
+          "These numbers belong to specimens someone else collected. If you mistyped one, correct it on the observation. " +
+          "If you did collect the specimen, ask staff to add you to the sample's collectors.",
+        several:
+          "More than one specimen has these numbers, so Beeline cannot tell which one the photo shows. " +
+          "Write the number as it is printed on the label.",
+        different:
+          "These observations have more than one number field, and the fields name different specimens, " +
+          "so Beeline cannot tell which one the photo shows. Correct the wrong number on the observation.",
+      },
+      colNumber: "Number you wrote",
+      colField: "Field",
+      noNumber: "blank",
     },
     /**
      * The headings of the sections of samples, keyed by the rule, and for a missing required field by the rule and the
@@ -1954,6 +1983,22 @@ export const en = {
         missing: "Missing: no pin with this label was found",
         remarks: "Remarks",
         statedBy: (name: string, date: string) => `Stated by ${name}, ${date}.`,
+      },
+      /**
+       * The photos on iNaturalist of observations that name this specimen (beeline-xydp), shown only where there
+       * are any. The credit is iNaturalist's own line, which names the photographer and the licence.
+       */
+      photos: {
+        heading: "Photos on iNaturalist",
+        intro: "Posted on iNaturalist by volunteers. Each photo opens its observation there.",
+        alt: (fieldNumber: string | null) =>
+          fieldNumber === null ? "A photo of this specimen on iNaturalist" : `A photo of specimen ${fieldNumber} on iNaturalist`,
+        noCredit: "Credit not given",
+        /** In place of a photo that cannot be shown here: the observation it is in. */
+        linkOnly: "Photo on iNaturalist",
+        /** Under an observation linked only because the specimen is in the field's atlas, whoever posted it. */
+        byOther: "Posted by someone who did not collect this specimen.",
+        observation: (inatId: number) => `Observation ${inatId}`,
       },
       /** What Ecdysis reported for this specimen, shown only where it has (beeline-8dx9.11). */
       /** Where the specimen is published: Ecdysis's catalog number and GBIF's records (beeline-8dx9.11, beeline-t1ua). */
@@ -4605,6 +4650,9 @@ export const en = {
       /** A specimen with no field number yet, by its place in its sample. */
       specimen: (sampleNumber: string, specimenNumber: number) => `sample ${sampleNumber}, specimen ${specimenNumber}`,
       andMore: (count: number) => `and ${n(count)} more`,
+      /** After a specimen that has an observation on iNaturalist (beeline-l58q.2), linked to it. */
+      photo: "Photo on iNaturalist",
+      photoOf: (specimen: string) => `Photo of ${specimen} on iNaturalist`,
     },
   },
 

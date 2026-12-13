@@ -394,6 +394,17 @@ export interface SpecimenGbifRecord {
   via_osac: boolean;
 }
 
+/** One iNaturalist observation that shows the pinned specimen, with its photos (beeline-xydp). */
+export interface SpecimenObservationPhotos {
+  inat_id: number;
+  /** Each photo's address as iNaturalist gives it (its square size). */
+  photos: string[];
+  /** The observation was linked only because the specimen is in the field's atlas: its poster did not collect the specimen (matched_by = 'atlas'). */
+  by_other: boolean;
+  /** iNaturalist's credit lines for the photos, as given, each once: a line names the photographer and the licence. Empty where it gave none. */
+  credits: string[];
+}
+
 /** A row of the sample page's specimen list: its number and its conclusion. */
 export interface SampleSpecimenRow {
   specimen_id: number;
@@ -1240,6 +1251,35 @@ export interface SpecimenRecord {
   findings: RecordFinding[];
   labels: SpecimenLabelRow[];
   reprint: SpecimenReprint;
+  /** The photos on iNaturalist of observations that link to the specimen, oldest observation first. */
+  photos: SpecimenObservationPhotos[];
+}
+
+/**
+ * The observations that link to one specimen (specimen_observation_link, beeline-l58q) with their photos, oldest
+ * observation first, shown whatever the photos' licence (Peter, 2026-12-12). The stored link table is read
+ * for the one specimen; the matching is refreshed by the fetch and the nightly (src/refresh-specimen-observations.ts),
+ * so a link can lag a day.
+ */
+export async function specimenPhotos(db: Kysely<Database>, specimenId: number): Promise<SpecimenObservationPhotos[]> {
+  const found = await sql<{ inat_id: bigint; url: string | null; attribution: string | null; matched_by: string }>`
+    SELECT DISTINCT o.inat_id, p.url, p.attribution, l.matched_by, o.observed_on, p.id AS photo_id
+    FROM specimen_observation_link l
+    JOIN specimen_observation o ON o.inat_id = l.inat_id
+    CROSS JOIN unnest(o.photos) AS u(p)
+    WHERE l.specimen_id = ${specimenId}
+    ORDER BY o.observed_on, o.inat_id, p.id`.execute(db);
+  const byObservation = new Map<number, SpecimenObservationPhotos>();
+  for (const r of found.rows) {
+    const id = Number(r.inat_id);
+    const group = byObservation.get(id) ?? { inat_id: id, photos: [], credits: [], by_other: r.matched_by === "atlas" };
+    // A photo with no address cannot be shown or linked, so it is skipped, and its credit with it.
+    if (r.url === null || r.url === "") continue;
+    group.photos.push(r.url);
+    if (r.attribution !== null && r.attribution !== "" && !group.credits.includes(r.attribution)) group.credits.push(r.attribution);
+    byObservation.set(id, group);
+  }
+  return [...byObservation.values()].filter((g) => g.photos.length > 0);
 }
 
 /** The specimen's current label drawn as an SVG, and whether its run has printed yet. */
@@ -1262,11 +1302,14 @@ export async function gatherSpecimen(
 ): Promise<SpecimenRecord | null> {
   const specimen = await loadSpecimen(deps.db, specimenId, personId, reader);
   if (specimen === null) return null;
-  const [events, findings, labels, reprint] = await Promise.all([
+  const [events, findings, labels, reprint, photos] = await Promise.all([
     determinationHistory(deps.db, specimen.specimen_id),
     recordFindings(deps.db, specimen.sample.sample_id).then((f) => visibleFindings(f, specimen.sample)),
     specimenLabels(deps.db, specimen.specimen_id),
     specimenReprint(deps.db, specimen.specimen_id),
+    // A photo of a pinned bee often shows its label, which prints the coordinates and locality, so where the
+    // sample's location is withheld from this reader the photos are not even read.
+    specimen.sample.location_withheld ? Promise.resolve([]) : specimenPhotos(deps.db, specimen.specimen_id),
   ]);
-  return { specimen, events, findings, labels, reprint };
+  return { specimen, events, findings, labels, reprint, photos };
 }

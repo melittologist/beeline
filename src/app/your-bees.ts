@@ -46,6 +46,8 @@ export interface BatchSpecimen {
   field_number: string | null;
   sample_number: string;
   specimen_number: number;
+  /** The iNaturalist observation that shows the specimen, the first when several do (specimen_observation_link); null where none does. */
+  observation_id: number | null;
 }
 
 export interface BatchName {
@@ -334,7 +336,7 @@ export async function identificationBatches(
     if (!day.counted.has(`n:${nameKey}:${specimenId}`)) {
       day.counted.add(`n:${nameKey}:${specimenId}`);
       n.count++;
-      n.specimens.push({ specimen_id: specimenId, field_number: r.field_number, sample_number: r.sample_number, specimen_number: Number(r.specimen_number) });
+      n.specimens.push({ specimen_id: specimenId, field_number: r.field_number, sample_number: r.sample_number, specimen_number: Number(r.specimen_number), observation_id: null });
     }
     day.names.set(nameKey, n);
   }
@@ -347,6 +349,20 @@ export async function identificationBatches(
       .map((n) => ({ ...n, specimens: n.specimens.sort((a, b) => String(a.field_number).localeCompare(String(b.field_number))) }))
       .sort((a, b) => b.count - a.count || a.scientific_name.localeCompare(b.scientific_name)),
   }));
+  // Which of the person's specimens have an observation on iNaturalist: the stored link table joined to their samples,
+  // so no list of ids is passed.
+  const photographed = new Map<number, number>();
+  const linked = await sql<{ specimen_id: number; inat_id: bigint }>`
+    SELECT l.specimen_id, min(l.inat_id) AS inat_id
+    FROM specimen_observation_link l
+    JOIN specimen sp ON sp.entity_id = l.specimen_id
+    JOIN specimen_observation o ON o.inat_id = l.inat_id AND o.field_id = l.field_id
+    -- The mark leads to a photo, so only an observation with at least one photo that has an address counts.
+    WHERE len(list_filter(o.photos, lambda x: nullif(x.url, '') IS NOT NULL)) > 0
+      AND ${mine(personId)}
+    GROUP BY l.specimen_id`.execute(db);
+  for (const l of linked.rows) photographed.set(Number(l.specimen_id), Number(l.inat_id));
+  for (const b of batches) for (const n of b.names) for (const x of n.specimens) x.observation_id = photographed.get(x.specimen_id) ?? null;
   const shown = new Set(theirs.map((r) => Number(r.specimen_id)));
   const undated = countUndated ? new Set(eligible.map((r) => Number(r.specimen_id)).filter((id) => !shown.has(id))).size : null;
   return { batches, undated };

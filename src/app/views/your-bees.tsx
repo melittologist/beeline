@@ -1,6 +1,7 @@
 import type { Messages } from "../messages/index.js";
 import type { Batch, BatchKind, Batches, BatchSpecimen, GenusFound, TaxaFound, YearOfBees } from "../your-bees.js";
 import { specimenHref } from "../record.js";
+import { inatObservationUrl } from "../inat-link.js";
 import { taxonHref } from "../taxonomy.js";
 import { DataTable, EmptyState, Meta, PageHeader, Tabs, TaxonName } from "./components/index.js";
 
@@ -196,8 +197,25 @@ export function BatchList({ m, batches }: { m: Messages; batches: Batch[] }) {
 /** How many of a name's specimens are linked before the rest fold away. */
 const SPECIMENS_LINKED = 10;
 
+/**
+ * The specimen's page, and where the specimen has an observation on iNaturalist (beeline-l58q.2), a mark in words
+ * after it that goes there: no icon, which a volunteer would have to guess at.
+ */
 function SpecimenLink({ m, specimen }: { m: Messages; specimen: BatchSpecimen }) {
-  return <a href={specimenHref(specimen.specimen_id)}>{specimen.field_number ?? m.yourBees.batches.specimen(specimen.sample_number, specimen.specimen_number)}</a>;
+  const name = specimen.field_number ?? m.yourBees.batches.specimen(specimen.sample_number, specimen.specimen_number);
+  return (
+    <>
+      <a href={specimenHref(specimen.specimen_id)}>{name}</a>
+      {specimen.observation_id !== null && (
+        <>
+          {" "}
+          <a class="batch-photo" href={inatObservationUrl(specimen.observation_id)} aria-label={m.yourBees.batches.photoOf(name)}>
+            {m.yourBees.batches.photo}
+          </a>
+        </>
+      )}
+    </>
+  );
 }
 
 function kindText(m: Messages, k: BatchKind): string {

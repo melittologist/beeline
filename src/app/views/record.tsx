@@ -5,6 +5,7 @@ import type { Messages } from "../messages/index.js";
 import { determineHref } from "./determine.js";
 import { ecdysisRecordUrl } from "../ecdysis-link.js";
 import { gbifOccurrenceUrl } from "../../fetch-gbif.js";
+import { inatPhotoLoadable, inatThumbnailUrl } from "../inat-photo.js";
 import { inatObservationUrl } from "../inat-link.js";
 import type { SpecimenLabelRow, SpecimenReprint } from "../print-runs.js";
 import type { PrintRunState } from "../../model.js";
@@ -20,6 +21,7 @@ import {
   type LabelPicture,
   type SampleSpecimenPage,
   type SpecimenDetail,
+  type SpecimenObservationPhotos,
 } from "../record.js";
 import { programHref } from "../programs.js";
 import { plantNameKey } from "../../plant-name-key.js";
@@ -1808,6 +1810,7 @@ export function SpecimenPage({
   labels,
   labelPicture,
   reprint,
+  photos = [],
   admin,
 }: {
   m: Messages;
@@ -1820,6 +1823,8 @@ export function SpecimenPage({
   labelPicture: LabelPicture | null;
   /** A reprint waiting, and whether staff may ask for one (gh-218). */
   reprint: SpecimenReprint;
+  /** The iNaturalist photos of observations that name this specimen. */
+  photos?: readonly SpecimenObservationPhotos[];
   admin: boolean;
 }) {
   const sample = specimen.sample;
@@ -1916,6 +1921,48 @@ export function SpecimenPage({
               })),
             ]}
           />
+        </Card>
+      )}
+
+      {/* Photos of this pin posted on iNaturalist, where there are any
+          (beeline-xydp): after the determinations and the labels, since
+          they are what a reader may want next, not why the page exists.
+          Never on /determinations, where a link would put the community
+          identification one click from a volunteer naming their own bee. */}
+      {photos.length > 0 && (
+        <Card>
+          <h2>{c.photos.heading}</h2>
+          <Meta block>{c.photos.intro}</Meta>
+          <ul class="specimen-observations">
+            {photos.map((obs, i) => (
+              <li>
+                <p class="meta">
+                  {obs.credits.length === 0 ? c.photos.noCredit : obs.credits.join("; ")} ·{" "}
+                  <a href={inatObservationUrl(obs.inat_id)}>{c.photos.observation(obs.inat_id)}</a>
+                </p>
+                {obs.by_other && <Meta block>{c.photos.byOther}</Meta>}
+                <ul class="specimen-photos">
+                  {obs.photos.map((url, j) => (
+                    <li>
+                      {/* An address the image policy would block is a link to the observation, not a broken image. */}
+                      {inatPhotoLoadable(url) ? (
+                        <a href={inatObservationUrl(obs.inat_id)}>
+                          <img
+                            src={inatThumbnailUrl(url)}
+                            alt={c.photos.alt(specimen.field_number)}
+                            loading={i === 0 && j === 0 ? undefined : "lazy"}
+                            decoding="async"
+                          />
+                        </a>
+                      ) : (
+                        <a href={inatObservationUrl(obs.inat_id)}>{c.photos.linkOnly}</a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
         </Card>
       )}
 
