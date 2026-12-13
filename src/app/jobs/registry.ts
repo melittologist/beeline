@@ -39,7 +39,7 @@ import { revokeOrphanedKeys } from "../api-keys.js";
 import { forgetEntryTaxa } from "../determine.js";
 import { describeRefresh, refreshEcdysisTaxonomy } from "../../load-ecdysis-taxonomy.js";
 import { basename, join } from "node:path";
-import { describeGbif, gbifTrouble, readGbif, type ReadGbifOptions } from "../../load-gbif.js";
+import { GBIF_ACCEPT_LOSS_JOB, describeGbif, gbifTrouble, readGbif, type ReadGbifOptions } from "../../load-gbif.js";
 import { describeDiscoverLife, refreshDiscoverLife } from "../../load-discoverlife.js";
 import { fetchEcdysisTaxonomyInChild } from "../../fetch-ecdysis-taxonomy-child.js";
 import type { Job, JobContext } from "./framework.js";
@@ -793,6 +793,19 @@ export function buildJobs(
       window: "night",
       async run(ctx) {
         return tolerantStep(ctx, "read GBIF", (onFailure) => refreshGbif(ctx.conn, { signal: ctx.signal, onFailure }));
+      },
+    },
+    {
+      // The weekly read with the deletion guard's refusal let through (beeline-xvbs): for when GBIF really withdrew
+      // records. Started by hand, POST /api/v1/jobs/gbif-accept-loss or Run now on /jobs. The race and completeness checks
+      // still refuse. Same deadline and tolerant step as the weekly job. The weekly job's refusal names this job.
+      name: GBIF_ACCEPT_LOSS_JOB,
+      schedule: { kind: "onDemand" },
+      window: "night",
+      async run(ctx) {
+        return tolerantStep(ctx, "read GBIF, accepting a loss", (onFailure) =>
+          refreshGbif(ctx.conn, { signal: ctx.signal, onFailure, acceptLoss: true }),
+        );
       },
     },
     {

@@ -3584,6 +3584,8 @@ export const en = {
         "Brings back the determinations made in Ecdysis, Washington's museum database. Downloads the collection only when Ecdysis says something changed, and otherwise reloads the copy it kept; names Beeline lacks are taken from Ecdysis's own list of names where it accepts them, and the rest are listed in the run.",
       gbif:
         "Asks GBIF which records it holds for Beeline's specimens, once a week: Washington's and British Columbia's by catalog number, and Oregon's through the Oregon Bee Atlas dataset that OSAC publishes, by field number, collector and day. It keeps only the record number that opens the record on GBIF, and no identification. The run lists the records it held back and why, and refuses to remove rows when an answer would leave many specimens without one.",
+      "gbif-accept-loss":
+        "Reads GBIF as the weekly job does and lets through a read that job refused because many specimens would lose their GBIF record. Press it only after checking that GBIF really withdrew those records. Checks that fail for another reason still stop it.",
       "ideal-logic-registrants":
         "Reads who has registered for Master Melittology from Ideal Logic, OSU Extension's registration system. It keeps each registrant's name, the atlases they named and the iNaturalist handle they typed, and never their email or home address. A person is linked to their registration when the handle they typed is their iNaturalist login and the name is theirs; the rest are left for staff.",
       discoverlife:
