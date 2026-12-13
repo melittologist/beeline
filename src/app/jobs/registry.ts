@@ -31,6 +31,7 @@ import { promoteObservations } from "../../promote-observations.js";
 import { checkObservationFields, checkObservationLocalities, checkObservationPlaces } from "../../refresh-observation-fields.js";
 import { checkSampleMethods } from "../../check-sample-methods.js";
 import { fetchObservationsById, pruneSightings, syncINat, type FetchByIdOptions } from "../../sync-inat.js";
+import { listSpecimenNumberFields, syncSpecimenField, type SyncSpecimenFieldOptions } from "../../sync-specimen-observations.js";
 import { DEFAULT_QUERY_COPY_PATH, type AppConfig } from "../config.js";
 import { deploymentPath } from "../../deployment-path.js";
 import { describeManifest, writeProgramArchives } from "../program-archives.js";
@@ -357,6 +358,39 @@ export async function refreshCitedObservations(
 }
 
 /**
+ * The iNaturalist observations that carry a specimen's number, one full fetch
+ * for each field in specimen_number_field (beeline-l58q). Each field is a run
+ * and a transaction of its own, so one field's failure leaves the other's
+ * fetched, and what an earlier night stored stays.
+ *
+ * NEVER FAILS THE RUN, for refreshPlaces's reason: a photo linked one more
+ * night late is no harm, and a skipped promotion is. A shutdown is rethrown.
+ */
+export async function refreshSpecimenObservations(
+  conn: JobContext["conn"],
+  opts: SyncSpecimenFieldOptions & Tolerant = {},
+): Promise<string> {
+  const parts: string[] = [];
+  try {
+    for (const field of await listSpecimenNumberFields(conn)) {
+      try {
+        const r = await syncSpecimenField(conn, field, opts);
+        parts.push(`${field.fieldName}: ${r.kept} of ${r.fetched} observations kept (${r.newLoads} new)`);
+      } catch (err) {
+        opts.signal?.throwIfAborted();
+        opts.onFailure?.();
+        parts.push(`${field.fieldName}: not read (${(err as Error).message})`);
+      }
+    }
+  } catch (err) {
+    opts.signal?.throwIfAborted();
+    opts.onFailure?.();
+    parts.push(`specimen photos not read (${(err as Error).message})`);
+  }
+  return `specimen photos on iNaturalist, ${parts.join("; ")}`;
+}
+
+/**
  * How many DEM tiles one run may download. The sandbox's 123 tiles average
  * 14 MB, so this is about 350 MB, and fetching 83 of them by hand on
  * 2026-10-16 took a few minutes; a store that suddenly gains a continent's
@@ -533,6 +567,8 @@ export async function pipelineTail(
   samplePaths: SampleLogPaths,
   sampleOverlayPath?: string,
   tiles: FetchTilesOptions & { demDir?: string; gazetteerPath?: string } = {},
+  /** The token the sync read iNaturalist with. Without one the specimen photos are not fetched. */
+  inatToken?: string,
 ): Promise<string> {
   // After the runs, so the sightings each just wrote are the ones kept. It is
   // housekeeping the next night repeats, so a failure is reported and the run
@@ -655,6 +691,17 @@ export async function pipelineTail(
   // does not stop the cache filling and the cache cannot make the check
   // late; never fails the run (refreshInatTaxa).
   parts.push(await tolerantStep(ctx, "fetch taxa", (onFailure) => refreshInatTaxa(ctx.conn, { signal: ctx.signal, onFailure })));
+  // The photos volunteers post of pinned specimens (beeline-l58q). After the
+  // store's own steps, since nothing in promotion reads them; never fails the
+  // run. Only with the sync's token: the jobs pass theirs, and a caller with
+  // none (a test) must not reach iNaturalist.
+  if (inatToken !== undefined) {
+    parts.push(
+      await tolerantStep(ctx, "fetch specimen photos", (onFailure) =>
+        refreshSpecimenObservations(ctx.conn, { token: inatToken, signal: ctx.signal, onFailure }),
+      ),
+    );
+  }
   // The same for the methods, which promotion does not refresh and so stay last: every writer of a sample's method as written
   // writes its method with it, and a row the view names is one that did not
   // (beeline-ni5m.15). Counted, never named.
@@ -847,7 +894,7 @@ export function buildJobs(
             refreshCitedObservations(ctx.conn, { token, signal: ctx.signal, onFailure }),
           ),
         );
-        return pipelineTail(ctx, parts, config.personChangesPath, samplePaths, config.sampleOverlayPath);
+        return pipelineTail(ctx, parts, config.personChangesPath, samplePaths, config.sampleOverlayPath, undefined, token);
       },
     },
     {
@@ -907,7 +954,7 @@ export function buildJobs(
           const r = await ctx.step(`sweep ${projectId}`, () => syncINat(ctx.conn, { projectId, d1, token, signal: ctx.signal }));
           parts.push(`project ${projectId} (full sweep since ${d1}): ${r.fetched} fetched, ${r.newLoads} new`);
         }
-        return pipelineTail(ctx, parts, config.personChangesPath, samplePaths, config.sampleOverlayPath);
+        return pipelineTail(ctx, parts, config.personChangesPath, samplePaths, config.sampleOverlayPath, undefined, token);
       },
     },
     {

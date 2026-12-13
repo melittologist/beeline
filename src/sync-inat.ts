@@ -123,7 +123,7 @@ async function recordObservation(conn: DuckDBConnection, syncRunId: number, obs:
   return true;
 }
 
-async function readTokenFallback(): Promise<string | undefined> {
+export async function readTokenFallback(): Promise<string | undefined> {
   if (process.env.INAT_JWT) return process.env.INAT_JWT.trim();
   try {
     return (await readFile("data/secrets/inat-jwt", "utf8")).trim() || undefined;
@@ -156,7 +156,7 @@ let syncs: Promise<unknown> = Promise.resolve();
  * ahead of it may be waiting on iNaturalist. The runs behind still wait for
  * the one ahead, not for the one that gave up.
  */
-function oneSyncAtATime<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+export function oneSyncAtATime<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const ahead = syncs;
   const next = new Promise<T>((resolve, reject) => {
     const giveUp = () => reject(signal?.reason);

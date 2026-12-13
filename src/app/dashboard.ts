@@ -224,6 +224,8 @@ export async function loadDashboard(db: Kysely<Database>, personId: number, dete
       .execute(),
     db
       .selectFrom("sync_run")
+      // Not the nightly fetch of specimen photos, which is no project's sync.
+      .where("source", "not like", "specimen-field:%")
       .select(({ fn }) => fn.max("completed_at").as("at"))
       .executeTakeFirst(),
     // Date minus an integer is a date in both engines (ADR 0001).

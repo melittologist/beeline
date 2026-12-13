@@ -180,11 +180,16 @@ export async function carryStaging(
     }
 
     if (await has("sync_run")) {
+      // Not the runs that fetched photos of pinned specimens (schema/061):
+      // their loads and presence rows are not carried, so a carried run would
+      // read as the latest and say that iNaturalist returned nothing. The
+      // next nightly fetches them whole.
       // The one association worth keeping: loads and presence rows point at
       // their run. Eighteen rows on a real store, so remapping them is cheaper
       // than the id arithmetic that preserving them used to cost.
       await conn.run(`CREATE OR REPLACE TEMP TABLE sync_run_id_map AS
-        SELECT entity_id AS old_id, nextval('entity_id_seq') AS new_id FROM old.sync_run`);
+        SELECT entity_id AS old_id, nextval('entity_id_seq') AS new_id FROM old.sync_run
+        WHERE source NOT LIKE 'specimen-field:%'`);
       await conn.run(`INSERT INTO sync_run BY NAME
         SELECT s.* REPLACE (m.new_id AS entity_id)
         FROM old.sync_run s JOIN sync_run_id_map m ON m.old_id = s.entity_id`);
