@@ -349,8 +349,8 @@ export async function identificationBatches(
       .map((n) => ({ ...n, specimens: n.specimens.sort((a, b) => String(a.field_number).localeCompare(String(b.field_number))) }))
       .sort((a, b) => b.count - a.count || a.scientific_name.localeCompare(b.scientific_name)),
   }));
-  // Which of the person's specimens have an observation on iNaturalist: the link view joined to their samples, which
-  // costs about the same as asking it for a list of ids (measured on production's store, 2026-12-12) without the list.
+  // Which of the person's specimens have an observation on iNaturalist: the stored link table joined to their samples,
+  // so no list of ids is passed.
   const photographed = new Map<number, number>();
   const linked = await sql<{ specimen_id: number; inat_id: bigint }>`
     SELECT l.specimen_id, min(l.inat_id) AS inat_id

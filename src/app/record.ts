@@ -1255,9 +1255,9 @@ export interface SpecimenRecord {
 
 /**
  * The observations that link to one specimen (specimen_observation_link, beeline-l58q) with their photos, oldest
- * observation first, shown whatever the photos' licence (Peter, 2026-12-12). The link view is asked for the one
- * specimen directly: narrowing it first by value was measured on production's store of 2026-12-12 and cost more than
- * the view itself (86 ms against 53), and it would have to follow every change to the matching rules.
+ * observation first, shown whatever the photos' licence (Peter, 2026-12-12). The stored link table is read
+ * for the one specimen; the matching is refreshed by the fetch and the nightly (src/refresh-specimen-observations.ts),
+ * so a link can lag a day.
  */
 export async function specimenPhotos(db: Kysely<Database>, specimenId: number): Promise<SpecimenObservationPhotos[]> {
   const found = await sql<{ inat_id: bigint; url: string; attribution: string | null }>`
