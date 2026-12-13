@@ -77,3 +77,69 @@ CREATE TABLE specimen_observation_seen (
 );
 COMMENT ON TABLE specimen_observation_seen IS 'The observations a specimen-number field''s run returned and kept, changed or not, since an unchanged observation writes no load. An observation is current when the latest completed run of its field returned it (specimen_observation, schema/179). The run deletes the rows of the field''s earlier runs when it commits.';
 COMMENT ON COLUMN specimen_observation_seen.load_id IS 'The specimen_observation_load row the run read for the observation: the one it wrote, or the observation''s latest where the hash had not changed. A field''s value is read from this load, not from the observation''s latest, since another field''s run may have stored a later load with a value this field''s run would not have kept. No foreign key, because loads are never removed and DuckDB would then refuse to alter either table.';
+
+-- The matching results, stored. The views of schema/179 that define them
+-- cost too much to read on every request: measured on production's store of
+-- 2026-12-12 with two threads, the current observations took 18 ms, the links
+-- 48 ms even for one specimen (matching against every specimen costs 16 ms on
+-- its own) and the unlinked observations 107 ms, and the specimen page, Your
+-- bees and the front page would each pay that. So each result is a table, and
+-- the definition stays a view, as observation_field is of
+-- observation_current_fields (schema/060, schema/105): the three
+-- *_definition views in schema/179 are the definitions, the three *_stale
+-- views there list where a table disagrees with its definition, and
+-- src/refresh-specimen-observations.ts refreshes the tables whole by MERGE.
+--
+-- They are refreshed inside every specimen-field run's transaction and once
+-- more at the end of the nightly and the weekly sweep, after promotion and
+-- every step that can change specimens, catalog numbers, collectors, atlases
+-- or iNaturalist accounts. So a link can lag a day behind a change made in the
+-- app during the day, a staff edit to a sample's collectors for one. That is
+-- acceptable here: these are photos, and nothing printed or exported depends
+-- on them yet. Where something does, refresh at that point.
+--
+-- Not entities (ADR 0002): nothing anchors on a derived row. Column order is
+-- the definition's, and load-bearing: the refresh compares whole rows by
+-- position, so a new column goes last in both.
+CREATE TABLE specimen_observation (
+  inat_id                    BIGINT NOT NULL,
+  field_id                   BIGINT NOT NULL,
+  field_name                 TEXT NOT NULL,
+  atlas_code                 TEXT,
+  bare_number_links_in_atlas BOOLEAN NOT NULL,
+  value                      TEXT NOT NULL,
+  observer_inat_id           BIGINT,
+  observer_login             TEXT,
+  observed_on                DATE,
+  uuid                       TEXT,
+  -- DuckDB's typed list of structs, the accepted seam of ADR 0001: a port would make it a JSON column.
+  photos                     STRUCT(id BIGINT, url VARCHAR, license_code VARCHAR, attribution VARCHAR)[],
+  PRIMARY KEY (inat_id, field_id)
+);
+COMMENT ON TABLE specimen_observation IS 'The iNaturalist observations of pinned specimens that are current, with the cleaned value of each specimen-number field they carry (specimen_number_field), the observer, the date and the photos with their licences and credits. One row per observation and field. The stored form of specimen_observation_definition (schema/179), refreshed by every specimen-field run and at the end of the nightly; specimen_observation_stale lists any disagreement. Current means the latest completed run for the field returned it.';
+COMMENT ON COLUMN specimen_observation.value IS 'What the volunteer wrote in the field, trimmed of a space, tab, newline, return, form feed and the no-break space and otherwise as written: a leading E is part of a field number.';
+COMMENT ON COLUMN specimen_observation.photos IS 'The observation''s photos as iNaturalist gave them: id, url of the square size, licence code (NULL for all rights reserved) and the credit line.';
+
+CREATE TABLE specimen_observation_link (
+  specimen_id INTEGER NOT NULL,
+  inat_id     BIGINT NOT NULL,
+  field_id    BIGINT NOT NULL,
+  matched_by  TEXT NOT NULL,
+  PRIMARY KEY (inat_id, specimen_id)
+);
+COMMENT ON TABLE specimen_observation_link IS 'The specimen each current observation shows, and how it matched: one row for each observation and specimen. An observation whose fields name different specimens has none. One specimen can have several observations. The stored form of specimen_observation_link_definition (schema/179), refreshed with specimen_observation. It can lag a day behind a change made in the app during the day, a staff edit to a sample''s collectors for one, because the nightly refreshes it: nothing printed or exported depends on it yet.';
+COMMENT ON COLUMN specimen_observation_link.field_id IS 'The field the match was made through: the lowest id of the fields that name this specimen.';
+COMMENT ON COLUMN specimen_observation_link.matched_by IS 'catalog number (the value is the museum''s number), collector (the observer collected the specimen''s sample) or atlas (the field''s atlas holds the specimen''s sample and bare numbers link there).';
+
+CREATE TABLE specimen_observation_unlinked (
+  inat_id          BIGINT NOT NULL,
+  field_id         BIGINT NOT NULL,
+  field_name       TEXT NOT NULL,
+  value            TEXT NOT NULL,
+  observer_inat_id BIGINT,
+  observer_login   TEXT,
+  observed_on      DATE,
+  reason           TEXT NOT NULL,
+  PRIMARY KEY (inat_id, field_id)
+);
+COMMENT ON TABLE specimen_observation_unlinked IS 'The current observations that link to no specimen, with the reason: matches no specimen, matches without passing the tests, matches several specimens with no way to choose, or its fields name different specimens. Observations from the shared Catalog Number field are listed only when the observer has an inat_account. The fix is to correct the number on iNaturalist; nothing in Beeline overrides a match. The stored form of specimen_observation_unlinked_definition (schema/179); like the links it can lag a day behind a change made in the app.';

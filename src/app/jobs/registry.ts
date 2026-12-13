@@ -31,6 +31,7 @@ import { promoteObservations } from "../../promote-observations.js";
 import { checkObservationFields, checkObservationLocalities, checkObservationPlaces } from "../../refresh-observation-fields.js";
 import { checkSampleMethods } from "../../check-sample-methods.js";
 import { fetchObservationsById, pruneSightings, syncINat, type FetchByIdOptions } from "../../sync-inat.js";
+import { refreshSpecimenObservationMatches } from "../../refresh-specimen-observations.js";
 import { listSpecimenNumberFields, syncSpecimenField, type SyncSpecimenFieldOptions } from "../../sync-specimen-observations.js";
 import { DEFAULT_QUERY_COPY_PATH, type AppConfig } from "../config.js";
 import { deploymentPath } from "../../deployment-path.js";
@@ -409,6 +410,19 @@ export async function refreshSpecimenObservations(
     opts.signal?.throwIfAborted();
     opts.onFailure?.();
     parts.push(`specimen photos not read (${(err as Error).message})`);
+  }
+  // Match whatever is stored, once more, after promotion and every step that
+  // can change specimens, catalog numbers, collectors, atlases or accounts,
+  // whether or not the fetches above got anywhere. A change made in the app
+  // during the day waits for this (schema/061).
+  try {
+    opts.signal?.throwIfAborted();
+    const m = await refreshSpecimenObservationMatches(conn);
+    parts.push(`${m.links} linked, ${m.unlinked} not`);
+  } catch (err) {
+    opts.signal?.throwIfAborted();
+    opts.onFailure?.();
+    parts.push(`photos not matched (${(err as Error).message})`);
   }
   return `specimen photos on iNaturalist, ${parts.join("; ")}`;
 }

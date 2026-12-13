@@ -3,6 +3,7 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { createKysely } from "../src/db.js";
 import { createMemoryDb, currentSeasonDate, insertCleanSample, rows } from "./helpers.js";
 import { loadDashboard } from "../src/app/dashboard.js";
+import { refreshSpecimenObservationMatches } from "../src/refresh-specimen-observations.js";
 import { lastSyncStart, refreshSpecimenObservations } from "../src/app/jobs/registry.js";
 import { pruneSightings, syncINat } from "../src/sync-inat.js";
 import {
@@ -502,7 +503,7 @@ describe("the nightly step", () => {
       return new Response(JSON.stringify({ results }), { status: 200 });
     }) as typeof fetch;
     const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: byField });
-    expect(detail).toBe("specimen photos on iNaturalist, Catalog Number: 1 of 2 observations kept (1 new); WABA: 1 of 1 observations kept (1 new)");
+    expect(detail).toBe("specimen photos on iNaturalist, Catalog Number: 1 of 2 observations kept (1 new); WABA: 1 of 1 observations kept (1 new); 0 linked, 1 not");
     expect(asked).toHaveLength(2);
   });
 
@@ -529,5 +530,88 @@ describe("the nightly step", () => {
     expect(detail).toMatch(/Catalog Number: not read \(iNat API 503/);
     expect(detail).toMatch(/WABA: 1 of 1 observations kept/);
     expect(failed).toBe(1);
+  });
+});
+
+describe("the stored matching", () => {
+  let ada: number;
+  beforeEach(async () => {
+    ada = await person("Ada Collector", ADA);
+    await person("Cleo Photographer", CLEO);
+  });
+
+  const stale = async () => ({
+    observations: await rows(conn, `SELECT inat_id FROM specimen_observation_stale`),
+    links: await rows(conn, `SELECT inat_id FROM specimen_observation_link_stale`),
+    unlinked: await rows(conn, `SELECT inat_id FROM specimen_observation_unlinked_stale`),
+  });
+  const none = { observations: [], links: [], unlinked: [] };
+
+  test("agrees with its definitions after a fetch, and the pages' names are tables", async () => {
+    await specimenOf(ada, "WaBA", "26000001");
+    await run(WABA, [[photoObs(1, WABA, "26000001", ADA), photoObs(2, WABA, "99999999", CLEO)]]);
+    expect(await stale()).toEqual(none);
+    expect(await rows(conn, `SELECT table_name FROM duckdb_tables() WHERE table_name LIKE 'specimen_observation%' ORDER BY 1`)).toEqual(
+      expect.arrayContaining([["specimen_observation"], ["specimen_observation_link"], ["specimen_observation_unlinked"]]),
+    );
+    expect(await links()).toHaveLength(1);
+    expect(await unlinked()).toEqual([[2n, "matches no specimen"]]);
+  });
+
+  test("is stale when an input changes and nothing has refreshed, and the nightly's refresh brings it level", async () => {
+    const specimen = await specimenOf(ada, "WaBA", "26000001");
+    await run(WABA, [[photoObs(1, WABA, "26000001", CLEO)]]);
+    // Cleo is not a collector, and the sample is in the atlas, so it links by atlas.
+    expect(await links()).toEqual([[1n, specimen, 18116n, "atlas"]]);
+    // A staff edit in the app takes the sample out of the atlas.
+    await conn.run(`DELETE FROM sample_atlas WHERE sample_id = (SELECT sample_id FROM specimen WHERE entity_id = ${specimen})`);
+    expect(await stale()).toEqual({ observations: [], links: [[1n]], unlinked: [] });
+    // (The unlinked definition reads the stored links, so it follows only once they are refreshed.)
+    // The tables lag until the night's refresh, which is the step's.
+    expect(await links()).toEqual([[1n, specimen, 18116n, "atlas"]]);
+    const detail = await refreshSpecimenObservations(conn, {
+      token: "t", pageDelayMs: 0,
+      fetchImpl: (async (input: string | URL | Request) =>
+        new Response(JSON.stringify({ results: new URL(String(input)).searchParams.has("field:WABA") ? [photoObs(1, WABA, "26000001", CLEO)] : [photoObs(5, CATALOG, "BCBA_5", CLEO)] }), { status: 200 })) as typeof fetch,
+    });
+    expect(detail).toMatch(/0 linked, 2 not/);
+    expect(await stale()).toEqual(none);
+    expect(await links()).toEqual([]);
+    expect(await unlinked()).toEqual([[1n, "matches without passing the tests"], [5n, "matches no specimen"]]);
+  });
+
+  test("is stale when the observations change under a link and nothing has refreshed", async () => {
+    await run(WABA, [[photoObs(1, WABA, "26000001", ADA)]]);
+    await conn.run(`UPDATE specimen_observation SET value = 'tampered'`);
+    expect(await stale()).toEqual({ ...none, observations: [[1n]], unlinked: [[1n]] });
+    await refreshSpecimenObservationMatches(conn);
+    expect(await stale()).toEqual(none);
+  });
+
+  test("a refresh with nothing changed rewrites nothing", async () => {
+    await specimenOf(ada, "WaBA", "26000001");
+    await run(WABA, [[photoObs(1, WABA, "26000001", ADA)]]);
+    await conn.run(`UPDATE specimen_observation SET observer_login = 'kept' WHERE inat_id = 1`);
+    // The definition says user100, so the refresh puts it back, and only that row.
+    await refreshSpecimenObservationMatches(conn);
+    expect(await rows(conn, `SELECT observer_login FROM specimen_observation`)).toEqual([["user100"]]);
+  });
+});
+
+describe("a prefix keeps a value within its atlas", () => {
+  test("BCBA_2459707 in the Washington field does not link to the Washington specimen with that number", async () => {
+    const ada = await person("Ada Collector", ADA);
+    await person("Cleo Photographer", CLEO);
+    const washington = await specimenOf(ada, "WaBA", "2459707");
+    const bc = await specimenOf(ada, "BC", "2459707");
+    // Cleo collected neither; the field's atlas is Washington's.
+    await run(WABA, [[photoObs(1, WABA, "BCBA_2459707", CLEO)]]);
+    expect(await links()).toEqual([]);
+    expect(await unlinked()).toEqual([[1n, "matches without passing the tests"]]);
+    expect(await rows(conn, `SELECT specimen_id FROM specimen_observation_candidate`)).toEqual([[bc]]);
+    // The collector still links within the prefix's atlas.
+    await run(WABA, [[photoObs(1, WABA, "BCBA_2459707", ADA)]]);
+    expect(await links()).toEqual([[1n, bc, 18116n, "collector"]]);
+    expect(washington).not.toBe(bc);
   });
 });

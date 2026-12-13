@@ -1,5 +1,6 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { createHash } from "node:crypto";
+import { refreshSpecimenObservationMatches } from "./refresh-specimen-observations.js";
 import { canonicalJson, oneSyncAtATime, readTokenFallback } from "./sync-inat.js";
 
 /**
@@ -218,6 +219,9 @@ async function syncField(
        WHERE sync_run_id IN (SELECT entity_id FROM sync_run WHERE source = $1 AND entity_id <> $2)`,
       [source, syncRunId],
     );
+    // The stored matching, in this transaction, so the loads and what is
+    // matched from them agree at every commit (refreshSpecimenObservationMatches).
+    await refreshSpecimenObservationMatches(conn);
     await conn.run("COMMIT");
     return { syncRunId, fetched, kept, newLoads, unchanged };
   } catch (err) {
