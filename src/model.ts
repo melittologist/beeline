@@ -1779,8 +1779,13 @@ export interface SpecimenNumberFieldTable {
   field_id: BigIntCol;
   field_name: string;
   atlas_code: string | null;
-  museum_prefix: string | null;
   bare_number_links_in_atlas: boolean;
+}
+
+/** A museum's catalog number prefix and the atlas it catalogs for (schema/061). */
+export interface MuseumCatalogPrefixTable {
+  prefix: string;
+  atlas_code: string;
 }
 
 /** An iNaturalist observation of a pinned specimen, as the API returned it (schema/061). */
@@ -1813,7 +1818,6 @@ export interface SpecimenObservationView {
   field_id: bigint;
   field_name: string;
   atlas_code: string | null;
-  museum_prefix: string | null;
   bare_number_links_in_atlas: boolean;
   value: string;
   observer_inat_id: bigint | null;
@@ -1831,7 +1835,15 @@ export interface SpecimenObservationCandidateView {
   matched_by: "catalog number" | "collector" | "atlas" | null;
 }
 
-/** The specimen each current observation shows (schema/179). */
+/** The specimen each field of each current observation names (schema/179). */
+export interface SpecimenObservationFieldLinkView {
+  specimen_id: number;
+  inat_id: bigint;
+  field_id: bigint;
+  matched_by: "catalog number" | "collector" | "atlas";
+}
+
+/** The specimen each current observation shows, one row for each observation and specimen (schema/179). */
 export interface SpecimenObservationLinkView {
   specimen_id: number;
   inat_id: bigint;
@@ -1848,7 +1860,7 @@ export interface SpecimenObservationUnlinkedView {
   observer_inat_id: bigint | null;
   observer_login: string | null;
   observed_on: Date | null;
-  reason: "matches no specimen" | "matches without passing the tests" | "matches several specimens with no way to choose";
+  reason: "matches no specimen" | "matches without passing the tests" | "matches several specimens with no way to choose" | "its fields name different specimens";
 }
 
 export interface SyncRunTable {
@@ -2701,10 +2713,12 @@ export interface Database {
   sample_legacy_observation: SampleLegacyObservationTable;
   sync_run: SyncRunTable;
   specimen_number_field: SpecimenNumberFieldTable;
+  museum_catalog_prefix: MuseumCatalogPrefixTable;
   specimen_observation_load: SpecimenObservationLoadTable;
   specimen_observation_seen: SpecimenObservationSeenTable;
   specimen_observation: SpecimenObservationView;
   specimen_observation_candidate: SpecimenObservationCandidateView;
+  specimen_observation_field_link: SpecimenObservationFieldLinkView;
   specimen_observation_link: SpecimenObservationLinkView;
   specimen_observation_unlinked: SpecimenObservationUnlinkedView;
   observation_field: ObservationFieldTable;

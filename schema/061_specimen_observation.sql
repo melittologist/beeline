@@ -17,19 +17,34 @@ CREATE TABLE specimen_number_field (
   field_id                   BIGINT PRIMARY KEY,
   field_name                 TEXT NOT NULL,
   atlas_code                 TEXT,
-  museum_prefix              TEXT,
   bare_number_links_in_atlas BOOLEAN NOT NULL,
   CHECK (NOT bare_number_links_in_atlas OR atlas_code IS NOT NULL)
 );
 COMMENT ON TABLE specimen_number_field IS 'The iNaturalist observation fields in which a volunteer writes the number from a pinned specimen''s label, and what to read into each. The nightly fetch asks iNaturalist for every observation that carries one of these fields (src/sync-specimen-observations.ts), and schema/179 matches the values to specimens. Adding a field is a migration that inserts a row.';
-COMMENT ON COLUMN specimen_number_field.field_id IS 'iNaturalist''s id for the observation field, which is what an observation''s values name. The fetch aborts if a result lacks it, since that means the field was renamed or the wrong one was asked for.';
+COMMENT ON COLUMN specimen_number_field.field_id IS 'iNaturalist''s id for the observation field, which is what an observation''s values name. The fetch aborts if a result lacks it, which catches an observation returned for some other field. It does not catch a field that was renamed: iNaturalist answers a filter on a name it does not know with no observations at all, so the fetch also refuses a run that returned nothing, or kept fewer than half as many observations as the field''s previous run.';
 COMMENT ON COLUMN specimen_number_field.field_name IS 'The field''s name, which the API filter field:<name>= takes. It is not a key, since iNaturalist lets a name change.';
 COMMENT ON COLUMN specimen_number_field.atlas_code IS 'The program.code of the atlas whose volunteers use the field (WaBA for Washington), or NULL for a field every collection shares. A field with an atlas holds only specimen numbers, so the fetch keeps every value of it. A shared field also holds other collections'' numbers and notes, so the fetch keeps only values shaped like a museum catalog number or a Beeline field number.';
-COMMENT ON COLUMN specimen_number_field.museum_prefix IS 'What the atlas''s museum puts before the field number in its catalog numbers (WSDA_ for Washington), so that a volunteer who writes WSDA_2303966 in the atlas''s field is read as having written 2303966 when no catalog number matches it. NULL where the field has no atlas.';
 COMMENT ON COLUMN specimen_number_field.bare_number_links_in_atlas IS 'True where a number that equals a specimen''s field number links to that specimen when the specimen''s sample is in the field''s atlas, whoever posted the observation. False where only a collector of the specimen''s sample may link a bare number: the shared Catalog Number field, in which other collections write their own numbers.';
-INSERT INTO specimen_number_field (field_id, field_name, atlas_code, museum_prefix, bare_number_links_in_atlas) VALUES
-  (18116, 'WABA', 'WaBA', 'WSDA_', true),
-  (2876, 'Catalog Number', NULL, NULL, false);
+INSERT INTO specimen_number_field (field_id, field_name, atlas_code, bare_number_links_in_atlas) VALUES
+  (18116, 'WABA', 'WaBA', true),
+  (2876, 'Catalog Number', NULL, false);
+
+-- The prefixes museums put before a field number to make a catalog number
+-- (WSDA_2303966), each with the atlas whose specimens carry it. A volunteer
+-- may write the catalog number in any field, and Ecdysis reports it only
+-- some time after the specimen is loaded, so a value that starts with a
+-- known prefix and equals no catalog number yet is also tried as a field
+-- number with the prefix taken off (schema/179). Not an entity (ADR 0002).
+CREATE TABLE museum_catalog_prefix (
+  prefix     TEXT PRIMARY KEY,
+  atlas_code TEXT NOT NULL
+);
+COMMENT ON TABLE museum_catalog_prefix IS 'The prefixes of museum catalog numbers, each with the program.code of the atlas whose specimens carry it. The catalog number is the prefix and the specimen''s field number (WSDA_2303966 for field number 2303966); src/fetch-ecdysis.ts holds the same prefixes for the Ecdysis collections it reads. Adding a collection is a migration that inserts a row.';
+COMMENT ON COLUMN museum_catalog_prefix.prefix IS 'Letters and the underscore that ends them, as the catalog number begins: WSDA_, BCBA_.';
+COMMENT ON COLUMN museum_catalog_prefix.atlas_code IS 'The program.code of the atlas the museum catalogs for: WaBA for WSDA_, BC for BCBA_. A program''s code, not its abbreviation, which is BCBA for British Columbia.';
+INSERT INTO museum_catalog_prefix (prefix, atlas_code) VALUES
+  ('WSDA_', 'WaBA'),
+  ('BCBA_', 'BC');
 
 -- One row each time a field's observation, as the API projects it, changes;
 -- the sync_run is a run with source specimen-field:<field id>. Append-only
@@ -57,6 +72,8 @@ COMMENT ON COLUMN specimen_observation_load.content_hash IS 'sha256 of the canon
 CREATE TABLE specimen_observation_seen (
   sync_run_id INTEGER NOT NULL REFERENCES sync_run(entity_id),
   inat_id     BIGINT NOT NULL,
+  load_id     INTEGER NOT NULL,
   PRIMARY KEY (sync_run_id, inat_id)
 );
 COMMENT ON TABLE specimen_observation_seen IS 'The observations a specimen-number field''s run returned and kept, changed or not, since an unchanged observation writes no load. An observation is current when the latest completed run of its field returned it (specimen_observation, schema/179). The run deletes the rows of the field''s earlier runs when it commits.';
+COMMENT ON COLUMN specimen_observation_seen.load_id IS 'The specimen_observation_load row the run read for the observation: the one it wrote, or the observation''s latest where the hash had not changed. A field''s value is read from this load, not from the observation''s latest, since another field''s run may have stored a later load with a value this field''s run would not have kept. No foreign key, because loads are never removed and DuckDB would then refuse to alter either table.';

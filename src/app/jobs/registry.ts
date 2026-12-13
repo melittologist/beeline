@@ -358,6 +358,19 @@ export async function refreshCitedObservations(
 }
 
 /**
+ * How long the whole fetch of specimen photos may take, whatever the requests
+ * are doing: each request has its own 60 second timeout, and nothing else
+ * bounds the step. It runs after the taxa step (NIGHTLY_TAXON_DEADLINE_MS) and
+ * the 3am backup follows. Two fields take about 18 requests, a second apart,
+ * so about 20 seconds when iNaturalist is quiet (measured 2026-12-12: 2,150
+ * observations of WABA and 1,322 of Catalog Number, 200 to a page); ten minutes
+ * leaves room for a slow night and, after the nightly's longest recorded
+ * length of 8 minutes (2026-11-04 to 2026-11-13) and the taxa step's own 8,
+ * still ends before 2:30, half an hour before the backup.
+ */
+export const NIGHTLY_SPECIMEN_PHOTOS_DEADLINE_MS = 10 * 60_000;
+
+/**
  * The iNaturalist observations that carry a specimen's number, one full fetch
  * for each field in specimen_number_field (beeline-l58q). Each field is a run
  * and a transaction of its own, so one field's failure leaves the other's
@@ -365,19 +378,29 @@ export async function refreshCitedObservations(
  *
  * NEVER FAILS THE RUN, for refreshPlaces's reason: a photo linked one more
  * night late is no harm, and a skipped promotion is. A shutdown is rethrown.
+ * A stop at the deadline is not a failure: the field being fetched rolls back,
+ * which leaves its earlier sightings, and tomorrow's run does it again.
  */
 export async function refreshSpecimenObservations(
   conn: JobContext["conn"],
-  opts: SyncSpecimenFieldOptions & Tolerant = {},
+  opts: SyncSpecimenFieldOptions & Tolerant & { deadlineMs?: number } = {},
 ): Promise<string> {
+  const deadlineMs = opts.deadlineMs ?? NIGHTLY_SPECIMEN_PHOTOS_DEADLINE_MS;
+  const deadline = AbortSignal.timeout(deadlineMs);
+  const signal = opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline;
   const parts: string[] = [];
   try {
     for (const field of await listSpecimenNumberFields(conn)) {
       try {
-        const r = await syncSpecimenField(conn, field, opts);
+        const r = await syncSpecimenField(conn, field, { ...opts, signal });
         parts.push(`${field.fieldName}: ${r.kept} of ${r.fetched} observations kept (${r.newLoads} new)`);
       } catch (err) {
+        // A shutdown, not the deadline, is the caller's to see.
         opts.signal?.throwIfAborted();
+        if (deadline.aborted) {
+          parts.push(`${field.fieldName}: stopped at the ${Math.round(deadlineMs / 60_000)} minute limit; its earlier sightings stay`);
+          break;
+        }
         opts.onFailure?.();
         parts.push(`${field.fieldName}: not read (${(err as Error).message})`);
       }

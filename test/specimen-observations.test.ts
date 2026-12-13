@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { createKysely } from "../src/db.js";
 import { createMemoryDb, currentSeasonDate, insertCleanSample, rows } from "./helpers.js";
+import { loadDashboard } from "../src/app/dashboard.js";
 import { lastSyncStart, refreshSpecimenObservations } from "../src/app/jobs/registry.js";
 import { pruneSightings, syncINat } from "../src/sync-inat.js";
 import {
@@ -66,6 +67,15 @@ async function specimenOf(collector: number, atlasCode: string | null, fieldNumb
   return id;
 }
 
+/** One observation carrying both fields. */
+const withBoth = (id: number, wabaValue: string, catalogValue: string) => ({
+  ...photoObs(id, WABA, wabaValue, ADA),
+  ofvs: [
+    { field_id: WABA.fieldId, name: "WABA", value: wabaValue },
+    { field_id: CATALOG.fieldId, name: "Catalog Number", value: catalogValue },
+  ],
+});
+
 const links = () =>
   rows(conn, `SELECT inat_id, specimen_id, field_id, matched_by FROM specimen_observation_link ORDER BY inat_id, field_id`);
 const unlinked = () => rows(conn, `SELECT inat_id, reason FROM specimen_observation_unlinked ORDER BY inat_id`);
@@ -78,15 +88,18 @@ describe("the list of fields", () => {
   test("is seeded with WABA, which belongs to Washington, and Catalog Number, which is shared", async () => {
     expect(await listSpecimenNumberFields(conn)).toEqual([CATALOG, WABA]);
     expect(
-      await rows(conn, `SELECT field_id, museum_prefix, bare_number_links_in_atlas FROM specimen_number_field ORDER BY field_id`),
-    ).toEqual([[2876n, null, false], [18116n, "WSDA_", true]]);
+      await rows(conn, `SELECT field_id, bare_number_links_in_atlas FROM specimen_number_field ORDER BY field_id`),
+    ).toEqual([[2876n, false], [18116n, true]]);
+    expect(await rows(conn, `SELECT prefix, atlas_code FROM museum_catalog_prefix ORDER BY prefix`)).toEqual([["BCBA_", "BC"], ["WSDA_", "WaBA"]]);
+    // Both atlases exist, so the tests that name them can pass.
+    expect(await rows(conn, `SELECT count(*) FROM program p JOIN museum_catalog_prefix m ON m.atlas_code = p.code`)).toEqual([[2n]]);
     // The atlas the list names exists, so the test for it can ever pass.
     expect(await rows(conn, `SELECT count(*) FROM program WHERE code = 'WaBA'`)).toEqual([[1n]]);
   });
 
   test("refuses a field whose bare numbers link in an atlas it does not have", async () => {
     await expect(
-      conn.run(`INSERT INTO specimen_number_field VALUES (1, 'x', NULL, NULL, true)`),
+      conn.run(`INSERT INTO specimen_number_field VALUES (1, 'x', NULL, true)`),
     ).rejects.toThrow();
   });
 });
@@ -94,6 +107,7 @@ describe("the list of fields", () => {
 describe("what is kept", () => {
   test("a value is trimmed, and nothing else, so the E stays", () => {
     expect(cleanSpecimenNumber("  E2000123 \n")).toBe("E2000123");
+    expect(cleanSpecimenNumber("\u00a0 26000001\u00a0")).toBe("26000001");
     expect(cleanSpecimenNumber(null)).toBe("");
   });
 
@@ -162,16 +176,82 @@ describe("the fetch", () => {
   test("aborts, and persists nothing, when a result lacks the field it was asked for", async () => {
     await run(WABA, [[photoObs(1, WABA, "26000001")]]);
     const wrong = { ...photoObs(2, WABA, "26000002"), ofvs: [{ field_id: 999, name: "other", value: "26000002" }] };
-    await expect(run(WABA, [[photoObs(1, WABA, "26000001"), wrong]])).rejects.toThrow(/renamed or the wrong one/);
+    await expect(run(WABA, [[photoObs(1, WABA, "26000001"), wrong]])).rejects.toThrow(/did not filter on the field/);
     // The failed run left no run, and the earlier one still says what is current.
     expect(await rows(conn, `SELECT count(*) FROM sync_run WHERE source = '${specimenFieldSource(18116)}'`)).toEqual([[1n]]);
     expect(await rows(conn, `SELECT inat_id FROM specimen_observation`)).toEqual([[1n]]);
   });
 
-  test("refuses a run that ends short of the API's own count", async () => {
-    const short = (async () =>
-      new Response(JSON.stringify({ results: [photoObs(1, WABA, "26000001")], total_results: 5 }), { status: 200 })) as typeof fetch;
-    await expect(syncSpecimenField(conn, WABA, { token: "t", pageDelayMs: 0, fetchImpl: short })).rejects.toThrow(/refusing to record a truncated run/);
+  /** Pages with the total_results each reports, as iNaturalist does: what is left above the cursor. */
+  const withTotals = (pages: Array<[Array<Record<string, unknown>>, number | undefined]>): typeof fetch => {
+    let call = 0;
+    return (async () => {
+      const [results, total] = pages[Math.min(call, pages.length - 1)]!;
+      call += 1;
+      return new Response(JSON.stringify({ results, total_results: total }), { status: 200 });
+    }) as typeof fetch;
+  };
+
+  test("refuses a page that comes back short of what iNaturalist says is left above the cursor", async () => {
+    await run(WABA, [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")]]);
+    // total_results falls with the cursor: 3 at id_above 0, then 3 above id 2 of which one came back.
+    const fetchImpl = withTotals([
+      [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")], 5],
+      [[photoObs(3, WABA, "26000003")], 3],
+    ]);
+    await expect(syncSpecimenField(conn, WABA, { token: "t", perPage: 2, pageDelayMs: 0, fetchImpl })).rejects.toThrow(/cut short/);
+    // The earlier run still says what is current.
+    expect(await rows(conn, `SELECT inat_id FROM specimen_observation ORDER BY 1`)).toEqual([[1n], [2n]]);
+  });
+
+  test("a later page's smaller total_results is not a cut: only a short page is checked against it", async () => {
+    const fetchImpl = withTotals([
+      [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")], 3],
+      [[photoObs(3, WABA, "26000003")], 1],
+    ]);
+    expect(await syncSpecimenField(conn, WABA, { token: "t", perPage: 2, pageDelayMs: 0, fetchImpl })).toMatchObject({ fetched: 3 });
+  });
+
+  test("refuses a run that fetched fewer than the first page said there were, and leaves the earlier sightings", async () => {
+    await run(WABA, [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")]]);
+    // Every page is full, so none is short; the run ends on an empty one.
+    const fetchImpl = withTotals([
+      [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")], 6],
+      [[photoObs(3, WABA, "26000003"), photoObs(4, WABA, "26000004")], 4],
+      [[], undefined],
+    ]);
+    await expect(syncSpecimenField(conn, WABA, { token: "t", perPage: 2, pageDelayMs: 0, fetchImpl })).rejects.toThrow(/4 of the 6 observations it announced/);
+    expect(await rows(conn, `SELECT inat_id FROM specimen_observation ORDER BY 1`)).toEqual([[1n], [2n]]);
+    expect(await rows(conn, `SELECT count(*) FROM specimen_observation_seen`)).toEqual([[2n]]);
+  });
+
+  test("refuses a run that returned nothing, as a renamed field does, and keeps the earlier sightings", async () => {
+    await run(WABA, [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")]]);
+    await expect(run(WABA, [[]])).rejects.toThrow(/may have been renamed/);
+    expect(await rows(conn, `SELECT inat_id FROM specimen_observation ORDER BY 1`)).toEqual([[1n], [2n]]);
+    // Not even a first run may complete with nothing.
+    await expect(run(CATALOG, [[]])).rejects.toThrow(/may have been renamed/);
+  });
+
+  test("refuses a run that kept fewer than half of what the previous run kept", async () => {
+    await run(WABA, [[1, 2, 3, 4].map((n) => photoObs(n, WABA, `2600000${n}`))]);
+    await expect(run(WABA, [[photoObs(1, WABA, "26000001")]])).rejects.toThrow(/previous run kept 4/);
+    // Half is enough.
+    await run(WABA, [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")]]);
+    expect(await rows(conn, `SELECT count(*) FROM specimen_observation`)).toEqual([[2n]]);
+  });
+
+  test("a field's value is read from the load its own run recorded, not a later one another field's run stored", async () => {
+    const before = photoObs(42, CATALOG, "BCBA_1", ADA);
+    before.ofvs = [{ field_id: 18116, name: "WABA", value: "26000042" }, { field_id: 2876, name: "Catalog Number", value: "BCBA_1" }];
+    await run(CATALOG, [[before]]);
+    // The volunteer edits the Catalog Number value, which the WABA run then reads.
+    const after = { ...before, ofvs: [{ field_id: 18116, name: "WABA", value: "26000042" }, { field_id: 2876, name: "Catalog Number", value: "my backyard bee" }] };
+    await run(WABA, [[after]]);
+    expect(await rows(conn, `SELECT field_id, value FROM specimen_observation ORDER BY field_id`)).toEqual([[2876n, "BCBA_1"], [18116n, "26000042"]]);
+    // The next Catalog Number run would not keep it, so it drops out of that field.
+    await run(CATALOG, [[after, photoObs(43, CATALOG, "BCBA_2")]]);
+    expect(await rows(conn, `SELECT field_id, inat_id FROM specimen_observation ORDER BY field_id, inat_id`)).toEqual([[2876n, 43n], [18116n, 42n]]);
   });
 
   test("an unchanged observation writes no load, and a changed one writes a new one", async () => {
@@ -204,8 +284,8 @@ describe("the fetch", () => {
     await run(WABA, [[photoObs(1, WABA, "26000001")]]);
     await run(CATALOG, [[photoObs(2, CATALOG, "BCBA_1")]]);
     expect(await rows(conn, `SELECT inat_id FROM specimen_observation ORDER BY 1`)).toEqual([[1n], [2n]]);
-    await run(CATALOG, [[]]);
-    expect(await rows(conn, `SELECT inat_id FROM specimen_observation`)).toEqual([[1n]]);
+    await run(CATALOG, [[photoObs(3, CATALOG, "BCBA_3")]]);
+    expect(await rows(conn, `SELECT inat_id FROM specimen_observation ORDER BY 1`)).toEqual([[1n], [3n]]);
   });
 
   test("exposes the observer, the date and the photos with their licence and credit", async () => {
@@ -265,13 +345,20 @@ describe("matching an observation to its specimen", () => {
     expect(await unlinked()).toEqual([[4n, "matches no specimen"], [5n, "matches no specimen"]]);
   });
 
-  test("in an atlas's field, the museum's prefix is taken off a number that is no catalog number", async () => {
+  test("a known museum prefix is taken off a value that is no catalog number, in any field, and the usual tests follow", async () => {
     const specimen = await specimenOf(bea, "WaBA", "26000003");
     await run(WABA, [[photoObs(8, WABA, "WSDA_26000003", CLEO)]]);
     expect(await links()).toEqual([[8n, specimen, 18116n, "atlas"]]);
-    // Not in a shared field, which has no atlas to say whose prefix it is.
-    await run(CATALOG, [[photoObs(9, CATALOG, "WSDA_26000003", BEA)]]);
-    expect((await unlinked()).map((r) => r[0])).toEqual([9n]);
+    // In the shared field there is no atlas to lean on: the observer must have collected it.
+    await run(CATALOG, [[photoObs(9, CATALOG, "WSDA_26000003", CLEO), photoObs(10, CATALOG, "WSDA_26000003", BEA)]]);
+    expect(await links()).toEqual([[8n, specimen, 18116n, "atlas"], [10n, specimen, 2876n, "collector"]]);
+    expect(await unlinked()).toEqual([[9n, "matches without passing the tests"]]);
+  });
+
+  test("British Columbia's BCBA_ number in Catalog Number links to its collector before Ecdysis reports it", async () => {
+    const specimen = await specimenOf(ada, "BC", "2459707");
+    await run(CATALOG, [[photoObs(1, CATALOG, "BCBA_2459707", ADA)]]);
+    expect(await links()).toEqual([[1n, specimen, 2876n, "collector"]]);
   });
 
   test("the catalog number wins, and the prefix is not removed from a value that is one", async () => {
@@ -304,6 +391,36 @@ describe("matching an observation to its specimen", () => {
     ]);
   });
 
+  test("an observation whose two fields name the same specimen is one link", async () => {
+    const specimen = await specimenOf(ada, "WaBA", "26000001");
+    await run(WABA, [[withBoth(1, "26000001", "26000001")]]);
+    await run(CATALOG, [[withBoth(1, "26000001", "26000001")]]);
+    expect(await rows(conn, `SELECT count(*) FROM specimen_observation_field_link`)).toEqual([[2n]]);
+    // Through the field with the lowest id.
+    expect(await links()).toEqual([[1n, specimen, 2876n, "collector"]]);
+    expect(await unlinked()).toEqual([]);
+  });
+
+  test("an observation whose fields name different specimens links to none and is listed", async () => {
+    await specimenOf(ada, "WaBA", "26000001");
+    await specimenOf(ada, "WaBA", "26000002");
+    await run(WABA, [[withBoth(1, "26000001", "26000002")]]);
+    await run(CATALOG, [[withBoth(1, "26000001", "26000002")]]);
+    expect(await links()).toEqual([]);
+    expect(await unlinked()).toEqual([
+      [1n, "its fields name different specimens"],
+      [1n, "its fields name different specimens"],
+    ]);
+  });
+
+  test("an observation in the shared field is listed only when its observer is one of ours", async () => {
+    await run(CATALOG, [[photoObs(1, CATALOG, "20170007", 999), photoObs(2, CATALOG, "20170007", CLEO)]]);
+    expect(await unlinked()).toEqual([[2n, "matches no specimen"]]);
+    // A stranger's observation in the atlas's own field is listed: that field is ours.
+    await run(WABA, [[photoObs(3, WABA, "20170007", 999)]]);
+    expect((await unlinked()).map((r) => r[0])).toEqual([2n, 3n]);
+  });
+
   test("one specimen can have several observations", async () => {
     const specimen = await specimenOf(ada, "WaBA", "26000001");
     await run(WABA, [[photoObs(1, WABA, "26000001", ADA), photoObs(2, WABA, "26000001", ADA)]]);
@@ -329,9 +446,8 @@ describe("matching an observation to its specimen", () => {
     await specimenOf(ada, "WaBA", "26000001");
     await run(WABA, [[photoObs(1, WABA, "26000001", ADA)]]);
     expect(await links()).toHaveLength(1);
-    await run(WABA, [[]]);
+    await run(WABA, [[photoObs(2, WABA, "no number yet", ADA)]]);
     expect(await links()).toEqual([]);
-    expect(await unlinked()).toEqual([]);
   });
 });
 
@@ -351,8 +467,8 @@ describe("what a specimen-field run leaves alone", () => {
     // The same observation, returned by a run for a specimen field, and then
     // not returned by a later one: neither is a project run.
     await run(WABA, [[photoObs(42, WABA, "26000001")]]);
-    await run(WABA, [[]]);
-    await run(CATALOG, [[]]);
+    await run(WABA, [[photoObs(43, WABA, "26000001")]]);
+    await run(CATALOG, [[photoObs(44, CATALOG, "BCBA_1")]]);
 
     expect(await lastSyncStart(db, "99706")).toEqual(watermark);
     expect(await lastSyncStart(db, specimenFieldSource(18116))).not.toBeNull();
@@ -366,9 +482,13 @@ describe("what a specimen-field run leaves alone", () => {
     expect(await rows(conn, `SELECT count(*) FROM observation_field`)).toEqual([[1n]]);
   });
 
-  test("a store that has only fetched photos has still never synced a project", async () => {
-    await run(WABA, [[]]);
-    expect(await rows(conn, `SELECT count(*) FROM sync_run WHERE source NOT LIKE 'specimen-field:%'`)).toEqual([[0n]]);
+  test("a store that has only fetched photos has still never synced a project, by the front page's own loader", async () => {
+    const [[ada]] = (await rows(conn, `INSERT INTO person (display_name) VALUES ('Ada Collector') RETURNING entity_id`)) as [[number]];
+    const db = createKysely(instance);
+    await run(WABA, [[photoObs(1, WABA, "26000001")]]);
+    expect((await loadDashboard(db, ada)).everSynced).toBe(false);
+    await syncINat(conn, { projectId: 99706, token: "t", pageDelayMs: 0, fetchImpl: fakeApi([[]]) });
+    expect((await loadDashboard(db, ada)).everSynced).toBe(true);
   });
 });
 
@@ -380,12 +500,24 @@ describe("the nightly step", () => {
       const url = new URL(String(input));
       asked.push(url);
       const field = url.searchParams.has("field:WABA") ? WABA : CATALOG;
-      const results = field === WABA ? [] : [photoObs(1, CATALOG, "BCBA_1"), photoObs(2, CATALOG, "chatter")];
+      const results = field === WABA ? [photoObs(3, WABA, "26000003")] : [photoObs(1, CATALOG, "BCBA_1"), photoObs(2, CATALOG, "chatter")];
       return new Response(JSON.stringify({ results }), { status: 200 });
     }) as typeof fetch;
     const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: byField });
-    expect(detail).toBe("specimen photos on iNaturalist, Catalog Number: 1 of 2 observations kept (1 new); WABA: 0 of 0 observations kept (0 new)");
+    expect(detail).toBe("specimen photos on iNaturalist, Catalog Number: 1 of 2 observations kept (1 new); WABA: 1 of 1 observations kept (1 new)");
     expect(asked).toHaveLength(2);
+  });
+
+  test("stops at its deadline without failing the night, and leaves the field's earlier sightings", async () => {
+    await run(WABA, [[photoObs(1, WABA, "26000001")]]);
+    let failed = 0;
+    const hangs = ((_: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))) as typeof fetch;
+    const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: hangs, deadlineMs: 30, onFailure: () => (failed += 1) });
+    expect(detail).toMatch(/stopped at the \d+ minute limit/);
+    expect(failed).toBe(0);
+    expect(await rows(conn, `SELECT inat_id FROM specimen_observation`)).toEqual([[1n]]);
+    expect(await rows(conn, `SELECT count(*) FROM sync_run WHERE source = '${specimenFieldSource(18116)}'`)).toEqual([[1n]]);
   });
 
   test("never throws: a failure is reported and the failure callback called, and the other field still runs", async () => {
@@ -393,11 +525,11 @@ describe("the nightly step", () => {
     let call = 0;
     const flaky = (async () => {
       call += 1;
-      return call === 1 ? new Response("no", { status: 503 }) : new Response(JSON.stringify({ results: [] }), { status: 200 });
+      return call === 1 ? new Response("no", { status: 503 }) : new Response(JSON.stringify({ results: [photoObs(3, WABA, "26000003")] }), { status: 200 });
     }) as typeof fetch;
     const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: flaky, onFailure: () => (failed += 1) });
     expect(detail).toMatch(/Catalog Number: not read \(iNat API 503/);
-    expect(detail).toMatch(/WABA: 0 of 0 observations kept/);
+    expect(detail).toMatch(/WABA: 1 of 1 observations kept/);
     expect(failed).toBe(1);
   });
 });

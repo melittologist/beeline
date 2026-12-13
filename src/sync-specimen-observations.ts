@@ -34,9 +34,14 @@ export interface SpecimenNumberField {
   atlasCode: string | null;
 }
 
-/** Trim whitespace and nothing else: a leading E is part of a field number. */
+/**
+ * Trim whitespace and nothing else: a leading E is part of a field number.
+ * The characters are listed, not left to trim(), which takes more of them than
+ * the view specimen_observation (schema/179) does: both take a space, tab,
+ * newline, return, form feed and the no-break space.
+ */
 export function cleanSpecimenNumber(raw: unknown): string {
-  return String(raw ?? "").trim();
+  return String(raw ?? "").replace(/^[ \t\n\r\f\u00a0]+|[ \t\n\r\f\u00a0]+$/g, "");
 }
 
 // A museum catalog number: the collection's letters, an underscore, a number
@@ -119,7 +124,8 @@ async function syncField(
     const syncRunId = Number(runId);
 
     let fetched = 0, kept = 0, newLoads = 0, unchanged = 0, idAbove = 0;
-    let expectedTotal: number | undefined;
+    // What the API says there is above id 0 on the first page: all of it.
+    let firstTotal: number | undefined;
     for (;;) {
       opts.signal?.throwIfAborted();
       const url = new URL(`${apiBase}/observations`);
@@ -142,19 +148,29 @@ async function syncField(
         throw new Error(`iNat API returned no results array at id_above=${idAbove} — aborting the run`);
       }
       const results = body.results as Array<Record<string, unknown>>;
-      if (typeof body.total_results === "number") expectedTotal = body.total_results;
+      // total_results counts only the observations above the id_above cursor
+      // (measured: 2,150 at 0, 1,304 at 300000000), so it is a check on this
+      // page and no other: a page shorter than a full one ends the fetch, and
+      // it must then hold everything the API says is left.
+      if (idAbove === 0 && typeof body.total_results === "number") firstTotal = body.total_results;
+      if (results.length < perPage && typeof body.total_results === "number" && body.total_results > results.length) {
+        throw new Error(
+          `iNat returned ${results.length} observations at id_above=${idAbove} but says ${body.total_results} remain — ` +
+            `refusing to record a run that was cut short`,
+        );
+      }
 
       for (const obs of results) {
         fetched += 1;
         const values = fieldValues(obs, field.fieldId);
-        // A result with no value for the field means iNaturalist filtered on
-        // a field other than the one we think we asked for (renamed, or the
-        // wrong one). Nothing it returned can be trusted, and a run that
-        // looks complete would drop every observation it does not return.
+        // A result with no value for the field means iNaturalist returned an
+        // observation for some other field than the one we think we asked
+        // for. Nothing it returned can be trusted. (A renamed field returns
+        // no results at all, which the check below the loop catches.)
         if (values === null) {
           throw new Error(
             `observation ${String(obs.id)} has no value for field ${field.fieldId} (${field.fieldName}) — ` +
-              `the field was renamed or the wrong one was asked for; aborting the run`,
+              `iNaturalist did not filter on the field we asked for; aborting the run`,
           );
         }
         if (!keepAll && !values.some(looksLikeOurNumber)) continue;
@@ -172,9 +188,33 @@ async function syncField(
       if (opts.pageDelayMs !== 0) await new Promise((r) => setTimeout(r, opts.pageDelayMs ?? 1100));
     }
 
-    // The run is read as complete, so refuse a truncated one (as syncINat does).
-    if (expectedTotal !== undefined && fetched < expectedTotal) {
-      throw new Error(`iNat pagination ended after ${fetched} of ${expectedTotal} observations — refusing to record a truncated run`);
+    // The first page's total_results counts everything, so a run that
+    // fetched fewer was cut short somewhere the per-page check could not see
+    // (observations are only ever added above the cursor, so more is fine).
+    if (firstTotal !== undefined && fetched < firstTotal) {
+      throw new Error(`iNat pagination ended after ${fetched} of the ${firstTotal} observations it announced — refusing to record a truncated run`);
+    }
+
+    // iNaturalist answers a filter on a field name it does not know with no
+    // observations at all, so a renamed field looks like a field everyone
+    // removed. Completing such a run would delete every earlier sighting and
+    // so every link. Refuse a run that returned nothing, or kept fewer than
+    // half as many as the previous completed run of this field.
+    const [[previous]] = (await (
+      await conn.run(
+        `SELECT count(*) FROM specimen_observation_seen
+         WHERE sync_run_id = (SELECT entity_id FROM sync_run
+                              WHERE source = $1 AND completed_at IS NOT NULL AND entity_id <> $2
+                              ORDER BY started_at DESC, entity_id DESC LIMIT 1)`,
+        [source, syncRunId],
+      )
+    ).getRows()) as [[bigint | number]];
+    const before = Number(previous);
+    if (fetched === 0 || kept * 2 < before) {
+      throw new Error(
+        `${field.fieldName} (field ${field.fieldId}) returned ${fetched} observations and kept ${kept}, ` +
+          `where its previous run kept ${before} — the field may have been renamed; refusing to complete the run`,
+      );
     }
 
     await conn.run(`UPDATE sync_run SET completed_at = now() WHERE entity_id = $1`, [syncRunId]);
@@ -204,22 +244,32 @@ function fieldValues(obs: Record<string, unknown>, fieldId: number): string[] | 
   return mine.length === 0 ? null : mine.map((o) => cleanSpecimenNumber(o.value));
 }
 
-/** Presence always; a load only where the projection's hash differs from the observation's latest. */
+/**
+ * The observation as this run read it. Presence always, naming the load the
+ * run read: a new load where the projection's hash differs from the
+ * observation's latest, otherwise that latest. True when the load was new.
+ */
 async function recordObservation(conn: DuckDBConnection, syncRunId: number, obs: Record<string, unknown>): Promise<boolean> {
   const id = Number(obs.id);
-  await conn.run(`INSERT INTO specimen_observation_seen (sync_run_id, inat_id) VALUES ($1, $2)`, [syncRunId, id]);
   const content = canonicalJson(obs);
   const hash = createHash("sha256").update(content).digest("hex");
   const latest = (await (
     await conn.run(
-      `SELECT content_hash FROM specimen_observation_load WHERE inat_id = $1 ORDER BY fetched_at DESC, entity_id DESC LIMIT 1`,
+      `SELECT entity_id, content_hash FROM specimen_observation_load WHERE inat_id = $1 ORDER BY fetched_at DESC, entity_id DESC LIMIT 1`,
       [id],
     )
-  ).getRows()) as [string][];
-  if (latest[0]?.[0] === hash) return false;
-  await conn.run(
-    `INSERT INTO specimen_observation_load (inat_id, sync_run_id, content, content_hash) VALUES ($1, $2, $3, $4)`,
-    [id, syncRunId, content, hash],
-  );
-  return true;
+  ).getRows()) as [number, string][];
+  let loadId = latest[0]?.[0];
+  const isNew = latest[0]?.[1] !== hash;
+  if (isNew) {
+    const [[inserted]] = (await (
+      await conn.run(
+        `INSERT INTO specimen_observation_load (inat_id, sync_run_id, content, content_hash) VALUES ($1, $2, $3, $4) RETURNING entity_id`,
+        [id, syncRunId, content, hash],
+      )
+    ).getRows()) as [[number]];
+    loadId = inserted;
+  }
+  await conn.run(`INSERT INTO specimen_observation_seen (sync_run_id, inat_id, load_id) VALUES ($1, $2, $3)`, [syncRunId, id, loadId!]);
+  return isNew;
 }
