@@ -486,6 +486,22 @@ describe("reprints (gh-218)", () => {
     expect(page).not.toContain("has not been printed yet");
   });
 
+  it("draws no label for a reader the sample's location is withheld from, since the label prints it", async () => {
+    const { appFor, conn, specimenId, ashSample, birch } = await printed();
+    await conn.run(`UPDATE sample SET taxon_geoprivacy = 'obscured' WHERE entity_id = ${ashSample}`);
+    const [[coordinates]] = (await rows(conn, `SELECT coordinates_text FROM printed_label WHERE specimen_id = ${specimenId}`)) as [[string]];
+    // Bo Birch is neither staff nor one of the sample's collectors.
+    const bo = appFor("ash", { resolveSession: async () => ({ personId: birch, login: "birch", iconUrl: null }) });
+    const page = await (await bo.request(`/specimens/${specimenId}`)).text();
+    expect(page).toContain("<h2>Label</h2>");
+    expect(page).not.toContain("label-image");
+    expect(page).not.toContain(coordinates);
+    expect(page).toContain("The label is not shown, because it prints where the sample was collected.");
+    // Its collector still sees it.
+    const own = await (await appFor("ash").request(`/specimens/${specimenId}`)).text();
+    expect(own).toContain('class="label-image"');
+  });
+
   it("draws a prepared label and says it has not printed, and draws none from a canceled run", async () => {
     const env = await printApp();
     const prepared = await env.post("/print-runs");

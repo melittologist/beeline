@@ -1718,11 +1718,14 @@ function SpecimenLabels({
   m,
   labels,
   labelPicture,
+  withheld,
   admin,
 }: {
   m: Messages;
   labels: readonly SpecimenLabelRow[];
   labelPicture: LabelPicture | null;
+  /** The sample's location is withheld from this reader, and the label prints it. */
+  withheld: boolean;
   admin: boolean;
 }) {
   const c = m.record.specimen.labels;
@@ -1741,6 +1744,7 @@ function SpecimenLabels({
               {!labelPicture.printed && <Meta block>{c.notPrinted}</Meta>}
             </figure>
           )}
+          {withheld && <Meta block>{c.withheld}</Meta>}
           <Meta block>{c.intro}</Meta>
           <DataTable
             rows={labels}
@@ -1867,7 +1871,7 @@ export function SpecimenPage({
         )}
       </Card>
       <Card>
-        <SpecimenLabels m={m} labels={labels} labelPicture={labelPicture} admin={admin} />
+        <SpecimenLabels m={m} labels={labels} labelPicture={labelPicture} withheld={sample.location_withheld} admin={admin} />
         <SpecimenReprintBlock
           m={m}
           specimenId={specimen.specimen_id}

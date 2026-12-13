@@ -1552,7 +1552,9 @@ export function createApp({
     const record = await gatherSpecimen({ db, changesPath: samplePaths.log }, Number(c.req.param("id")), c.get("acting").personId, readerOf(c));
     if (record === null) return errorResponse(c, "notFound");
     const { specimen, events, findings, labels, reprint } = record;
-    const current = currentLabel(labels);
+    // The label prints the coordinates and locality, so a reader from whom
+    // the sample's location is withheld gets no picture (record.ts, top).
+    const current = specimen.sample.location_withheld ? undefined : currentLabel(labels);
     const labelPicture =
       current?.texts == null
         ? null
