@@ -1274,7 +1274,7 @@ export async function specimenPhotos(db: Kysely<Database>, specimenId: number): 
   }>`
     SELECT DISTINCT o.inat_id, p.url, p.attribution, l.matched_by, o.observed_on, p.id AS photo_id, o.taxon_name, o.taxon_rank
     FROM specimen_observation_link l
-    JOIN specimen_observation o ON o.inat_id = l.inat_id
+    JOIN specimen_observation o ON o.inat_id = l.inat_id AND o.field_id = l.field_id
     CROSS JOIN unnest(o.photos) AS u(p)
     WHERE l.specimen_id = ${specimenId}
     ORDER BY o.observed_on, o.inat_id, p.id`.execute(db);

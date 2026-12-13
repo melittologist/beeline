@@ -20,6 +20,7 @@ const unusedInat: InatClient = {
 };
 
 const WABA: SpecimenNumberField = { fieldId: 18116, fieldName: "WABA", atlasCode: "WaBA" };
+const CATALOG: SpecimenNumberField = { fieldId: 2876, fieldName: "Catalog Number", atlasCode: null };
 const ADA_INAT = 100;
 
 let conn: DuckDBConnection;
@@ -183,9 +184,9 @@ describe("the taxon iNaturalist gives an observation (beeline-l58q.5)", () => {
     const { app, first } = await scene();
     await fetchPhotos([observation(700030, "25012345", photo, bee)]);
     const body = await page(app, `/specimens/${first}`);
-    expect(body).toContain("On iNaturalist: ");
+    expect(body).toContain("Identified on iNaturalist as ");
     expect(body).toContain("<i>Bombus</i> <i>vosnesenskii</i>");
-    expect(body.split("On iNaturalist: ").length - 1).toBe(1);
+    expect(body.split("Identified on iNaturalist as ").length - 1).toBe(1);
     expect(body).not.toContain("Yellow-faced");
   });
 
@@ -206,7 +207,41 @@ describe("the taxon iNaturalist gives an observation (beeline-l58q.5)", () => {
     await fetchPhotos([observation(700033, "25012345", photo, null), observation(700034, "25012345", photo)]);
     const body = await page(app, `/specimens/${first}`);
     expect(body).toContain(en.record.specimen.photos.heading);
-    expect(body).not.toContain("On iNaturalist");
+    expect(body).not.toContain("Identified on iNaturalist");
+  });
+
+  test("a stored name with no rank is set upright", async () => {
+    const { app, first } = await scene();
+    await fetchPhotos([observation(700036, "25012345", photo, { id: 3, name: "Apoidea incertae sedis" } as never)]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body).toContain("Identified on iNaturalist as ");
+    expect(body).toContain("Apoidea incertae sedis");
+    expect(body).not.toContain("<i>Apoidea");
+  });
+
+  test("an observation in both fields, its two rows reading different loads, shows each photo once and the newer taxon", async () => {
+    const { app, first } = await scene();
+    const both = (taxon: { id: number; name: string; rank: string }) => ({
+      ...observation(700037, "25012345", [
+        { url: "https://static.inaturalist.org/photos/41/square.jpg", attribution: "(c) Ada Adams" },
+        { url: "https://static.inaturalist.org/photos/42/square.jpg", attribution: "(c) Ada Adams" },
+      ], taxon),
+      ofvs: [
+        { field_id: WABA.fieldId, name: WABA.fieldName, value: "25012345" },
+        { field_id: CATALOG.fieldId, name: CATALOG.fieldName, value: "25012345" },
+      ],
+    });
+    // The WABA run read the first load, and the Catalog Number run, later, the second.
+    await fetchPhotos([both({ id: 7, name: "Andrena", rank: "genus" })]);
+    await syncSpecimenField(conn, CATALOG, { token: "test-jwt", perPage: 50, pageDelayMs: 0, fetchImpl: fetched([both(bee)]) });
+    expect(await (await conn.run(`SELECT count(*) FROM specimen_observation WHERE inat_id = 700037`)).getRows()).toEqual([[2n]]);
+    expect(await (await conn.run(`SELECT DISTINCT taxon_name FROM specimen_observation WHERE inat_id = 700037 ORDER BY 1`)).getRows()).toEqual([["Andrena"], ["Bombus vosnesenskii"]]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body.split("photos/41/small.jpg").length - 1).toBe(1);
+    expect(body.split("photos/42/small.jpg").length - 1).toBe(1);
+    expect(body.split("Identified on iNaturalist as ").length - 1).toBe(1);
+    expect(body).toContain("<i>vosnesenskii</i>");
+    expect(body).not.toContain("<i>Andrena</i>");
   });
 
   test("a changed taxon shows after the next fetch", async () => {
@@ -267,7 +302,13 @@ describe("a sample whose location is withheld", () => {
     const { app, first } = await scene(as);
     // iNaturalist keeps the true location of a taxon it protects from everyone but the observer.
     await conn.run(`UPDATE sample SET taxon_geoprivacy = 'obscured'`);
-    await fetchPhotos([observation(700020, "25012345", [{ url: "https://static.inaturalist.org/photos/71/square.jpg", attribution: "(c) Ada Adams" }])]);
+    await fetchPhotos([
+      observation(700020, "25012345", [{ url: "https://static.inaturalist.org/photos/71/square.jpg", attribution: "(c) Ada Adams" }], {
+        id: 52775,
+        name: "Bombus vosnesenskii",
+        rank: "species",
+      }),
+    ]);
     return page(app, `/specimens/${first}`);
   };
 
@@ -275,6 +316,8 @@ describe("a sample whose location is withheld", () => {
     const body = await shows("bob");
     expect(body).not.toContain(en.record.specimen.photos.heading);
     expect(body).not.toContain("photos/71");
+    expect(body).not.toContain("Identified on iNaturalist");
+    expect(body).not.toContain("vosnesenskii");
     expect(body).not.toContain("700020");
   });
 
@@ -306,7 +349,7 @@ describe("Identify specimens", () => {
     expect(body).not.toContain("photos/51");
     expect(body).not.toContain(en.record.specimen.photos.heading);
     // Nor what iNaturalist calls the bee: next to a volunteer naming their own, it would be an answer.
-    expect(body).not.toContain("On iNaturalist");
+    expect(body).not.toContain("Identified on iNaturalist");
     expect(body).not.toContain("vosnesenskii");
     expect(body).not.toContain("Yellow-faced");
   });

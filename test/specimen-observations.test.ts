@@ -180,6 +180,9 @@ describe("the fetch", () => {
     ]));
     // Not the community's taxon, and nothing about where the observation was made.
     expect(fields.filter((f) => /geojson|community|place|private/.test(f))).toEqual([]);
+    // The common name must not depend on the token's account settings.
+    expect(url.searchParams.get("locale")).toBe("en");
+    expect(url.searchParams.get("preferred_place_id")).toBe("10");
     expect(fields.filter((f) => f.startsWith("taxon")).sort()).toEqual(["taxon.id", "taxon.name", "taxon.preferred_common_name", "taxon.rank"]);
   });
 

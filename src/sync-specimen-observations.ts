@@ -1,6 +1,7 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { createHash } from "node:crypto";
 import { refreshSpecimenObservationMatches } from "./refresh-specimen-observations.js";
+import { PREFERRED_PLACE_ID } from "./fetch-inat-taxa.js";
 import { canonicalJson, oneSyncAtATime, readTokenFallback } from "./sync-inat.js";
 
 /**
@@ -151,6 +152,10 @@ async function syncField(
       url.searchParams.set("id_above", String(idAbove));
       url.searchParams.set("per_page", String(perPage));
       url.searchParams.set("fields", FIELDS);
+      // Without these the common name follows the token's account settings, and a change there would write a new
+      // load for every observation. The same as the taxa fetch (src/fetch-inat-taxa.ts).
+      url.searchParams.set("locale", "en");
+      url.searchParams.set("preferred_place_id", String(PREFERRED_PLACE_ID));
       const response = await fetchImpl(url, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: AbortSignal.any([
