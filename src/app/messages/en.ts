@@ -1964,7 +1964,7 @@ export const en = {
       labels: {
         heading: "Label",
         /** The aria-label of the picture of the label, which has no text of its own: the six texts as printed, in reading order. */
-        picture: (texts: readonly string[]) => `The label as printed: ${texts.filter((t) => t !== "").join(", ")}`,
+        picture: (texts: string) => `The label as printed: ${texts}`,
         /** Under the picture, when the run that holds this label has not printed yet. */
         notPrinted: "This label has not been printed yet.",
         /** Instead of the picture, on a sample whose location this reader may not see: the label prints it. */

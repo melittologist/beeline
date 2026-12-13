@@ -1559,7 +1559,7 @@ export function createApp({
       current?.texts == null
         ? null
         : {
-            svg: await renderLabelSvg(current.texts, m.record.specimen.labels.picture(labelTextsInOrder(current.texts))),
+            svg: await renderLabelSvg(current.texts, m.record.specimen.labels.picture(labelTextsInOrder(current.texts).filter((t) => t !== "").join(", "))),
             printed: current.printed_at !== null,
           };
     const title =
