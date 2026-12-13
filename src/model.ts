@@ -1774,6 +1774,97 @@ export interface SampleLegacyObservationTable {
 
 // schema/060_sync.sql
 
+/** An observation field in which a volunteer writes a specimen's number (schema/061, beeline-l58q). */
+export interface SpecimenNumberFieldTable {
+  field_id: BigIntCol;
+  field_name: string;
+  atlas_code: string | null;
+  bare_number_links_in_atlas: boolean;
+}
+
+/** A museum's catalog number prefix and the atlas it catalogs for (schema/061). */
+export interface MuseumCatalogPrefixTable {
+  prefix: string;
+  atlas_code: string;
+}
+
+/** An iNaturalist observation of a pinned specimen, as the API returned it (schema/061). */
+export interface SpecimenObservationLoadTable {
+  entity_id: Generated<number>;
+  inat_id: BigIntCol;
+  sync_run_id: number;
+  fetched_at: Timestamped;
+  content: unknown;
+  content_hash: string;
+}
+
+/** What a specimen-field run returned and kept (schema/061). */
+export interface SpecimenObservationSeenTable {
+  sync_run_id: number;
+  inat_id: BigIntCol;
+  /** The specimen_observation_load row the run read for the observation. */
+  load_id: number;
+}
+
+/** A photo of an iNaturalist observation of a pinned specimen (schema/180). */
+export interface SpecimenObservationPhoto {
+  id: bigint | number;
+  url: string | null;
+  license_code: string | null;
+  attribution: string | null;
+}
+
+/** The current observations of pinned specimens, one per field they carry: stored (schema/061), defined by specimen_observation_definition (schema/180). */
+export interface SpecimenObservationTable {
+  inat_id: bigint;
+  field_id: bigint;
+  field_name: string;
+  atlas_code: string | null;
+  bare_number_links_in_atlas: boolean;
+  value: string;
+  observer_inat_id: bigint | null;
+  observer_login: string | null;
+  observed_on: Date | null;
+  uuid: string | null;
+  photos: SpecimenObservationPhoto[] | null;
+}
+
+/** Each specimen an observation's value could name, and the test it passed, if any (schema/180). */
+export interface SpecimenObservationCandidateView {
+  inat_id: bigint;
+  field_id: bigint;
+  specimen_id: number;
+  matched_by: "catalog number" | "collector" | "atlas" | null;
+}
+
+/** The specimen each field of each current observation names (schema/180). */
+export interface SpecimenObservationFieldLinkView {
+  specimen_id: number;
+  inat_id: bigint;
+  field_id: bigint;
+  matched_by: "catalog number" | "collector" | "atlas";
+}
+
+/** The specimen each current observation shows, one row for each observation and specimen: stored (schema/061). */
+export interface SpecimenObservationLinkTable {
+  specimen_id: number;
+  inat_id: bigint;
+  field_id: bigint;
+  matched_by: "catalog number" | "collector" | "atlas";
+}
+
+/** The current observations that link to no specimen, with the reason: stored (schema/061). */
+export interface SpecimenObservationUnlinkedTable {
+  inat_id: bigint;
+  field_id: bigint;
+  field_name: string;
+  value: string;
+  observer_inat_id: bigint | null;
+  observer_login: string | null;
+  observed_on: Date | null;
+  reason: "matches no specimen" | "matches without passing the tests" | "matches several specimens with no way to choose" | "its fields name different specimens";
+}
+
 export interface SyncRunTable {
   entity_id: Generated<number>;
   source: string;
@@ -2623,6 +2714,18 @@ export interface Database {
   sample_qc_waiver: SampleQcWaiverTable;
   sample_legacy_observation: SampleLegacyObservationTable;
   sync_run: SyncRunTable;
+  specimen_number_field: SpecimenNumberFieldTable;
+  museum_catalog_prefix: MuseumCatalogPrefixTable;
+  specimen_observation_load: SpecimenObservationLoadTable;
+  specimen_observation_seen: SpecimenObservationSeenTable;
+  specimen_observation: SpecimenObservationTable;
+  specimen_observation_candidate: SpecimenObservationCandidateView;
+  specimen_observation_field_link: SpecimenObservationFieldLinkView;
+  specimen_observation_link: SpecimenObservationLinkTable;
+  specimen_observation_unlinked: SpecimenObservationUnlinkedTable;
+  specimen_observation_stale: { inat_id: bigint };
+  specimen_observation_link_stale: { inat_id: bigint };
+  specimen_observation_unlinked_stale: { inat_id: bigint };
   observation_field: ObservationFieldTable;
   job_run: JobRunTable;
   ecdysis_upload_download: EcdysisUploadDownloadTable;
