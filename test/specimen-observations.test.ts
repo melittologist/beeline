@@ -28,7 +28,6 @@ function photoObs(id: number, field: SpecimenNumberField, value: string, userId 
     id,
     uuid: `uuid-${id}`,
     observed_on: currentSeasonDate(7, 20),
-    updated_at: "2026-07-21T10:00:00-07:00",
     user: { id: userId, login: `user${userId}` },
     ofvs: [{ field_id: field.fieldId, name: field.fieldName, value }],
     photos: [{ id: id * 10, url: `https://example.test/${id}/square.jpg`, license_code: "cc-by", attribution: `(c) user${userId}` }],
@@ -140,7 +139,7 @@ describe("the fetch", () => {
     expect(url.searchParams.get("id_above")).toBe("0");
     const fields = url.searchParams.get("fields")!.split(",");
     expect(fields).toEqual(expect.arrayContaining([
-      "id", "uuid", "observed_on", "updated_at", "user.id", "user.login", "ofvs.field_id", "ofvs.name", "ofvs.value",
+      "id", "uuid", "observed_on", "user.id", "user.login", "ofvs.field_id", "ofvs.name", "ofvs.value",
       "photos.id", "photos.url", "photos.license_code", "photos.attribution",
     ]));
     expect(fields.filter((f) => /geojson|taxon|place|private/.test(f))).toEqual([]);

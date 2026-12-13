@@ -21,7 +21,7 @@ export const specimenFieldSource = (fieldId: number | bigint): string => `specim
 
 /** The projection: what the matching and the photo credits need, and no coordinates or taxon. */
 const FIELDS = [
-  "id", "uuid", "observed_on", "updated_at",
+  "id", "uuid", "observed_on",
   "user.id", "user.login",
   "ofvs.field_id", "ofvs.name", "ofvs.value",
   "photos.id", "photos.url", "photos.license_code", "photos.attribution",
