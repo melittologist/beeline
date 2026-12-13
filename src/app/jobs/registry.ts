@@ -391,10 +391,14 @@ function isDeadlineStop(err: unknown, deadline: AbortSignal): boolean {
  */
 export async function refreshSpecimenObservations(
   conn: JobContext["conn"],
-  opts: SyncSpecimenFieldOptions & Tolerant & { deadlineMs?: number } = {},
+  opts: SyncSpecimenFieldOptions & Tolerant & {
+    deadlineMs?: number;
+    /** Tests only: a deadline they trip themselves, so the outcome does not depend on how fast the machine is. */
+    deadline?: AbortSignal;
+  } = {},
 ): Promise<string> {
   const deadlineMs = opts.deadlineMs ?? NIGHTLY_SPECIMEN_PHOTOS_DEADLINE_MS;
-  const deadline = AbortSignal.timeout(deadlineMs);
+  const deadline = opts.deadline ?? AbortSignal.timeout(deadlineMs);
   const signal = opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline;
   const parts: string[] = [];
   try {

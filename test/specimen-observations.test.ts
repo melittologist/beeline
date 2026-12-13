@@ -524,12 +524,16 @@ describe("the nightly step", () => {
   test("an HTTP error is a failure even when the deadline passes while it is handled, and no further field is fetched", async () => {
     let failed = 0;
     let asked = 0;
+    // The deadline passes while iNaturalist is answering, at a moment the
+    // test chooses rather than after a number of milliseconds that a busy
+    // machine could spend before the first request.
+    const deadline = new AbortController();
     const slow503 = (async () => {
       asked += 1;
-      await new Promise((r) => setTimeout(r, 60));
+      deadline.abort();
       return new Response("no", { status: 503 });
     }) as typeof fetch;
-    const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: slow503, deadlineMs: 20, onFailure: () => (failed += 1) });
+    const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: slow503, deadline: deadline.signal, onFailure: () => (failed += 1) });
     expect(failed).toBe(1);
     expect(detail).toMatch(/not read \(iNat API 503/);
     expect(detail).not.toMatch(/stopped at the/);
