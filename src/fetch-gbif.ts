@@ -298,16 +298,26 @@ async function searchAll(query: string, what: string, opts: GbifFetchOptions): P
   return { records: [...byId.values()], count: firstCount, requests };
 }
 
+/** The most buckets GBIF returns for one facet. */
+export const FACET_LIMIT = 400;
+
 /** The counts of one facet (year, month) of a search, as GBIF gives them, and the search's own count. */
 async function facetCounts(query: string, facet: "year" | "month", what: string, opts: GbifFetchOptions): Promise<{ total: number; counts: Map<string, number> }> {
-  const body = (await getJson(`/occurrence/search?${query}&facet=${facet}&facetLimit=400&limit=0`, opts)) as {
+  const body = (await getJson(`/occurrence/search?${query}&facet=${facet}&facetLimit=${FACET_LIMIT}&limit=0`, opts)) as {
     count?: unknown;
     facets?: Array<{ field?: string; counts?: Array<{ name?: unknown; count?: unknown }> }>;
   };
   if (typeof body.count !== "number") throw new GbifInconsistent(`${what}: GBIF's answer to the ${facet} facet has no count`);
   const counts = new Map<string, number>();
-  for (const c of body.facets?.find((x) => x.field?.toLowerCase() === facet)?.counts ?? []) {
-    if (typeof c.name === "string" && typeof c.count === "number") counts.set(c.name, c.count);
+  const answer = body.facets?.find((x) => x.field?.toLowerCase() === facet);
+  // An answer with no such facet or no counts is not "no values": refused, unless there are no records to count.
+  if (body.count > 0 && !Array.isArray(answer?.counts)) throw new GbifInconsistent(`${what}: GBIF's answer to the ${facet} facet has no counts`);
+  for (const c of answer?.counts ?? []) {
+    // A malformed entry is refused, never skipped: skipping would lower the sum.
+    if (typeof c.name !== "string" || typeof c.count !== "number" || !Number.isInteger(c.count) || c.count < 0) {
+      throw new GbifInconsistent(`${what}: the ${facet} facet has a malformed entry (${JSON.stringify(c)})`);
+    }
+    counts.set(c.name, c.count);
   }
   const sum = [...counts.values()].reduce((a, b) => a + b, 0);
   if (sum !== body.count) {

@@ -52,6 +52,13 @@ import {
  * may be if it switches its occurrenceIDs, beeline-8dx9.14) passes: every
  * specimen finds its new record and the rows are replaced.
  *
+ * A RECORD WITH NO YEAR makes Oregon's year counts fall short of its count, which
+ * refuses Oregon for that week and shows on /jobs (src/fetch-gbif.ts). GBIF's search
+ * cannot select such records. Reading the dated slices and tolerating the shortfall
+ * was tried and dropped (beeline-we1k, Peter 2026-12-13): a short or malformed
+ * answer could not be told apart from records with no year, and the guard could
+ * then delete links.
+ *
  * EVERY RUN READS EVERY DATASET. There is no skip for a dataset GBIF has not
  * crawled again: a crawl that finished is not a crawl that is indexed, and a
  * skip kept the matching inputs out of its test. A weekly read is a few hundred
@@ -66,6 +73,9 @@ import {
  * deleting everything and inserting it again: that leaks file space when a page
  * is reading (beeline-kh13).
  */
+
+/** The on-demand job that reads as the weekly one does and lets a refused loss through. */
+export const GBIF_ACCEPT_LOSS_JOB = "gbif-accept-loss";
 
 /** Specimens that may lose their row in one run without the run being refused. */
 export const LOST_ALLOWANCE = 20;
@@ -101,6 +111,8 @@ export interface GbifLoadResult {
   changed: number;
   /** Rows removed because GBIF no longer returns the record, and the specimens that thereby have no row. */
   removed: number;
+  /** The first few removed rows as "gbifID value", for the job's detail. */
+  removedExamples: string[];
   specimensLost: BySeason;
   /** Records held, by reason, and the first few as "gbifID value" for the job's detail. */
   held: Partial<Record<HeldReason, number>>;
@@ -279,6 +291,9 @@ export async function loadGbifDataset(
     await conn.run(
       `CREATE OR REPLACE TEMP TABLE gb_lost AS SELECT DISTINCT specimen_id FROM gb_before b WHERE NOT EXISTS (SELECT 1 FROM gb_match m WHERE m.specimen_id = b.specimen_id)`,
     );
+    const removedExamples = (await rowsOf(conn, `SELECT gbif_id, matched_value FROM gb_removed ORDER BY gbif_id LIMIT 5`)).map(
+      (r) => `gbifID ${String(r[0])}${r[1] === null ? "" : ` (${String(r[1])})`}`,
+    );
     const lost = await num(conn, "SELECT count(*) FROM gb_lost");
     const heldSeasons = await bySeason(conn, "(SELECT specimen_id FROM gb_outcome WHERE outcome IS NOT NULL AND specimen_id IS NOT NULL)");
     const heldRows = await rowsOf(conn, `SELECT outcome, count(*) FROM gb_outcome WHERE outcome IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1`);
@@ -295,6 +310,7 @@ export async function loadGbifDataset(
       added,
       changed,
       removed,
+      removedExamples,
       specimensLost: await bySeason(conn, "gb_lost", "specimen_id"),
       held: Object.fromEntries(heldRows.map((r) => [String(r[0]), Number(r[1])])) as GbifLoadResult["held"],
       heldExamples: examples.map((r) => `${String(r[0])}: gbifID ${String(r[1])}${r[2] === null ? "" : ` (${String(r[2])})`}`),
@@ -430,11 +446,14 @@ export function describeGbif(outcomes: readonly GbifDatasetOutcome[]): string {
       const held = Object.entries(r.held).map(([reason, n]) => `${n} ${reason}`);
       const lead =
         `${name}: ${r.records} records from ${o.requests} request(s); ${r.kept} tied to specimens (${seasons(r.specimens)})`;
+      const removedList = r.removedExamples.length > 0 ? ` (first removed: ${r.removedExamples.join("; ")})` : "";
       if (r.refused !== null) {
-        return `${lead}; REFUSED, nothing written: ${r.refused}${held.length > 0 ? `; held ${held.join(", ")}` : ""}`;
+        // Only a loss can be accepted, and only by the on-demand job (or the command line); the other refusals wait for the next run.
+        const how = r.refusedKind === "loss" ? `. If GBIF really withdrew them, run the ${GBIF_ACCEPT_LOSS_JOB} job on /jobs to accept it (or pnpm gbif:read --accept-loss)` : "";
+        return `${lead}; REFUSED, nothing written: ${r.refused}${removedList}${how}${held.length > 0 ? `; held ${held.join(", ")}` : ""}`;
       }
       return (
-        `${lead}; ${r.added} added, ${r.changed} changed, ${r.removed} removed` +
+        `${lead}; ${r.added} added, ${r.changed} changed, ${r.removed} removed${removedList}` +
         (r.specimensLost.active + r.specimensLost.settled > 0 ? ` (leaving ${seasons(r.specimensLost)} with no row)` : "") +
         (held.length > 0
           ? `; held ${held.join(", ")} (those with a known specimen: ${seasons(r.heldBySeason)}); first held: ${r.heldExamples.slice(0, 5).join("; ")}`

@@ -194,11 +194,47 @@ describe("reading GBIF's answers", () => {
     expect(after).toBe(1);
   });
 
+  const withoutYear = (ids: number[]) => ids.map((id) => ({ ...raw(id, { fieldNumber: String(id) }), year: undefined, month: undefined, day: undefined }));
+
   test("a dataset whose slices do not add up to its count is refused, saying why", async () => {
-    // Two records with no year are in no year's slice.
-    const noYear = [raw(900, { fieldNumber: "a" }), raw(901, { fieldNumber: "b" })].map((r) => ({ ...r, year: undefined, month: undefined, day: undefined }));
-    const g = fakeGbif({ [OSAC.key]: [...inMonth(1, 5, 2019, 5), ...noYear] });
+    // Two records with no year are in no year's slice, and GBIF cannot be asked for them (beeline-we1k).
+    const g = fakeGbif({ [OSAC.key]: [...inMonth(1, 5, 2019, 5), ...withoutYear([900, 901])] });
     await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: g.fetchImpl })).rejects.toThrow(/year counts add up to 5 of 7 records, so some have no year/);
+  });
+
+  test("a dataset whose year counts add up to more than its count is refused, saying why", async () => {
+    const g = fakeGbif({ [OSAC.key]: inMonth(1, 5, 2019, 5) });
+    const lying = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await g.fetchImpl(input, init);
+      if (new URL(String(input)).searchParams.get("facet") !== "year") return res;
+      const body = (await res.json()) as { count: number };
+      return new Response(JSON.stringify({ ...body, count: 4 }), { status: 200 });
+    }) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: lying })).rejects.toThrow(/year counts add up to 5 of 4 records/);
+  });
+
+  test("a malformed facet entry is refused, not skipped", async () => {
+    const g = fakeGbif({ [OSAC.key]: inMonth(1, 5, 2019, 5) });
+    const malformed = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await g.fetchImpl(input, init);
+      if (new URL(String(input)).searchParams.get("facet") !== "year") return res;
+      const body = (await res.json()) as { facets: Array<{ counts: unknown[] }> };
+      body.facets[0]!.counts = [{ name: "2019", count: "5" }];
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: malformed })).rejects.toThrow(/year facet has a malformed entry/);
+  });
+
+  test("a facet answer with no counts is refused, not read as no years", async () => {
+    const g = fakeGbif({ [OSAC.key]: inMonth(1, 5, 2019, 5) });
+    const bare = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await g.fetchImpl(input, init);
+      if (new URL(String(input)).searchParams.get("facet") !== "year") return res;
+      const body = (await res.json()) as { facets?: unknown };
+      delete body.facets;
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: bare })).rejects.toThrow(/year facet has no counts/);
   });
 
   test("a year whose months do not add up to it is refused", async () => {
@@ -596,6 +632,23 @@ describe("the guard against deleting what a bad answer would delete", () => {
     expect(await stored(WSU.key)).toHaveLength(100 - (LOST_ALLOWANCE + 1));
   });
 
+  test("the summary lists the first few removed rows by gbifID and number, and a refusal names the job that accepts the loss", async () => {
+    const records = await hundred();
+    const outcome = (result: Awaited<ReturnType<typeof load>>) => [{ dataset: WSU, kind: "read" as const, result, requests: 1 }];
+    const refused = await load(WSU, records.slice(0, 100 - (LOST_ALLOWANCE + 1)));
+    expect(describeGbif(outcome(refused))).toMatch(/REFUSED.*first removed: gbifID 1079 \(WSDA_79\); gbifID 1080 \(WSDA_80\)/);
+    expect(describeGbif(outcome(refused))).toContain("run the gbif-accept-loss job on /jobs");
+    const accepted = await load(WSU, records.slice(0, 100 - (LOST_ALLOWANCE + 1)), { acceptLoss: true });
+    const text = describeGbif(outcome(accepted));
+    expect(text).toMatch(/21 removed \(first removed: (gbifID 10\d\d \(WSDA_\d+\)(; )?){5}\)/);
+    expect(text).not.toContain("gbif-accept-loss");
+  });
+
+  test("a changed-numbers refusal is not offered the accept-loss job", async () => {
+    const outcome = [{ dataset: WSU, kind: "read" as const, result: { ...(await load(WSU, [])), refused: "Beeline's catalog numbers changed", refusedKind: "changed" as const }, requests: 1 }];
+    expect(describeGbif(outcome)).not.toContain("gbif-accept-loss");
+  });
+
   test("a refused run and a dry run write nothing, in either table", async () => {
     const records = await hundred();
     const snapshot = () => rows(conn, `SELECT CAST(gbif_id AS DOUBLE), specimen_id, occurrence_id, matched_value, CAST(first_seen_at AS VARCHAR) FROM specimen_gbif_occurrence ORDER BY 1`);
@@ -812,7 +865,7 @@ describe("the weekly job", () => {
     await expect(refreshGbif(conn, { ...quick, datasets: [WSU], signal: stop.signal })).rejects.toThrow(/shutting down/);
   });
 
-  test("a refused answer is reported as trouble and the rows stay", async () => {
+  test("a refused answer is reported as trouble, names the job that accepts it, and the rows stay", async () => {
     for (let i = 0; i < 60; i++) await specimen({ catalog: `WSDA_${i}`, recordId: `u${i}` });
     const all = Array.from({ length: 60 }, (_, i) => raw(i + 1, { catalogNumber: `WSDA_${i}`, occurrenceID: `u${i}` }));
     const data = { [WSU.key]: all };
@@ -824,7 +877,78 @@ describe("the weekly job", () => {
     let failed = 0;
     const detail = await refreshGbif(conn, { ...quick, fetchImpl: g.fetchImpl, datasets: [WSU], onFailure: () => failed++ });
     expect(detail).toMatch(/REFUSED, nothing written/);
+    expect(detail).toContain("gbif-accept-loss");
     expect(failed).toBe(1);
     expect(await stored(WSU.key)).toHaveLength(60);
   });
+});
+
+describe("the gbif-accept-loss job", () => {
+  const job = () => buildJobs({} as never).find((j) => j.name === "gbif-accept-loss")!;
+  /** Run the job as the framework does, with the real GBIF replaced by `fetchImpl`. */
+  async function runJob(fetchImpl: typeof fetch): Promise<{ detail: string; failed: boolean }> {
+    let failed = false;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(fetchImpl);
+    try {
+      const detail = await job().run({
+        conn,
+        signal: undefined,
+        step: async (_label: string, fn: () => Promise<unknown>, didFail?: () => boolean) => {
+          const out = await fn();
+          failed = didFail?.() ?? false;
+          return out;
+        },
+      } as never);
+      return { detail: String(detail), failed };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  const setup = async () => {
+    for (let i = 0; i < 60; i++) await specimen({ catalog: `WSDA_${i}`, recordId: `u${i}` });
+    const all = Array.from({ length: 60 }, (_, i) => raw(i + 1, { catalogNumber: `WSDA_${i}`, occurrenceID: `u${i}` }));
+    const data: Record<string, Raw[]> = { [WSU.key]: all };
+    const g = fakeGbif(data);
+    await refreshGbif(conn, { ...quick, fetchImpl: g.fetchImpl, datasets: [WSU] });
+    expect(await stored(WSU.key)).toHaveLength(60);
+    return { all, data, g };
+  };
+
+  test("is started by hand, never by the clock, and has a description for /jobs", async () => {
+    expect(job().schedule).toEqual({ kind: "onDemand" });
+    expect(job().window).toBe("night");
+    const { en } = await import("../src/app/messages/en.js");
+    expect(en.jobs.descriptions["gbif-accept-loss"]).toMatch(/weekly job/);
+  });
+
+  test("lets through a loss the weekly job refused", async () => {
+    const { all, data, g } = await setup();
+    data[WSU.key] = all.slice(0, 30);
+    const weekly = await runWeekly(g);
+    expect(weekly).toMatch(/REFUSED/);
+    expect(await stored(WSU.key)).toHaveLength(60);
+    const { detail, failed } = await runJob(g.fetchImpl);
+    expect(detail).toMatch(/30 removed/);
+    expect(detail).not.toMatch(/REFUSED/);
+    expect(failed).toBe(false);
+    expect(await stored(WSU.key)).toHaveLength(30);
+  });
+
+  test("still refuses where the numbers changed during the read", async () => {
+    const { all, data, g } = await setup();
+    data[WSU.key] = all.slice(0, 30);
+    const racing = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await g.fetchImpl(input, init);
+      await specimen({ catalog: "WSDA_new", recordId: "unew" }); // the nightly Ecdysis load, mid-read
+      return res;
+    }) as typeof fetch;
+    const { detail, failed } = await runJob(racing);
+    expect(detail).toMatch(/REFUSED, nothing written: Beeline's catalog numbers changed/);
+    expect(failed).toBe(true);
+    expect(await stored(WSU.key)).toHaveLength(60);
+  });
+
+  async function runWeekly(g: ReturnType<typeof fakeGbif>) {
+    return refreshGbif(conn, { ...quick, fetchImpl: g.fetchImpl, datasets: [WSU] });
+  }
 });
