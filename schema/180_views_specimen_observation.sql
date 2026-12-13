@@ -152,11 +152,16 @@ CREATE VIEW specimen_observation_link_definition AS
 SELECT specimen_id, inat_id, field_id, matched_by
 FROM (
   SELECT f.*,
-         row_number() OVER (PARTITION BY f.inat_id, f.specimen_id ORDER BY f.field_id) AS rn,
-         count(DISTINCT f.specimen_id) OVER (PARTITION BY f.inat_id) AS specimens
+         row_number() OVER (PARTITION BY f.inat_id, f.specimen_id ORDER BY f.field_id) AS rn
   FROM specimen_observation_field_link f
+  JOIN (
+    SELECT inat_id, count(DISTINCT specimen_id) AS specimens
+    FROM specimen_observation_field_link
+    GROUP BY inat_id
+  ) n ON n.inat_id = f.inat_id
+  WHERE n.specimens = 1
 ) ranked
-WHERE rn = 1 AND specimens = 1;
+WHERE rn = 1;
 
 -- The observations that link to no specimen, each with the reason, so that
 -- staff can tell the volunteer what to correct on iNaturalist. An observation

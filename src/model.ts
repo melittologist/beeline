@@ -1806,7 +1806,7 @@ export interface SpecimenObservationSeenTable {
   load_id: number;
 }
 
-/** A photo of an iNaturalist observation of a pinned specimen (schema/179). */
+/** A photo of an iNaturalist observation of a pinned specimen (schema/180). */
 export interface SpecimenObservationPhoto {
   id: bigint | number;
   url: string | null;
@@ -1814,7 +1814,7 @@ export interface SpecimenObservationPhoto {
   attribution: string | null;
 }
 
-/** The current observations of pinned specimens, one per field they carry: stored (schema/061), defined by specimen_observation_definition (schema/179). */
+/** The current observations of pinned specimens, one per field they carry: stored (schema/061), defined by specimen_observation_definition (schema/180). */
 export interface SpecimenObservationTable {
   inat_id: bigint;
   field_id: bigint;
@@ -1829,7 +1829,7 @@ export interface SpecimenObservationTable {
   photos: SpecimenObservationPhoto[] | null;
 }
 
-/** Each specimen an observation's value could name, and the test it passed, if any (schema/179). */
+/** Each specimen an observation's value could name, and the test it passed, if any (schema/180). */
 export interface SpecimenObservationCandidateView {
   inat_id: bigint;
   field_id: bigint;
@@ -1837,7 +1837,7 @@ export interface SpecimenObservationCandidateView {
   matched_by: "catalog number" | "collector" | "atlas" | null;
 }
 
-/** The specimen each field of each current observation names (schema/179). */
+/** The specimen each field of each current observation names (schema/180). */
 export interface SpecimenObservationFieldLinkView {
   specimen_id: number;
   inat_id: bigint;

@@ -425,10 +425,11 @@ export async function refreshSpecimenObservations(
     opts.onFailure?.();
     parts.push(`specimen photos not read (${(err as Error).message})`);
   }
-  // Match whatever is stored, once more, after promotion and every step that
-  // can change specimens, catalog numbers, collectors, atlases or accounts,
-  // whether or not the fetches above got anywhere. A change made in the app
-  // during the day waits for this (schema/061).
+  // Match whatever is stored, once more, after promotion, whether or not the
+  // fetches above got anywhere. A change made in the app during the day waits
+  // for this, and so does a catalog number: the Ecdysis fetch that writes them
+  // runs at 3am, after this job, so it reaches the links the next night
+  // (schema/061).
   try {
     opts.signal?.throwIfAborted();
     const m = await refreshSpecimenObservationMatches(conn, { transaction: true });

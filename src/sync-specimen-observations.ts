@@ -14,7 +14,7 @@ import { canonicalJson, oneSyncAtATime, readTokenFallback } from "./sync-inat.js
  * The list of fields is the table specimen_number_field (schema/061). What is
  * stored is in specimen_observation_load and specimen_observation_seen, not
  * observation_load: a photo of a pinned bee is not a sample, and promotion
- * reads that table. Matching to specimens is a set of views (schema/179).
+ * reads that table. Matching to specimens is defined by views (schema/180), and its results are stored in tables (schema/061) that each run refreshes.
  */
 
 /** The run's source in sync_run: no project's, so nothing that reads a project's runs counts it. */
@@ -38,7 +38,7 @@ export interface SpecimenNumberField {
 /**
  * Trim whitespace and nothing else: a leading E is part of a field number.
  * The characters are listed, not left to trim(), which takes more of them than
- * the view specimen_observation (schema/179) does: both take a space, tab,
+ * the view specimen_observation (schema/180) does: both take a space, tab,
  * newline, return, form feed and the no-break space.
  */
 export function cleanSpecimenNumber(raw: unknown): string {

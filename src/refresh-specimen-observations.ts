@@ -4,7 +4,7 @@ import type { DuckDBConnection } from "@duckdb/node-api";
  * Refreshing the stored matching of photos of pinned specimens
  * (beeline-l58q.1): `specimen_observation`, `specimen_observation_link` and
  * `specimen_observation_unlinked` (schema/061) from the views that define them
- * (`*_definition`, schema/179). The same arrangement as `observation_field`
+ * (`*_definition`, schema/180). The same arrangement as `observation_field`
  * and `observation_current_fields` (src/refresh-observation-fields.ts), for
  * the same reason: the definitions cost 18, 48 and 107 ms on production's
  * store of 2026-12-12 with two threads, and the specimen page, Your bees and
@@ -21,11 +21,12 @@ import type { DuckDBConnection } from "@duckdb/node-api";
  * the unlinked definition reads the stored links.
  *
  * Called inside every specimen-field run's transaction, before it commits,
- * and once at the end of the nightly and the weekly sweep, after promotion
- * and every step that can change specimens, catalog numbers, collectors,
- * atlases or iNaturalist accounts. A change made in the app during the day (a
- * staff edit to a sample's collectors, say) shows in the links only after the
- * next night's refresh. That is acceptable while only photos depend on them:
+ * and once at the end of the nightly and the weekly sweep, after promotion,
+ * which makes specimens, and the steps that change collectors, atlases and
+ * iNaturalist accounts. The Ecdysis fetch, which writes catalog numbers, runs
+ * at 3am, after the 2am nightly, so a catalog number Ecdysis reports reaches
+ * the links the next night. So does a change made in the app during the day (a
+ * staff edit to a sample's collectors, say). That is acceptable while only photos depend on them:
  * nothing printed or exported does yet.
  */
 export async function refreshSpecimenObservationMatches(

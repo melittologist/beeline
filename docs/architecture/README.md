@@ -39,7 +39,7 @@ How each part of Beeline works, one file per area. Read the file for the area yo
 - [Errors and logs](errors-and-logs.md) — `src/app/error-reporting.ts`, `src/app/usage.ts`
 - [Backups](backups.md) — `src/store-backup.ts`, `src/store-snapshot.ts`
 - [Ingestion, jobs, and elevation](ingestion-jobs-and-elevation.md) — `src/app/jobs/`, `src/write-conflict.ts`
-- [Photos of pinned specimens](photos-of-pinned-specimens.md) — `schema/061_specimen_observation.sql`, `schema/179_views_specimen_observation.sql`, `src/sync-specimen-observations.ts`
+- [Photos of pinned specimens](photos-of-pinned-specimens.md) — `schema/061_specimen_observation.sql`, `schema/180_views_specimen_observation.sql`, `src/sync-specimen-observations.ts`
 - [Localities from coordinates](localities-from-coordinates.md) — `src/locality-rule.ts`, `src/derive-locality.ts`, `ingest/gazetteer.sql`
 - [Areas](areas.md) — `schema/038`, `src/derive-area.ts`, `src/county-follows-district.ts`, `src/app/areas.ts`
 - [Plant taxa](plant-taxa.md) — `schema/066`, `schema/067`, `schema/068`, `schema/111`, `schema/112`, `schema/113`, `schema/114`, `schema/115_view_plant_common_name_stale`, `schema/116_view_sample_host`, `src/plant-common-names.ts`, `src/plant-name-key.ts`, `src/fetch-inat-taxa.ts`, `src/load-plant-list.ts`, `src/fetch-plant-names.ts`, `ingest/old-beeline-plant-list.csv`
