@@ -164,7 +164,7 @@ describe("what is kept", () => {
 });
 
 describe("the fetch", () => {
-  test("asks for the field by name, in id order, with the projection and no coordinates or taxon", async () => {
+  test("asks for the field by name, in id order, with the projection: the observation's own taxon and no coordinates", async () => {
     const asked: URL[] = [];
     await run(CATALOG, [[photoObs(1, CATALOG, "BCBA_1")]], asked);
     const url = asked[0]!;
@@ -176,8 +176,14 @@ describe("the fetch", () => {
     expect(fields).toEqual(expect.arrayContaining([
       "id", "uuid", "observed_on", "user.id", "user.login", "ofvs.field_id", "ofvs.name", "ofvs.value",
       "photos.id", "photos.url", "photos.license_code", "photos.attribution",
+      "taxon.id", "taxon.name", "taxon.rank", "taxon.preferred_common_name",
     ]));
-    expect(fields.filter((f) => /geojson|taxon|place|private/.test(f))).toEqual([]);
+    // Not the community's taxon, and nothing about where the observation was made.
+    expect(fields.filter((f) => /geojson|community|place|private/.test(f))).toEqual([]);
+    // The common name must not depend on the token's account settings.
+    expect(url.searchParams.get("locale")).toBe("en");
+    expect(url.searchParams.get("preferred_place_id")).toBe("10");
+    expect(fields.filter((f) => f.startsWith("taxon")).sort()).toEqual(["taxon.id", "taxon.name", "taxon.preferred_common_name", "taxon.rank"]);
   });
 
   test("refuses to run silently anonymous", async () => {
@@ -320,6 +326,54 @@ describe("the fetch", () => {
     expect(await rows(conn, `SELECT observer_inat_id, observer_login, uuid, len(photos), photos[1].license_code, photos[1].attribution FROM specimen_observation`)).toEqual([
       [200n, "user200", "uuid-1", 1n, "cc-by", "(c) user200"],
     ]);
+  });
+});
+
+describe("the observation's own taxon (beeline-l58q.5)", () => {
+  const bee = { id: 52775, name: "Bombus vosnesenskii", rank: "species", preferred_common_name: "Yellow-faced Bumble Bee" };
+  const taxonRow = `SELECT inat_taxon_id, taxon_name, taxon_rank, taxon_common_name FROM specimen_observation`;
+
+  test("is stored on the load and carried to the stored table", async () => {
+    await run(WABA, [[photoObs(1, WABA, "26000001", ADA, { taxon: bee })]]);
+    expect(await rows(conn, `SELECT inat_taxon_id, taxon_name, taxon_rank, taxon_common_name FROM specimen_observation_load`)).toEqual([
+      [52775n, "Bombus vosnesenskii", "species", "Yellow-faced Bumble Bee"],
+    ]);
+    expect(await rows(conn, taxonRow)).toEqual([[52775n, "Bombus vosnesenskii", "species", "Yellow-faced Bumble Bee"]]);
+    expect(await rows(conn, `SELECT count(*) FROM specimen_observation_stale`)).toEqual([[0n]]);
+  });
+
+  test("a taxon without a common name stores a null one, and an observation with no taxon stores nulls", async () => {
+    await run(WABA, [[
+      photoObs(1, WABA, "26000001", ADA, { taxon: { id: 7, name: "Andrena", rank: "genus" } }),
+      photoObs(2, WABA, "26000002", ADA, { taxon: null }),
+      photoObs(3, WABA, "26000003"),
+    ]]);
+    expect(await rows(conn, `${taxonRow} ORDER BY inat_id`)).toEqual([
+      [7n, "Andrena", "genus", null],
+      [null, null, null, null],
+      [null, null, null, null],
+    ]);
+  });
+
+  test("a changed taxon makes a new load, the history stays, and the stored table follows", async () => {
+    await run(WABA, [[photoObs(1, WABA, "26000001", ADA, { taxon: { id: 7, name: "Andrena", rank: "genus" } })]]);
+    const again = await run(WABA, [[photoObs(1, WABA, "26000001", ADA, { taxon: { id: 7, name: "Andrena", rank: "genus" } })]]);
+    expect(again).toMatchObject({ newLoads: 0, unchanged: 1 });
+    const changed = await run(WABA, [[photoObs(1, WABA, "26000001", ADA, { taxon: bee })]]);
+    expect(changed).toMatchObject({ newLoads: 1 });
+    expect(await rows(conn, `SELECT taxon_name FROM specimen_observation_load ORDER BY entity_id`)).toEqual([["Andrena"], ["Bombus vosnesenskii"]]);
+    expect(await rows(conn, `SELECT taxon_name FROM specimen_observation`)).toEqual([["Bombus vosnesenskii"]]);
+    // An identification withdrawn is a change too.
+    await run(WABA, [[photoObs(1, WABA, "26000001", ADA, { taxon: null })]]);
+    expect(await rows(conn, `SELECT count(*) FROM specimen_observation_load`)).toEqual([[3n]]);
+    expect(await rows(conn, taxonRow)).toEqual([[null, null, null, null]]);
+    expect(await rows(conn, `SELECT count(*) FROM specimen_observation_stale`)).toEqual([[0n]]);
+  });
+
+  test("is never written to a determination", async () => {
+    const before = await rows(conn, `SELECT count(*) FROM determination`);
+    await run(WABA, [[photoObs(1, WABA, "26000001", ADA, { taxon: bee })]]);
+    expect(await rows(conn, `SELECT count(*) FROM determination`)).toEqual(before);
   });
 });
 

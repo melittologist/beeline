@@ -1999,6 +1999,8 @@ export const en = {
         /** Under an observation linked only because the specimen is in the field's atlas, whoever posted it. */
         byOther: "Posted by someone who did not collect this specimen.",
         observation: (inatId: number) => `Observation ${inatId}`,
+        /** Under an observation's credit line: the taxon iNaturalist gives it, which is not a determination. The name is set by TaxonName. */
+        onInat: (name: Child): Child[] => ["Identified on iNaturalist as ", name],
       },
       /** What Ecdysis reported for this specimen, shown only where it has (beeline-8dx9.11). */
       /** Where the specimen is published: Ecdysis's catalog number and GBIF's records (beeline-8dx9.11, beeline-t1ua). */

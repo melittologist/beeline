@@ -1,6 +1,7 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { createHash } from "node:crypto";
 import { refreshSpecimenObservationMatches } from "./refresh-specimen-observations.js";
+import { PREFERRED_PLACE_ID } from "./fetch-inat-taxa.js";
 import { canonicalJson, oneSyncAtATime, readTokenFallback } from "./sync-inat.js";
 
 /**
@@ -20,12 +21,17 @@ import { canonicalJson, oneSyncAtATime, readTokenFallback } from "./sync-inat.js
 /** The run's source in sync_run: no project's, so nothing that reads a project's runs counts it. */
 export const specimenFieldSource = (fieldId: number | bigint): string => `specimen-field:${fieldId}`;
 
-/** The projection: what the matching and the photo credits need, and no coordinates or taxon. */
+/**
+ * The projection: what the matching and the photo credits need, and the observation's own taxon (beeline-l58q.5). No
+ * coordinates. The taxon is iNaturalist's answer for the observation, often only its poster's identification; an
+ * observation with none has a null taxon.
+ */
 const FIELDS = [
   "id", "uuid", "observed_on",
   "user.id", "user.login",
   "ofvs.field_id", "ofvs.name", "ofvs.value",
   "photos.id", "photos.url", "photos.license_code", "photos.attribution",
+  "taxon.id", "taxon.name", "taxon.rank", "taxon.preferred_common_name",
 ].join(",");
 
 export interface SpecimenNumberField {
@@ -146,6 +152,10 @@ async function syncField(
       url.searchParams.set("id_above", String(idAbove));
       url.searchParams.set("per_page", String(perPage));
       url.searchParams.set("fields", FIELDS);
+      // Without these the common name follows the token's account settings, and a change there would write a new
+      // load for every observation. The same as the taxa fetch (src/fetch-inat-taxa.ts).
+      url.searchParams.set("locale", "en");
+      url.searchParams.set("preferred_place_id", String(PREFERRED_PLACE_ID));
       const response = await fetchImpl(url, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: AbortSignal.any([
@@ -273,10 +283,16 @@ async function recordObservation(conn: DuckDBConnection, syncRunId: number, obs:
   let loadId = latest[0]?.[0];
   const isNew = latest[0]?.[1] !== hash;
   if (isNew) {
+    // The taxon is also in `content`, and so in the hash: a changed taxon is a new load. The columns are what the
+    // views read.
+    const taxon = obs.taxon !== null && typeof obs.taxon === "object" ? (obs.taxon as Record<string, unknown>) : null;
+    const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+    const taxonId = taxon !== null && taxon.id !== undefined && taxon.id !== null && Number.isFinite(Number(taxon.id)) ? Number(taxon.id) : null;
     const [[inserted]] = (await (
       await conn.run(
-        `INSERT INTO specimen_observation_load (inat_id, sync_run_id, content, content_hash) VALUES ($1, $2, $3, $4) RETURNING entity_id`,
-        [id, syncRunId, content, hash],
+        `INSERT INTO specimen_observation_load (inat_id, sync_run_id, content, content_hash, inat_taxon_id, taxon_name, taxon_rank, taxon_common_name)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING entity_id`,
+        [id, syncRunId, content, hash, taxonId, text(taxon?.name), text(taxon?.rank), text(taxon?.preferred_common_name)],
       )
     ).getRows()) as [[number]];
     loadId = inserted;
