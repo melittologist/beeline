@@ -371,6 +371,11 @@ export async function refreshCitedObservations(
  */
 export const NIGHTLY_SPECIMEN_PHOTOS_DEADLINE_MS = 10 * 60_000;
 
+/** Whether an error is the deadline's own stop (its abort reason), not some other failure that came near it. */
+function isDeadlineStop(err: unknown, deadline: AbortSignal): boolean {
+  return deadline.aborted && (err === deadline.reason || (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")));
+}
+
 /**
  * The iNaturalist observations that carry a specimen's number, one full fetch
  * for each field in specimen_number_field (beeline-l58q). Each field is a run
@@ -379,8 +384,10 @@ export const NIGHTLY_SPECIMEN_PHOTOS_DEADLINE_MS = 10 * 60_000;
  *
  * NEVER FAILS THE RUN, for refreshPlaces's reason: a photo linked one more
  * night late is no harm, and a skipped promotion is. A shutdown is rethrown.
- * A stop at the deadline is not a failure: the field being fetched rolls back,
- * which leaves its earlier sightings, and tomorrow's run does it again.
+ * A stop at the deadline is not a failure. A run whose fetch had not finished
+ * when the deadline came is rolled back and keeps the field's earlier
+ * sightings, and tomorrow's run does it again; a run that had fetched every
+ * page is complete and commits, whatever the clock says by then.
  */
 export async function refreshSpecimenObservations(
   conn: JobContext["conn"],
@@ -398,12 +405,19 @@ export async function refreshSpecimenObservations(
       } catch (err) {
         // A shutdown, not the deadline, is the caller's to see.
         opts.signal?.throwIfAborted();
-        if (deadline.aborted) {
+        // Classified by this field's own error, not by whether the timer has
+        // fired since: an HTTP error from iNaturalist is a failure even when
+        // the deadline expired while the run rolled back. The deadline stops
+        // the fetch by aborting its request or its check between pages, and
+        // either way the error is the deadline's own reason.
+        if (isDeadlineStop(err, deadline)) {
           parts.push(`${field.fieldName}: stopped at the ${Math.round(deadlineMs / 60_000)} minute limit; its earlier sightings stay`);
           break;
         }
         opts.onFailure?.();
         parts.push(`${field.fieldName}: not read (${(err as Error).message})`);
+        // No more fields once the time is up; the next night does them.
+        if (deadline.aborted) break;
       }
     }
   } catch (err) {
@@ -417,8 +431,8 @@ export async function refreshSpecimenObservations(
   // during the day waits for this (schema/061).
   try {
     opts.signal?.throwIfAborted();
-    const m = await refreshSpecimenObservationMatches(conn);
-    parts.push(`${m.links} linked, ${m.unlinked} not`);
+    const m = await refreshSpecimenObservationMatches(conn, { transaction: true });
+    parts.push(`${m.links} linked, ${m.unlinkedObservations} not`);
   } catch (err) {
     opts.signal?.throwIfAborted();
     opts.onFailure?.();

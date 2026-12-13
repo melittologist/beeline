@@ -28,7 +28,28 @@ import type { DuckDBConnection } from "@duckdb/node-api";
  * next night's refresh. That is acceptable while only photos depend on them:
  * nothing printed or exported does yet.
  */
-export async function refreshSpecimenObservationMatches(conn: DuckDBConnection): Promise<{ observations: number; links: number; unlinked: number }> {
+export async function refreshSpecimenObservationMatches(
+  conn: DuckDBConnection,
+  opts: { transaction?: boolean } = {},
+): Promise<{ observations: number; links: number; unlinked: number; unlinkedObservations: number }> {
+  if (!opts.transaction) return refreshTables(conn);
+  // The three statements are one change: a page that read between them could
+  // see a link gone and its unlinked reason not yet written, and a failure
+  // halfway would leave it so until the next refresh. A caller already in a
+  // transaction (a specimen-field run) leaves this off and commits with its
+  // own, never nested.
+  await conn.run("BEGIN TRANSACTION");
+  try {
+    const counts = await refreshTables(conn);
+    await conn.run("COMMIT");
+    return counts;
+  } catch (err) {
+    await conn.run("ROLLBACK");
+    throw err;
+  }
+}
+
+async function refreshTables(conn: DuckDBConnection): Promise<{ observations: number; links: number; unlinked: number; unlinkedObservations: number }> {
   await conn.run(
     `MERGE INTO specimen_observation t USING specimen_observation_definition s
        ON t.inat_id = s.inat_id AND t.field_id = s.field_id
@@ -56,5 +77,9 @@ export async function refreshSpecimenObservationMatches(conn: DuckDBConnection):
     observations: await count("specimen_observation"),
     links: await count("specimen_observation_link"),
     unlinked: await count("specimen_observation_unlinked"),
+    // An observation whose two fields name different specimens has a row for each field.
+    unlinkedObservations: Number(
+      ((await (await conn.run(`SELECT count(DISTINCT inat_id) FROM specimen_observation_unlinked`)).getRows()) as [[bigint | number]])[0][0],
+    ),
   };
 }

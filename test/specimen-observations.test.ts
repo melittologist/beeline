@@ -410,6 +410,8 @@ describe("matching an observation to its specimen", () => {
       [1n, "its fields name different specimens"],
       [1n, "its fields name different specimens"],
     ]);
+    // The nightly's summary counts the observation once, though the table has a row for each field.
+    expect(await refreshSpecimenObservationMatches(conn)).toMatchObject({ unlinked: 2, unlinkedObservations: 1 });
   });
 
   test("an observation in the shared field is listed only when its observer is one of ours", async () => {
@@ -519,6 +521,21 @@ describe("the nightly step", () => {
     expect(await rows(conn, `SELECT count(*) FROM sync_run WHERE source = '${specimenFieldSource(18116)}'`)).toEqual([[1n]]);
   });
 
+  test("an HTTP error is a failure even when the deadline passes while it is handled, and no further field is fetched", async () => {
+    let failed = 0;
+    let asked = 0;
+    const slow503 = (async () => {
+      asked += 1;
+      await new Promise((r) => setTimeout(r, 60));
+      return new Response("no", { status: 503 });
+    }) as typeof fetch;
+    const detail = await refreshSpecimenObservations(conn, { token: "t", pageDelayMs: 0, fetchImpl: slow503, deadlineMs: 20, onFailure: () => (failed += 1) });
+    expect(failed).toBe(1);
+    expect(detail).toMatch(/not read \(iNat API 503/);
+    expect(detail).not.toMatch(/stopped at the/);
+    expect(asked).toBe(1);
+  });
+
   test("never throws: a failure is reported and the failure callback called, and the other field still runs", async () => {
     let failed = 0;
     let call = 0;
@@ -586,6 +603,19 @@ describe("the stored matching", () => {
     expect(await stale()).toEqual({ ...none, observations: [[1n]], unlinked: [[1n]] });
     await refreshSpecimenObservationMatches(conn);
     expect(await stale()).toEqual(none);
+  });
+
+  test("the standalone refresh is one transaction: a failure in the second statement undoes the first", async () => {
+    await specimenOf(ada, "WaBA", "26000001");
+    await run(WABA, [[photoObs(1, WABA, "26000001", ADA)]]);
+    await conn.run(`UPDATE specimen_observation SET observer_login = 'tampered'`);
+    await conn.run(`CREATE OR REPLACE VIEW specimen_observation_link_definition AS
+      SELECT CAST(error('injected') AS INTEGER) AS specimen_id, CAST(1 AS BIGINT) AS inat_id, CAST(1 AS BIGINT) AS field_id, 'x' AS matched_by`);
+    await expect(refreshSpecimenObservationMatches(conn, { transaction: true })).rejects.toThrow(/injected/);
+    // The first statement had put the login back; the rollback took that back too.
+    expect(await rows(conn, `SELECT observer_login FROM specimen_observation`)).toEqual([["tampered"]]);
+    // And the connection is usable afterwards.
+    expect(await rows(conn, `SELECT 1`)).toEqual([[1]]);
   });
 
   test("a refresh with nothing changed rewrites nothing", async () => {
