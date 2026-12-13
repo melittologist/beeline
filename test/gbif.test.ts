@@ -214,6 +214,18 @@ describe("reading GBIF's answers", () => {
     await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: lying })).rejects.toThrow(/year counts add up to 5 of 4 records/);
   });
 
+  test("a malformed facet entry is refused, not skipped as if its records had no year", async () => {
+    const g = fakeGbif({ [OSAC.key]: inMonth(1, 5, 2019, 5) });
+    const malformed = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await g.fetchImpl(input, init);
+      if (new URL(String(input)).searchParams.get("facet") !== "year") return res;
+      const body = (await res.json()) as { facets: Array<{ counts: unknown[] }> };
+      body.facets[0]!.counts = [{ name: "2019", count: "5" }];
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    await expect(fetchDataset(OSAC.key, { ...quick, fetchImpl: malformed })).rejects.toThrow(/year facet has a malformed entry/);
+  });
+
   test("a no-year remainder is still checked: slices that hold fewer than the year counts give are refused", async () => {
     const data = [...inMonth(1, 5, 2019, 5), ...withoutYear([900])];
     const g = fakeGbif({ [OSAC.key]: data });

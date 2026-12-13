@@ -313,7 +313,11 @@ async function facetCounts(
   if (typeof body.count !== "number") throw new GbifInconsistent(`${what}: GBIF's answer to the ${facet} facet has no count`);
   const counts = new Map<string, number>();
   for (const c of body.facets?.find((x) => x.field?.toLowerCase() === facet)?.counts ?? []) {
-    if (typeof c.name === "string" && typeof c.count === "number") counts.set(c.name, c.count);
+    // A malformed entry is refused, never skipped: skipping lowers the sum, which for the year facet would read as records with no year.
+    if (typeof c.name !== "string" || typeof c.count !== "number" || !Number.isInteger(c.count) || c.count < 0) {
+      throw new GbifInconsistent(`${what}: the ${facet} facet has a malformed entry (${JSON.stringify(c)})`);
+    }
+    counts.set(c.name, c.count);
   }
   const sum = [...counts.values()].reduce((a, b) => a + b, 0);
   // GBIF's search cannot select the records that have no year (year=null, year=*, isNull=YEAR and year=!* were each ignored or
