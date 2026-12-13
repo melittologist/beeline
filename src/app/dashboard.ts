@@ -49,7 +49,7 @@ export interface Dashboard {
   identifications: Batches;
   /**
    * The person's own iNaturalist photos of pinned specimens whose number matches no specimen they could mean
-   * (specimen_observation_unlinked, beeline-l58q.1), from the active seasons, newest first.
+   * (specimen_observation_unlinked, beeline-l58q.1), of any date, newest first.
    */
   photoObservations: PhotoObservation[];
 }
@@ -250,13 +250,21 @@ export async function loadDashboard(db: Kysely<Database>, personId: number, dete
     // The observer is the person, through their iNaturalist account, as every section here is the person's: a staff
     // member sees their own and no other observer's, and the shared Catalog Number field's observers who are not
     // Beeline people never match an account.
-    sql<{ inat_id: bigint; field_name: string; value: string; observed_on: Date; reason: PhotoObservation["reason"] }>`
+    // Of any date: a wrong number does not stop being wrong when its season settles, and an observation with no date
+    // would never show otherwise. A link made only because the specimen is in the field's atlas, though the person
+    // did not collect it (matched_by = 'atlas'), is listed with the numbers that match a specimen they did not
+    // collect: linked or not, the advice is to correct the number if they mistyped it.
+    sql<{ inat_id: bigint; field_name: string; value: string; observed_on: Date | null; reason: PhotoObservation["reason"] }>`
       SELECT u.inat_id, u.field_name, u.value, u.observed_on, u.reason
       FROM specimen_observation_unlinked u
-      CROSS JOIN season
       WHERE u.observer_inat_id IN (SELECT inat_user_id FROM inat_account WHERE person_id = ${personId})
-        AND u.observed_on >= season.active_since
-      ORDER BY u.observed_on DESC, u.inat_id DESC`.execute(db),
+      UNION ALL
+      SELECT o.inat_id, o.field_name, o.value, o.observed_on, 'matches without passing the tests' AS reason
+      FROM specimen_observation_link l
+      JOIN specimen_observation o ON o.inat_id = l.inat_id AND o.field_id = l.field_id
+      WHERE l.matched_by = 'atlas'
+        AND o.observer_inat_id IN (SELECT inat_user_id FROM inat_account WHERE person_id = ${personId})
+      ORDER BY observed_on DESC NULLS LAST, inat_id DESC`.execute(db),
   ]);
 
   // Where the observations on the page are. The two are stored tables

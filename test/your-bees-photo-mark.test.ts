@@ -49,7 +49,7 @@ const observation = (id: number, value: string) => ({
   observed_on: currentSeasonDate(7, 20),
   user: { id: ADA_INAT, login: "ada" },
   ofvs: [{ field_id: CATALOG.fieldId, name: CATALOG.fieldName, value }],
-  photos: [],
+  photos: [{ id: 1, url: "https://static.inaturalist.org/photos/1/square.jpg", license_code: null, attribution: "(c) Ada Adams" }],
 });
 
 describe("a specimen with a photo on iNaturalist in Your bees", () => {
@@ -67,6 +67,32 @@ describe("a specimen with a photo on iNaturalist in Your bees", () => {
     expect(specimens.map((s) => [s.field_number, s.observation_id]).sort()).toEqual([
       ["25012345", 900001],
       ["25012346", null],
+    ]);
+  });
+
+  test("carries no mark for an observation whose photos have no address", async () => {
+    const { db, conn, ada } = await scene();
+    await syncSpecimenField(conn, CATALOG, {
+      token: "test-jwt",
+      perPage: 50,
+      pageDelayMs: 0,
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              { ...observation(900003, "25012345"), photos: [{ id: 1, url: null, license_code: null, attribution: "(c) x" }] },
+              { ...observation(900004, "25012346"), photos: [{ id: 2, url: "https://static.inaturalist.org/photos/2/square.jpg", license_code: null, attribution: "(c) x" }] },
+            ],
+            total_results: 2,
+          }),
+          { status: 200 },
+        )) as unknown as typeof fetch,
+    });
+    const { batches } = await identificationBatches(db, ada);
+    const specimens = batches.flatMap((b) => b.names.flatMap((n) => n.specimens));
+    expect(specimens.map((s) => [s.field_number, s.observation_id]).sort()).toEqual([
+      ["25012345", null],
+      ["25012346", 900004],
     ]);
   });
 

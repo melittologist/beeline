@@ -78,6 +78,10 @@ beforeEach(async () => {
 });
 
 describe("the thumbnail's address", () => {
+  test("a query string after the file name keeps its place and the size still changes", () => {
+    expect(inatThumbnailUrl("https://static.inaturalist.org/photos/123/square.jpg?1234")).toBe("https://static.inaturalist.org/photos/123/small.jpg?1234");
+  });
+
   test("the small size replaces the square one, whichever host serves it", () => {
     expect(inatThumbnailUrl("https://static.inaturalist.org/photos/123/square.jpg")).toBe("https://static.inaturalist.org/photos/123/small.jpg");
     expect(inatThumbnailUrl("https://inaturalist-open-data.s3.amazonaws.com/photos/9/square.jpeg")).toBe(
@@ -89,7 +93,6 @@ describe("the thumbnail's address", () => {
     for (const url of [
       "https://static.inaturalist.org/photos/123/medium.jpg",
       "https://static.inaturalist.org/photos/square.jpg/original.jpg",
-      "https://example.test/square.jpg?size=1",
       "not an address",
     ]) expect(inatThumbnailUrl(url)).toBe(url);
   });
@@ -159,6 +162,49 @@ describe("the specimen page", () => {
     const csp = (await app.request(`/specimens/${first}`)).headers.get("content-security-policy") ?? "";
     expect(csp).toContain("https://static.inaturalist.org");
     expect(csp).toContain("https://inaturalist-open-data.s3.amazonaws.com");
+  });
+});
+
+describe("photo display", () => {
+  test("a photo from a host the image policy blocks is a text link to the observation, not an image", async () => {
+    const { app, first } = await scene();
+    await fetchPhotos([
+      observation(700010, "25012345", [
+        { url: "https://elsewhere.example/photos/1/square.jpg", attribution: "(c) Ada Adams" },
+        { url: "http://static.inaturalist.org/photos/2/square.jpg", attribution: "(c) Ada Adams" },
+        { url: "https://static.inaturalist.org/photos/3/square.jpg?55", attribution: "(c) Ada Adams" },
+      ]),
+    ]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body).not.toContain("elsewhere.example");
+    expect(body).not.toContain('src="http://static');
+    expect(body.split(en.record.specimen.photos.linkOnly).length - 1).toBe(2);
+    expect(body).toContain('src="https://static.inaturalist.org/photos/3/small.jpg?55"');
+  });
+
+  test("a photo with no address is skipped, and an observation with none left draws no section", async () => {
+    const { app, first } = await scene();
+    await fetchPhotos([
+      observation(700011, "25012345", [{ url: null as unknown as string, attribution: "(c) Nobody" }, { url: "", attribution: "(c) Nobody" }]),
+      observation(700012, "25012345", [
+        { url: null as unknown as string, attribution: "(c) Skipped Credit" },
+        { url: "https://static.inaturalist.org/photos/9/square.jpg", attribution: "(c) Ada Adams" },
+      ]),
+    ]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body).toContain("photos/9/small.jpg");
+    expect(body).not.toContain("700011");
+    expect(body).not.toContain("Skipped Credit");
+  });
+
+  test("an observation linked only through the atlas says its poster did not collect the specimen", async () => {
+    const { app, first } = await scene();
+    await conn.run(`INSERT INTO inat_account (person_id, inat_user_id, login) SELECT (SELECT max(entity_id) FROM person) + 0, 555, 'other' WHERE false`);
+    const other = { ...observation(700013, "25012345", [{ url: "https://static.inaturalist.org/photos/7/square.jpg", attribution: "(c) Someone" }]), user: { id: 555, login: "other" } };
+    await fetchPhotos([other, observation(700014, "25012345", [{ url: "https://static.inaturalist.org/photos/8/square.jpg", attribution: "(c) Ada Adams" }])]);
+    const body = await page(app, `/specimens/${first}`);
+    // Only the observation by a stranger says it; the collector's own does not.
+    expect(body.split(en.record.specimen.photos.byOther).length - 1).toBe(1);
   });
 });
 

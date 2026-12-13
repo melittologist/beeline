@@ -1,3 +1,4 @@
+import { INAT_PHOTO_HOSTS } from "./inat-photo.js";
 import { secureHeaders } from "hono/secure-headers";
 
 /** The one page that frames another site, and the one site it may frame (beeline-2zej.1.12). */
@@ -46,7 +47,7 @@ export function securityHeaders(environment: string) {
       scriptSrc: ["'self'"],
       styleSrc: ["'self'"],
       styleSrcAttr: ["'unsafe-inline'"],
-      imgSrc: ["'self'", "https://static.inaturalist.org", "https://inaturalist-open-data.s3.amazonaws.com"],
+      imgSrc: ["'self'", ...INAT_PHOTO_HOSTS.map((host) => `https://${host}`)],
       fontSrc: ["'self'"],
       connectSrc: ["'self'"],
       formAction: ["'self'"],

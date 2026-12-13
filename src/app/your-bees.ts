@@ -356,7 +356,10 @@ export async function identificationBatches(
     SELECT l.specimen_id, min(l.inat_id) AS inat_id
     FROM specimen_observation_link l
     JOIN specimen sp ON sp.entity_id = l.specimen_id
-    WHERE ${mine(personId)}
+    JOIN specimen_observation o ON o.inat_id = l.inat_id AND o.field_id = l.field_id
+    -- The mark leads to a photo, so only an observation with at least one photo that has an address counts.
+    WHERE len(list_filter(o.photos, lambda x: nullif(x.url, '') IS NOT NULL)) > 0
+      AND ${mine(personId)}
     GROUP BY l.specimen_id`.execute(db);
   for (const l of linked.rows) photographed.set(Number(l.specimen_id), Number(l.inat_id));
   for (const b of batches) for (const n of b.names) for (const x of n.specimens) x.observation_id = photographed.get(x.specimen_id) ?? null;

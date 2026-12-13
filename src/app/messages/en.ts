@@ -533,7 +533,7 @@ export const en = {
         `Beeline read ${n(fetched)} of your recent ${fetched === 1 ? "observation" : "observations"} again. ` +
         (changed === 0
           ? "None had changed since it last read them."
-          : `${n(changed)} had changed, and this page shows them as they are now.`),
+          : `${n(changed)} had changed, and this page shows them as they are now, except the photo numbers, which update each night.`),
       tooSoon: (seconds: number) =>
         `Beeline checked iNaturalist recently. It can check again in ${n(seconds)} ${seconds === 1 ? "second" : "seconds"}.`,
       busy: "Beeline is reading everybody's observations from iNaturalist right now. Try again after 5am Pacific.",
@@ -588,7 +588,8 @@ export const en = {
           "You wrote a specimen number on these iNaturalist observations, but Beeline has no specimen with that number. " +
           "Check it against the label on the pin and correct it on the observation.",
         notYours:
-          "These numbers belong to specimens someone else collected. If you mistyped one, correct it on the observation.",
+          "These numbers belong to specimens someone else collected. If you mistyped one, correct it on the observation. " +
+          "If you did collect the specimen, ask staff to add you to the sample's collectors.",
         several:
           "More than one specimen has these numbers, so Beeline cannot tell which one the photo shows. " +
           "Write the number as it is printed on the label.",
@@ -1993,6 +1994,10 @@ export const en = {
         alt: (fieldNumber: string | null) =>
           fieldNumber === null ? "A photo of this specimen on iNaturalist" : `A photo of specimen ${fieldNumber} on iNaturalist`,
         noCredit: "Credit not given",
+        /** In place of a photo that cannot be shown here: the observation it is in. */
+        linkOnly: "Photo on iNaturalist",
+        /** Under an observation linked only because the specimen is in the field's atlas, whoever posted it. */
+        byOther: "Posted by someone who did not collect this specimen.",
         observation: (inatId: number) => `Observation ${inatId}`,
       },
       /** What Ecdysis reported for this specimen, shown only where it has (beeline-8dx9.11). */

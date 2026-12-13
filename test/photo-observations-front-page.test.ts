@@ -121,24 +121,43 @@ describe("the front page's photos with a number that does not match", () => {
     expect(body).not.toContain(en.qc.allClear);
   });
 
-  test("leaves out a photo that links, one from a settled season, and everyone else's", async () => {
+  test("lists a photo of any date, undated ones too, and leaves out one that links and everyone else's", async () => {
     const { ada, bea, staff } = await people();
     await fetchAll([
       // Bea's own number, observed by her: it links.
       obs(800003, "25012345", BEA_INAT),
-      // Ada's, but a settled season's.
+      // Ada's, from a settled season, and one with no date at all: both still wrong.
       obs(800004, "26000999", ADA_INAT, `${SETTLED_SEASON}-07-20`),
+      { ...obs(800007, "26000996", ADA_INAT), observed_on: null },
       // Bea's, which does not link, and an observer who is no Beeline person.
       obs(800005, "26000998", BEA_INAT),
       obs(800006, "26000997", OTHER_COLLECTION_INAT),
     ]);
     const db = createKysely(instance);
-    expect((await loadDashboard(db, ada)).photoObservations).toEqual([]);
+    expect((await loadDashboard(db, ada)).photoObservations.map((o) => o.inat_id)).toEqual([800004, 800007]);
     expect((await loadDashboard(db, bea)).photoObservations.map((o) => o.inat_id)).toEqual([800005]);
     // Staff see the front page of the person they are, not everyone's, and never a stranger's observation.
     expect((await loadDashboard(db, staff)).photoObservations).toEqual([]);
     const body = await frontPage(staff);
-    for (const id of ["800003", "800004", "800005", "800006"]) expect(body).not.toContain(id);
+    for (const id of ["800003", "800004", "800005", "800006", "800007"]) expect(body).not.toContain(id);
     expect(body).not.toContain(en.qc.photoObservations.heading.noSpecimen);
+  });
+
+  test("lists a link made only through the atlas, among the numbers that match a specimen someone else collected", async () => {
+    const { ada, bea } = await people();
+    // Bea's specimen is in the Washington atlas, so Ada's WABA number links to it though she did not collect it.
+    await conn.run(`INSERT INTO sample_atlas (sample_id, atlas_id) SELECT sample_id, (SELECT entity_id FROM program WHERE code = 'WaBA') FROM specimen WHERE field_number = '25012345'`);
+    await syncSpecimenField(conn, WABA, {
+      token: "test-jwt", perPage: 50, pageDelayMs: 0,
+      fetchImpl: (async () => new Response(JSON.stringify({ results: [{ ...obs(800020, "25012345", ADA_INAT), ofvs: [{ field_id: WABA.fieldId, name: WABA.fieldName, value: "25012345" }] }], total_results: 1 }), { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(await (await conn.run(`SELECT matched_by FROM specimen_observation_link WHERE inat_id = 800020`)).getRows()).toEqual([["atlas"]]);
+    const found = await loadDashboard(createKysely(instance), ada);
+    expect(found.photoObservations.map((o) => [o.inat_id, o.reason])).toEqual([[800020, "matches without passing the tests"]]);
+    // The collector of the specimen has nothing to correct.
+    expect((await loadDashboard(createKysely(instance), bea)).photoObservations).toEqual([]);
+    const body = await frontPage(ada);
+    expect(body).toContain(en.qc.photoObservations.heading.notYours);
+    expect(body).toContain("ask staff to add you");
   });
 });

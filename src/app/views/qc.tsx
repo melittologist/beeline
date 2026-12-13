@@ -127,7 +127,8 @@ export interface PhotoObservation {
   field_name: string;
   /** What they wrote, trimmed and otherwise as written. */
   value: string;
-  observed_on: Date;
+  /** Null where iNaturalist gave the observation no date. */
+  observed_on: Date | null;
   reason:
     | "matches no specimen"
     | "matches without passing the tests"
@@ -514,7 +515,7 @@ function PhotoSections({ m, observations }: { m: Messages; observations: readonl
         const columns: CellColumn<PhotoObservation>[] = [
           { label: c.colNumber, align: "code", cell: (o) => <a href={inatObservationEditUrl(o.inat_id)}>{o.value === "" ? <Absent label={c.noNumber} /> : o.value}</a> },
           { label: c.colField, cell: (o) => o.field_name },
-          { label: m.listings.samples.colDate, align: "date", cell: (o) => m.format.dateRange(o.observed_on, o.observed_on) },
+          { label: m.listings.samples.colDate, align: "date", cell: (o) => (o.observed_on === null ? <Absent label={m.absence.notRecorded} /> : m.format.dateRange(o.observed_on, o.observed_on)) },
         ];
         return (
           <>

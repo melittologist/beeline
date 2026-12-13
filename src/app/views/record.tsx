@@ -5,7 +5,7 @@ import type { Messages } from "../messages/index.js";
 import { determineHref } from "./determine.js";
 import { ecdysisRecordUrl } from "../ecdysis-link.js";
 import { gbifOccurrenceUrl } from "../../fetch-gbif.js";
-import { inatThumbnailUrl } from "../inat-photo.js";
+import { inatPhotoLoadable, inatThumbnailUrl } from "../inat-photo.js";
 import { inatObservationUrl } from "../inat-link.js";
 import type { SpecimenLabelRow, SpecimenReprint } from "../print-runs.js";
 import type { PrintRunState } from "../../model.js";
@@ -1940,17 +1940,23 @@ export function SpecimenPage({
                   {obs.credits.length === 0 ? c.photos.noCredit : obs.credits.join("; ")} ·{" "}
                   <a href={inatObservationUrl(obs.inat_id)}>{c.photos.observation(obs.inat_id)}</a>
                 </p>
+                {obs.by_other && <Meta block>{c.photos.byOther}</Meta>}
                 <ul class="specimen-photos">
                   {obs.photos.map((url, j) => (
                     <li>
-                      <a href={inatObservationUrl(obs.inat_id)}>
-                        <img
-                          src={inatThumbnailUrl(url)}
-                          alt={c.photos.alt(specimen.field_number)}
-                          loading={i === 0 && j === 0 ? undefined : "lazy"}
-                          decoding="async"
-                        />
-                      </a>
+                      {/* An address the image policy would block is a link to the observation, not a broken image. */}
+                      {inatPhotoLoadable(url) ? (
+                        <a href={inatObservationUrl(obs.inat_id)}>
+                          <img
+                            src={inatThumbnailUrl(url)}
+                            alt={c.photos.alt(specimen.field_number)}
+                            loading={i === 0 && j === 0 ? undefined : "lazy"}
+                            decoding="async"
+                          />
+                        </a>
+                      ) : (
+                        <a href={inatObservationUrl(obs.inat_id)}>{c.photos.linkOnly}</a>
+                      )}
                     </li>
                   ))}
                 </ul>
