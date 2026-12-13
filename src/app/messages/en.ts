@@ -1968,7 +1968,13 @@ export const en = {
       },
       /** Every time a label for this specimen went into a print run (schema/035). */
       labels: {
-        heading: "Labels",
+        heading: "Label",
+        /** The aria-label of the picture of the label, which has no text of its own: the six texts as printed, in reading order. */
+        picture: (texts: string) => `The label as printed: ${texts}`,
+        /** Under the picture, when the run that holds this label has not printed yet. */
+        notPrinted: "This label has not been printed yet.",
+        /** Instead of the picture, on a sample whose location this reader may not see: the label prints it. */
+        withheld: "The label is not shown, because it prints where the sample was collected.",
         intro:
           "Every print run that prepared a label for this specimen, and how far each run got. If the label was printed more than once, the most recent one is correct.",
         /** An imported specimen: printed, but by the old system, so there is no run to show. */

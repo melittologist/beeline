@@ -1242,6 +1242,17 @@ export interface SpecimenRecord {
   reprint: SpecimenReprint;
 }
 
+/** The specimen's current label drawn as an SVG, and whether its run has printed yet. */
+export interface LabelPicture {
+  svg: string;
+  printed: boolean;
+}
+
+/** The most recent label on a run that was not canceled: `labels` is newest first. */
+export function currentLabel(labels: readonly SpecimenLabelRow[]): SpecimenLabelRow | undefined {
+  return labels.find((l) => l.state !== "canceled" && l.texts !== null);
+}
+
 /** The specimen page's contents, gathered as {@link gatherSample} gathers the sample's. */
 export async function gatherSpecimen(
   deps: RecordDeps,
