@@ -110,9 +110,22 @@ describe("the specimen page", () => {
     expect(body).toContain("https://inaturalist-open-data.s3.amazonaws.com/photos/11/small.jpg");
     expect(body).toContain("https://static.inaturalist.org/photos/12/small.jpg");
     expect(body).not.toContain("/square.jpg");
-    expect(body).toContain("(c) Ada Adams, some rights reserved (CC BY-NC)");
-    expect(body).toContain("(c) Ada Adams, all rights reserved");
+    // The two photos carry different credits, so each is said once, on the observation's line.
+    expect(body.split("(c) Ada Adams, some rights reserved (CC BY-NC)").length - 1).toBe(1);
+    expect(body.split("(c) Ada Adams, all rights reserved").length - 1).toBe(1);
     expect(body).toContain('href="https://www.inaturalist.org/observations/700001"');
+  });
+
+  test("says an observation's credit and link once however many photos it has", async () => {
+    const { app, first } = await scene();
+    const credit = "(c) Ada Adams, some rights reserved (CC BY-NC)";
+    await fetchPhotos([
+      observation(700007, "25012345", [1, 2, 3].map((n) => ({ url: `https://static.inaturalist.org/photos/6${n}/square.jpg`, attribution: credit }))),
+    ]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body.split(credit).length - 1).toBe(1);
+    expect(body.split(en.record.specimen.photos.observation(700007)).length - 1).toBe(1);
+    expect(body.split("photos/6").length - 1).toBe(3);
   });
 
   test("shows nothing for a specimen no observation links to, and nothing of another specimen's photos", async () => {

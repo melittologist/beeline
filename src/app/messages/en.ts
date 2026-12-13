@@ -581,17 +581,20 @@ export const en = {
         noSpecimen: "Photo numbers that match no specimen",
         notYours: "Photo numbers that match a specimen you did not collect",
         several: "Photo numbers that match more than one specimen",
+        different: "Photos whose number fields name different specimens",
       },
       note: {
         noSpecimen:
           "You wrote a specimen number on these iNaturalist observations, but Beeline has no specimen with that number. " +
           "Check it against the label on the pin and correct it on the observation.",
         notYours:
-          "These numbers belong to specimens that were not collected by you. " +
-          "If you mistyped one, correct it on the observation.",
+          "These numbers belong to specimens someone else collected. If you mistyped one, correct it on the observation.",
         several:
           "More than one specimen has these numbers, so Beeline cannot tell which one the photo shows. " +
           "Write the number as it is printed on the label.",
+        different:
+          "These observations have more than one number field, and the fields name different specimens, " +
+          "so Beeline cannot tell which one the photo shows. Correct the wrong number on the observation.",
       },
       colNumber: "Number you wrote",
       colField: "Field",

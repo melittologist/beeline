@@ -21,7 +21,7 @@ import {
   type LabelPicture,
   type SampleSpecimenPage,
   type SpecimenDetail,
-  type SpecimenPhoto,
+  type SpecimenObservationPhotos,
 } from "../record.js";
 import { programHref } from "../programs.js";
 import { plantNameKey } from "../../plant-name-key.js";
@@ -1824,7 +1824,7 @@ export function SpecimenPage({
   /** A reprint waiting, and whether staff may ask for one (gh-218). */
   reprint: SpecimenReprint;
   /** The iNaturalist photos of observations that name this specimen. */
-  photos?: readonly SpecimenPhoto[];
+  photos?: readonly SpecimenObservationPhotos[];
   admin: boolean;
 }) {
   const sample = specimen.sample;
@@ -1933,23 +1933,27 @@ export function SpecimenPage({
         <Card>
           <h2>{c.photos.heading}</h2>
           <Meta block>{c.photos.intro}</Meta>
-          <ul class="specimen-photos">
-            {photos.map((photo, i) => (
+          <ul class="specimen-observations">
+            {photos.map((obs, i) => (
               <li>
-                <figure>
-                  <a href={inatObservationUrl(photo.inat_id)}>
-                    <img
-                      src={inatThumbnailUrl(photo.url)}
-                      alt={c.photos.alt(specimen.field_number)}
-                      loading={i === 0 ? undefined : "lazy"}
-                      decoding="async"
-                    />
-                  </a>
-                  <figcaption class="meta">
-                    {photo.attribution ?? c.photos.noCredit} ·{" "}
-                    <a href={inatObservationUrl(photo.inat_id)}>{c.photos.observation(photo.inat_id)}</a>
-                  </figcaption>
-                </figure>
+                <p class="meta">
+                  {obs.credits.length === 0 ? c.photos.noCredit : obs.credits.join("; ")} ·{" "}
+                  <a href={inatObservationUrl(obs.inat_id)}>{c.photos.observation(obs.inat_id)}</a>
+                </p>
+                <ul class="specimen-photos">
+                  {obs.photos.map((url, j) => (
+                    <li>
+                      <a href={inatObservationUrl(obs.inat_id)}>
+                        <img
+                          src={inatThumbnailUrl(url)}
+                          alt={c.photos.alt(specimen.field_number)}
+                          loading={i === 0 && j === 0 ? undefined : "lazy"}
+                          decoding="async"
+                        />
+                      </a>
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

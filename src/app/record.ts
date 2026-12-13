@@ -20,7 +20,6 @@ import { readSampleHistory, STORE_IDENTITY_SQL, personRefSql, tripleCountSql, ty
 import { fromOldRecords } from "./sample-method.js";
 import { personHandle } from "./roster.js";
 import { specimenLabels, specimenReprint, type SpecimenLabelRow, type SpecimenReprint } from "./print-runs.js";
-import { linkedObservations } from "./specimen-observations.js";
 
 /**
  * One record: the query layer behind /samples/:id and /specimens/:id.
@@ -395,13 +394,13 @@ export interface SpecimenGbifRecord {
   via_osac: boolean;
 }
 
-/** One iNaturalist photo of the pinned specimen, with the observation it was posted in (beeline-xydp). */
-export interface SpecimenPhoto {
+/** One iNaturalist observation that shows the pinned specimen, with its photos (beeline-xydp). */
+export interface SpecimenObservationPhotos {
   inat_id: number;
-  /** The photo's address as iNaturalist gives it (its square size). */
-  url: string;
-  /** iNaturalist's credit line for the photo, as given: it names the photographer and the licence. */
-  attribution: string | null;
+  /** Each photo's address as iNaturalist gives it (its square size). */
+  photos: string[];
+  /** iNaturalist's credit lines for the photos, as given, each once: a line names the photographer and the licence. Empty where it gave none. */
+  credits: string[];
 }
 
 /** A row of the sample page's specimen list: its number and its conclusion. */
@@ -1251,23 +1250,32 @@ export interface SpecimenRecord {
   labels: SpecimenLabelRow[];
   reprint: SpecimenReprint;
   /** The photos on iNaturalist of observations that link to the specimen, oldest observation first. */
-  photos: SpecimenPhoto[];
+  photos: SpecimenObservationPhotos[];
 }
 
 /**
- * The photos of the observations that link to one specimen (beeline-l58q), shown whatever their licence (Peter,
- * 2026-12-12). Only the observations that could name this specimen are matched and read (`linkedObservations`).
+ * The observations that link to one specimen (specimen_observation_link, beeline-l58q) with their photos, oldest
+ * observation first, shown whatever the photos' licence (Peter, 2026-12-12). The link view is asked for the one
+ * specimen directly: narrowing it first by value was measured on production's store of 2026-12-12 and cost more than
+ * the view itself (86 ms against 53), and it would have to follow every change to the matching rules.
  */
-export async function specimenPhotos(db: Kysely<Database>, specimenId: number): Promise<SpecimenPhoto[]> {
-  const linked = await linkedObservations(db, [specimenId]);
-  if (linked.length === 0) return [];
+export async function specimenPhotos(db: Kysely<Database>, specimenId: number): Promise<SpecimenObservationPhotos[]> {
   const found = await sql<{ inat_id: bigint; url: string; attribution: string | null }>`
     SELECT DISTINCT o.inat_id, p.url, p.attribution, o.observed_on, p.id AS photo_id
-    FROM specimen_observation o
+    FROM specimen_observation_link l
+    JOIN specimen_observation o ON o.inat_id = l.inat_id
     CROSS JOIN unnest(o.photos) AS u(p)
-    WHERE o.inat_id IN (${sql.join(linked.map((l) => l.inat_id))})
+    WHERE l.specimen_id = ${specimenId}
     ORDER BY o.observed_on, o.inat_id, p.id`.execute(db);
-  return found.rows.map((r) => ({ inat_id: Number(r.inat_id), url: r.url, attribution: r.attribution }));
+  const byObservation = new Map<number, SpecimenObservationPhotos>();
+  for (const r of found.rows) {
+    const id = Number(r.inat_id);
+    const group = byObservation.get(id) ?? { inat_id: id, photos: [], credits: [] };
+    group.photos.push(r.url);
+    if (r.attribution !== null && r.attribution !== "" && !group.credits.includes(r.attribution)) group.credits.push(r.attribution);
+    byObservation.set(id, group);
+  }
+  return [...byObservation.values()];
 }
 
 /** The specimen's current label drawn as an SVG, and whether its run has printed yet. */

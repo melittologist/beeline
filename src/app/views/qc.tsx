@@ -128,7 +128,11 @@ export interface PhotoObservation {
   /** What they wrote, trimmed and otherwise as written. */
   value: string;
   observed_on: Date;
-  reason: "matches no specimen" | "matches without passing the tests" | "matches several specimens with no way to choose";
+  reason:
+    | "matches no specimen"
+    | "matches without passing the tests"
+    | "matches several specimens with no way to choose"
+    | "its fields name different specimens";
 }
 
 /** sample_id → the other people who collected it, in recordedBy order. */
@@ -492,6 +496,7 @@ const PHOTO_REASONS = [
   ["matches no specimen", "noSpecimen"],
   ["matches without passing the tests", "notYours"],
   ["matches several specimens with no way to choose", "several"],
+  ["its fields name different specimens", "different"],
 ] as const;
 
 /**

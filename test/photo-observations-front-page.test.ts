@@ -20,6 +20,7 @@ const unusedInat: InatClient = {
 };
 
 const CATALOG: SpecimenNumberField = { fieldId: 2876, fieldName: "Catalog Number", atlasCode: null };
+const WABA: SpecimenNumberField = { fieldId: 18116, fieldName: "WABA", atlasCode: "WaBA" };
 const ADA_INAT = 100, BEA_INAT = 200, OTHER_COLLECTION_INAT = 900;
 
 let conn: DuckDBConnection;
@@ -73,6 +74,32 @@ const frontPage = async (personId: number) => {
 
 beforeEach(async () => {
   ({ conn, instance } = await createMemoryDb());
+});
+
+test("an observation whose two number fields name different specimens has a section of its own", async () => {
+  const { ada } = await people();
+  const sample = await insertCleanSample(conn, { collector_id: String(ada), sample_number: "'25012390'" });
+  await conn.run(`INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${sample}, 1, '25012390'), (${sample}, 2, '25012391')`);
+  const both = {
+    id: 800010,
+    uuid: "uuid-800010",
+    observed_on: currentSeasonDate(7, 20),
+    user: { id: ADA_INAT, login: "user100" },
+    ofvs: [
+      { field_id: CATALOG.fieldId, name: CATALOG.fieldName, value: "25012390" },
+      { field_id: WABA.fieldId, name: WABA.fieldName, value: "25012391" },
+    ],
+    photos: [],
+  };
+  const respond = (results: unknown[]) => (async () => new Response(JSON.stringify({ results }), { status: 200 })) as unknown as typeof fetch;
+  for (const field of [CATALOG, WABA]) {
+    await syncSpecimenField(conn, field, { token: "test-jwt", perPage: 50, pageDelayMs: 0, fetchImpl: respond([both]) });
+  }
+  const found = await loadDashboard(createKysely(instance), ada);
+  expect(new Set(found.photoObservations.map((o) => o.reason))).toEqual(new Set(["its fields name different specimens"]));
+  const body = await frontPage(ada);
+  expect(body).toContain(en.qc.photoObservations.heading.different);
+  expect(body).toContain(en.qc.photoObservations.note.different);
 });
 
 describe("the front page's photos with a number that does not match", () => {

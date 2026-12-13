@@ -2,7 +2,6 @@ import { sql, type Kysely } from "kysely";
 import { BEE_FAMILIES } from "../bee-families.js";
 import type { Database, DeterminationQualifier } from "../model.js";
 import { nearTrapSql } from "../trap-method.js";
-import { linkedObservations } from "./specimen-observations.js";
 
 /**
  * What the "Your bees" page and the front page read about a person's
@@ -350,11 +349,16 @@ export async function identificationBatches(
       .map((n) => ({ ...n, specimens: n.specimens.sort((a, b) => String(a.field_number).localeCompare(String(b.field_number))) }))
       .sort((a, b) => b.count - a.count || a.scientific_name.localeCompare(b.scientific_name)),
   }));
-  // Which of the specimens named have a photo observation on iNaturalist, asked once for all of them.
+  // Which of the person's specimens have an observation on iNaturalist: the link view joined to their samples, which
+  // costs about the same as asking it for a list of ids (measured on production's store, 2026-12-12) without the list.
   const photographed = new Map<number, number>();
-  for (const l of await linkedObservations(db, [...new Set(batches.flatMap((b) => b.names.flatMap((n) => n.specimens.map((x) => x.specimen_id))))])) {
-    if (!photographed.has(l.specimen_id)) photographed.set(l.specimen_id, l.inat_id);
-  }
+  const linked = await sql<{ specimen_id: number; inat_id: bigint }>`
+    SELECT l.specimen_id, min(l.inat_id) AS inat_id
+    FROM specimen_observation_link l
+    JOIN specimen sp ON sp.entity_id = l.specimen_id
+    WHERE ${mine(personId)}
+    GROUP BY l.specimen_id`.execute(db);
+  for (const l of linked.rows) photographed.set(Number(l.specimen_id), Number(l.inat_id));
   for (const b of batches) for (const n of b.names) for (const x of n.specimens) x.observation_id = photographed.get(x.specimen_id) ?? null;
   const shown = new Set(theirs.map((r) => Number(r.specimen_id)));
   const undated = countUndated ? new Set(eligible.map((r) => Number(r.specimen_id)).filter((id) => !shown.has(id))).size : null;
