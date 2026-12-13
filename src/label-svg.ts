@@ -34,13 +34,20 @@ interface Loaded {
 let loaded: Promise<Loaded> | undefined;
 
 function loadFont(): Promise<Loaded> {
-  loaded ??= (async () => {
-    const bytes = await readFile(FONT_PATH);
-    const doc = await PDFDocument.create({ updateMetadata: false });
-    doc.registerFontkit(fontkit);
-    const measure = await doc.embedFont(bytes, { subset: false });
-    return { measure, font: fontkit.create(bytes) };
-  })();
+  if (loaded === undefined) {
+    const loading = (async () => {
+      const bytes = await readFile(FONT_PATH);
+      const doc = await PDFDocument.create({ updateMetadata: false });
+      doc.registerFontkit(fontkit);
+      const measure = await doc.embedFont(bytes, { subset: false });
+      return { measure, font: fontkit.create(bytes) };
+    })();
+    // A failed load is not remembered, so the next page tries again.
+    loading.catch(() => {
+      if (loaded === loading) loaded = undefined;
+    });
+    loaded = loading;
+  }
   return loaded;
 }
 
