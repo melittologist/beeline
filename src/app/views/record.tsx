@@ -1940,6 +1940,7 @@ export function SpecimenPage({
                   {obs.credits.length === 0 ? c.photos.noCredit : obs.credits.join("; ")} ·{" "}
                   <a href={inatObservationUrl(obs.inat_id)}>{c.photos.observation(obs.inat_id)}</a>
                 </p>
+                {obs.taxon !== null && <Meta block>{c.photos.onInat(<TaxonName rank={obs.taxon.rank} scientificName={obs.taxon.name} />)}</Meta>}
                 {obs.by_other && <Meta block>{c.photos.byOther}</Meta>}
                 <ul class="specimen-photos">
                   {obs.photos.map((url, j) => (

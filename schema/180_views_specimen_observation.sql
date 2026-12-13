@@ -46,16 +46,17 @@ read AS (
            "ofvs": [{"field_id": "BIGINT", "value": "VARCHAR"}],
            "photos": [{"id": "BIGINT", "url": "VARCHAR", "license_code": "VARCHAR", "attribution": "VARCHAR"}]
          }') AS j,
-         lr.field_id AS run_field_id
+         lr.field_id AS run_field_id,
+         l.inat_taxon_id, l.taxon_name, l.taxon_rank, l.taxon_common_name
   FROM latest_run lr
   JOIN specimen_observation_seen s ON s.sync_run_id = lr.run_id
   JOIN specimen_observation_load l ON l.entity_id = s.load_id
 ),
 valued AS (
-  SELECT inat_id, j, run_field_id, unnest(j.ofvs) AS ofv FROM read
+  SELECT inat_id, j, run_field_id, inat_taxon_id, taxon_name, taxon_rank, taxon_common_name, unnest(j.ofvs) AS ofv FROM read
 )
 SELECT inat_id, field_id, field_name, atlas_code, bare_number_links_in_atlas, value, observer_inat_id, observer_login,
-       observed_on, uuid, photos
+       observed_on, uuid, photos, inat_taxon_id, taxon_name, taxon_rank, taxon_common_name
 FROM (
   SELECT v.inat_id,
          f.field_id,
@@ -68,6 +69,7 @@ FROM (
          TRY_CAST(v.j.observed_on AS DATE)                                                 AS observed_on,
          v.j.uuid                                                                          AS uuid,
          v.j.photos                                                                        AS photos,
+         v.inat_taxon_id, v.taxon_name, v.taxon_rank, v.taxon_common_name,
          -- An observation that carried one field twice would break the stored
          -- table's key, so the lowest value stands for it.
          row_number() OVER (PARTITION BY v.inat_id, f.field_id ORDER BY coalesce(v.ofv.value, '')) AS rn
@@ -232,7 +234,7 @@ SELECT inat_id FROM (
   SELECT * FROM specimen_observation_unlinked_definition
 ) extra;
 
-COMMENT ON VIEW specimen_observation_definition IS 'The definition of the stored table specimen_observation: the iNaturalist observations of pinned specimens that are current, with the cleaned value of each specimen-number field they carry (specimen_number_field), the observer, the date and the photos. Current means the latest completed run for the field returned it, and each field reads the load its own run recorded. Read the table, not this view.';
+COMMENT ON VIEW specimen_observation_definition IS 'The definition of the stored table specimen_observation: the iNaturalist observations of pinned specimens that are current, with the cleaned value of each specimen-number field they carry (specimen_number_field), the observer, the date, the photos and the taxon iNaturalist gave the observation. Current means the latest completed run for the field returned it, and each field reads the load its own run recorded. Read the table, not this view.';
 COMMENT ON VIEW specimen_observation_candidate IS 'Each specimen an observation''s value could name, and which test it passed: catalog number (the value is the museum''s number), collector (the observer collected the specimen''s sample) or atlas (the field''s atlas holds the specimen''s sample and bare numbers link there), NULL where it passed none. A value with a known museum prefix and no catalog number yet is tried without the prefix, against the specimens of that prefix''s atlas only. Reads the stored specimen_observation. specimen_observation_field_link settles the cases with several.';
 COMMENT ON VIEW specimen_observation_field_link IS 'The specimen each field of each current observation names: where a number names several specimens, only when exactly one passes the tests. specimen_observation_link_definition joins an observation''s fields.';
 COMMENT ON VIEW specimen_observation_link_definition IS 'The definition of the stored table specimen_observation_link: the specimen each current observation shows, one row for each observation and specimen. An observation whose fields name different specimens has none. Read the table, not this view.';

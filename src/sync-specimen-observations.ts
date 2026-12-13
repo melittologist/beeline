@@ -20,12 +20,17 @@ import { canonicalJson, oneSyncAtATime, readTokenFallback } from "./sync-inat.js
 /** The run's source in sync_run: no project's, so nothing that reads a project's runs counts it. */
 export const specimenFieldSource = (fieldId: number | bigint): string => `specimen-field:${fieldId}`;
 
-/** The projection: what the matching and the photo credits need, and no coordinates or taxon. */
+/**
+ * The projection: what the matching and the photo credits need, and the observation's own taxon (beeline-l58q.5). No
+ * coordinates. The taxon is iNaturalist's answer for the observation, often only its poster's identification; an
+ * observation with none has a null taxon.
+ */
 const FIELDS = [
   "id", "uuid", "observed_on",
   "user.id", "user.login",
   "ofvs.field_id", "ofvs.name", "ofvs.value",
   "photos.id", "photos.url", "photos.license_code", "photos.attribution",
+  "taxon.id", "taxon.name", "taxon.rank", "taxon.preferred_common_name",
 ].join(",");
 
 export interface SpecimenNumberField {
@@ -273,10 +278,16 @@ async function recordObservation(conn: DuckDBConnection, syncRunId: number, obs:
   let loadId = latest[0]?.[0];
   const isNew = latest[0]?.[1] !== hash;
   if (isNew) {
+    // The taxon is also in `content`, and so in the hash: a changed taxon is a new load. The columns are what the
+    // views read.
+    const taxon = obs.taxon !== null && typeof obs.taxon === "object" ? (obs.taxon as Record<string, unknown>) : null;
+    const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+    const taxonId = taxon !== null && taxon.id !== undefined && taxon.id !== null && Number.isFinite(Number(taxon.id)) ? Number(taxon.id) : null;
     const [[inserted]] = (await (
       await conn.run(
-        `INSERT INTO specimen_observation_load (inat_id, sync_run_id, content, content_hash) VALUES ($1, $2, $3, $4) RETURNING entity_id`,
-        [id, syncRunId, content, hash],
+        `INSERT INTO specimen_observation_load (inat_id, sync_run_id, content, content_hash, inat_taxon_id, taxon_name, taxon_rank, taxon_common_name)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING entity_id`,
+        [id, syncRunId, content, hash, taxonId, text(taxon?.name), text(taxon?.rank), text(taxon?.preferred_common_name)],
       )
     ).getRows()) as [[number]];
     loadId = inserted;

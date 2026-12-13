@@ -59,11 +59,21 @@ CREATE TABLE specimen_observation_load (
   sync_run_id  INTEGER NOT NULL REFERENCES sync_run(entity_id),
   fetched_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   content      JSON NOT NULL,
-  content_hash TEXT NOT NULL
+  content_hash TEXT NOT NULL,
+  -- Read from the observation's own taxon at fetch time (beeline-l58q.5). Last, so a store that gains them by
+  -- migration has the same column order as a fresh build.
+  inat_taxon_id     BIGINT,
+  taxon_name        TEXT,
+  taxon_rank        TEXT,
+  taxon_common_name TEXT
 );
-COMMENT ON TABLE specimen_observation_load IS 'An iNaturalist observation that carries a specimen-number field, as the API returned it: id, uuid, date, observer, observation fields and photos with their licences and credits. No coordinates and no taxon. Append-only; a new row only when the projection''s hash changes. Not observation_load, which feeds sample promotion.';
+COMMENT ON TABLE specimen_observation_load IS 'An iNaturalist observation that carries a specimen-number field, as the API returned it: id, uuid, date, observer, observation fields, photos with their licences and credits, and the taxon iNaturalist gives the observation. No coordinates. Append-only; a new row only when the projection''s hash changes, which a changed taxon does. Not observation_load, which feeds sample promotion.';
 COMMENT ON COLUMN specimen_observation_load.content IS 'The projection the v2 fields parameter asks for (src/sync-specimen-observations.ts), as the API returned it.';
 COMMENT ON COLUMN specimen_observation_load.content_hash IS 'sha256 of the canonical (recursively key-sorted) JSON projection.';
+COMMENT ON COLUMN specimen_observation_load.inat_taxon_id IS 'The id of the taxon iNaturalist gives the observation (the observation''s own taxon field, not the community taxon and not Beeline''s inat_taxon cache), or NULL where it has no identification. Often the poster''s own answer: about half of these observations have no other. Not a determination; nothing that feeds the determination of record reads it.';
+COMMENT ON COLUMN specimen_observation_load.taxon_name IS 'The scientific name of that taxon, as iNaturalist gave it with the observation. NULL where the observation has no taxon.';
+COMMENT ON COLUMN specimen_observation_load.taxon_rank IS 'The rank of that taxon (species, genus, family), as iNaturalist gave it. NULL where the observation has no taxon.';
+COMMENT ON COLUMN specimen_observation_load.taxon_common_name IS 'The English name iNaturalist prefers for that taxon, stored and not shown. NULL where the taxon has none, or the observation has no taxon.';
 
 -- Not an entity (ADR 0002): bookkeeping keyed by what it witnesses, as
 -- observation_seen is. Every run is a full fetch of one field, so only the
@@ -117,10 +127,18 @@ CREATE TABLE specimen_observation (
   uuid                       TEXT,
   -- DuckDB's typed list of structs, the accepted seam of ADR 0001: a port would make it a JSON column.
   photos                     STRUCT(id BIGINT, url VARCHAR, license_code VARCHAR, attribution VARCHAR)[],
+  inat_taxon_id              BIGINT,
+  taxon_name                 TEXT,
+  taxon_rank                 TEXT,
+  taxon_common_name          TEXT,
   PRIMARY KEY (inat_id, field_id)
 );
-COMMENT ON TABLE specimen_observation IS 'The iNaturalist observations of pinned specimens that are current, with the cleaned value of each specimen-number field they carry (specimen_number_field), the observer, the date and the photos with their licences and credits. One row per observation and field. The stored form of specimen_observation_definition (schema/180), refreshed by every specimen-field run and at the end of the nightly; specimen_observation_stale lists any disagreement. Current means the latest completed run for the field returned it.';
+COMMENT ON TABLE specimen_observation IS 'The iNaturalist observations of pinned specimens that are current, with the cleaned value of each specimen-number field they carry (specimen_number_field), the observer, the date, the photos with their licences and credits and the taxon iNaturalist gave the observation. One row per observation and field. The stored form of specimen_observation_definition (schema/180), refreshed by every specimen-field run and at the end of the nightly; specimen_observation_stale lists any disagreement. Current means the latest completed run for the field returned it.';
 COMMENT ON COLUMN specimen_observation.value IS 'What the volunteer wrote in the field, trimmed of a space, tab, newline, return, form feed and the no-break space and otherwise as written: a leading E is part of a field number.';
+COMMENT ON COLUMN specimen_observation.inat_taxon_id IS 'The id of the taxon iNaturalist gave the observation in the load this field''s run read (specimen_observation_load.inat_taxon_id), or NULL where it had none. What the poster or the community said it is on iNaturalist; not a determination.';
+COMMENT ON COLUMN specimen_observation.taxon_name IS 'The scientific name of that taxon. NULL where the observation has no taxon.';
+COMMENT ON COLUMN specimen_observation.taxon_rank IS 'The rank of that taxon. NULL where the observation has no taxon.';
+COMMENT ON COLUMN specimen_observation.taxon_common_name IS 'The English name iNaturalist prefers for that taxon, stored and not shown. NULL where it has none.';
 COMMENT ON COLUMN specimen_observation.photos IS 'The observation''s photos as iNaturalist gave them: id, url of the square size, licence code (NULL for all rights reserved) and the credit line.';
 
 CREATE TABLE specimen_observation_link (

@@ -403,6 +403,8 @@ export interface SpecimenObservationPhotos {
   by_other: boolean;
   /** iNaturalist's credit lines for the photos, as given, each once: a line names the photographer and the licence. Empty where it gave none. */
   credits: string[];
+  /** The taxon iNaturalist gives the observation (beeline-l58q.5), or null where it has none. Not a determination. */
+  taxon: { name: string; rank: string } | null;
 }
 
 /** A row of the sample page's specimen list: its number and its conclusion. */
@@ -1262,8 +1264,15 @@ export interface SpecimenRecord {
  * so a link can lag a day.
  */
 export async function specimenPhotos(db: Kysely<Database>, specimenId: number): Promise<SpecimenObservationPhotos[]> {
-  const found = await sql<{ inat_id: bigint; url: string | null; attribution: string | null; matched_by: string }>`
-    SELECT DISTINCT o.inat_id, p.url, p.attribution, l.matched_by, o.observed_on, p.id AS photo_id
+  const found = await sql<{
+    inat_id: bigint;
+    url: string | null;
+    attribution: string | null;
+    matched_by: string;
+    taxon_name: string | null;
+    taxon_rank: string | null;
+  }>`
+    SELECT DISTINCT o.inat_id, p.url, p.attribution, l.matched_by, o.observed_on, p.id AS photo_id, o.taxon_name, o.taxon_rank
     FROM specimen_observation_link l
     JOIN specimen_observation o ON o.inat_id = l.inat_id
     CROSS JOIN unnest(o.photos) AS u(p)
@@ -1272,7 +1281,7 @@ export async function specimenPhotos(db: Kysely<Database>, specimenId: number): 
   const byObservation = new Map<number, SpecimenObservationPhotos>();
   for (const r of found.rows) {
     const id = Number(r.inat_id);
-    const group = byObservation.get(id) ?? { inat_id: id, photos: [], credits: [], by_other: r.matched_by === "atlas" };
+    const group = byObservation.get(id) ?? { inat_id: id, photos: [], credits: [], by_other: r.matched_by === "atlas", taxon: r.taxon_name === null ? null : { name: r.taxon_name, rank: r.taxon_rank ?? "" } };
     // A photo with no address cannot be shown or linked, so it is skipped, and its credit with it.
     if (r.url === null || r.url === "") continue;
     group.photos.push(r.url);

@@ -1796,6 +1796,11 @@ export interface SpecimenObservationLoadTable {
   fetched_at: Timestamped;
   content: unknown;
   content_hash: string;
+  /** The observation's own taxon as iNaturalist gave it (beeline-l58q.5); null where it has none. */
+  inat_taxon_id: bigint | null;
+  taxon_name: string | null;
+  taxon_rank: string | null;
+  taxon_common_name: string | null;
 }
 
 /** What a specimen-field run returned and kept (schema/061). */
@@ -1827,6 +1832,11 @@ export interface SpecimenObservationTable {
   observed_on: Date | null;
   uuid: string | null;
   photos: SpecimenObservationPhoto[] | null;
+  /** The taxon iNaturalist gave the observation (beeline-l58q.5): not a determination. */
+  inat_taxon_id: bigint | null;
+  taxon_name: string | null;
+  taxon_rank: string | null;
+  taxon_common_name: string | null;
 }
 
 /** Each specimen an observation's value could name, and the test it passed, if any (schema/180). */

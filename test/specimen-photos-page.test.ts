@@ -25,8 +25,14 @@ const ADA_INAT = 100;
 let conn: DuckDBConnection;
 let instance: Awaited<ReturnType<typeof createMemoryDb>>["instance"];
 
-function observation(id: number, value: string, photos: Array<{ url: string; attribution: string | null; license_code?: string | null }>) {
+function observation(
+  id: number,
+  value: string,
+  photos: Array<{ url: string; attribution: string | null; license_code?: string | null }>,
+  taxon?: { id: number; name: string; rank: string; preferred_common_name?: string } | null,
+) {
   return {
+    ...(taxon === undefined ? {} : { taxon }),
     id,
     uuid: `uuid-${id}`,
     observed_on: currentSeasonDate(7, 20),
@@ -169,6 +175,50 @@ describe("the specimen page", () => {
   });
 });
 
+describe("the taxon iNaturalist gives an observation (beeline-l58q.5)", () => {
+  const photo = [{ url: "https://static.inaturalist.org/photos/31/square.jpg", attribution: "(c) Ada Adams" }];
+  const bee = { id: 52775, name: "Bombus vosnesenskii", rank: "species", preferred_common_name: "Yellow-faced Bumble Bee" };
+
+  test("is one quiet line in the observation's group, its name set by its rank, and the common name is not shown", async () => {
+    const { app, first } = await scene();
+    await fetchPhotos([observation(700030, "25012345", photo, bee)]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body).toContain("On iNaturalist: ");
+    expect(body).toContain("<i>Bombus</i> <i>vosnesenskii</i>");
+    expect(body.split("On iNaturalist: ").length - 1).toBe(1);
+    expect(body).not.toContain("Yellow-faced");
+  });
+
+  test("a genus is italic and a family is upright", async () => {
+    const { app, first } = await scene();
+    await fetchPhotos([
+      observation(700031, "25012345", photo, { id: 1, name: "Andrena", rank: "genus" }),
+      observation(700032, "25012345", photo, { id: 2, name: "Halictidae", rank: "family" }),
+    ]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body).toContain("<i>Andrena</i>");
+    expect(body).toContain("Halictidae");
+    expect(body).not.toContain("<i>Halictidae</i>");
+  });
+
+  test("an observation with no taxon has no line", async () => {
+    const { app, first } = await scene();
+    await fetchPhotos([observation(700033, "25012345", photo, null), observation(700034, "25012345", photo)]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body).toContain(en.record.specimen.photos.heading);
+    expect(body).not.toContain("On iNaturalist");
+  });
+
+  test("a changed taxon shows after the next fetch", async () => {
+    const { app, first } = await scene();
+    await fetchPhotos([observation(700035, "25012345", photo, { id: 1, name: "Andrena", rank: "genus" })]);
+    await fetchPhotos([observation(700035, "25012345", photo, bee)]);
+    const body = await page(app, `/specimens/${first}`);
+    expect(body).toContain("<i>vosnesenskii</i>");
+    expect(body).not.toContain("<i>Andrena</i>");
+  });
+});
+
 describe("photo display", () => {
   test("a photo from a host the image policy blocks is a text link to the observation, not an image", async () => {
     const { app, first } = await scene();
@@ -241,12 +291,23 @@ describe("a sample whose location is withheld", () => {
 describe("Identify specimens", () => {
   test("never shows the photos or a link to their observation", async () => {
     const { app, first } = await scene();
-    await fetchPhotos([observation(700006, "25012345", [{ url: "https://static.inaturalist.org/photos/51/square.jpg", attribution: "(c) Ada Adams" }])]);
+    await fetchPhotos([
+      observation(700006, "25012345", [{ url: "https://static.inaturalist.org/photos/51/square.jpg", attribution: "(c) Ada Adams" }], {
+        id: 52775,
+        name: "Bombus vosnesenskii",
+        rank: "species",
+        preferred_common_name: "Yellow-faced Bumble Bee",
+      }),
+    ]);
     // The page does carry the specimen, so its silence about the photo means something.
     const body = await page(app, `/determinations?specimen=${first}`);
     expect(body).toContain("25012345");
     expect(body).not.toContain("700006");
     expect(body).not.toContain("photos/51");
     expect(body).not.toContain(en.record.specimen.photos.heading);
+    // Nor what iNaturalist calls the bee: next to a volunteer naming their own, it would be an answer.
+    expect(body).not.toContain("On iNaturalist");
+    expect(body).not.toContain("vosnesenskii");
+    expect(body).not.toContain("Yellow-faced");
   });
 });
