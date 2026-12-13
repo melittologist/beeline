@@ -2,6 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { BEE_FAMILIES } from "../bee-families.js";
 import type { Database, DeterminationQualifier } from "../model.js";
 import { nearTrapSql } from "../trap-method.js";
+import { linkedObservations } from "./specimen-observations.js";
 
 /**
  * What the "Your bees" page and the front page read about a person's
@@ -46,6 +47,8 @@ export interface BatchSpecimen {
   field_number: string | null;
   sample_number: string;
   specimen_number: number;
+  /** The iNaturalist observation that shows the specimen, the first when several do (specimen_observation_link); null where none does. */
+  observation_id: number | null;
 }
 
 export interface BatchName {
@@ -334,7 +337,7 @@ export async function identificationBatches(
     if (!day.counted.has(`n:${nameKey}:${specimenId}`)) {
       day.counted.add(`n:${nameKey}:${specimenId}`);
       n.count++;
-      n.specimens.push({ specimen_id: specimenId, field_number: r.field_number, sample_number: r.sample_number, specimen_number: Number(r.specimen_number) });
+      n.specimens.push({ specimen_id: specimenId, field_number: r.field_number, sample_number: r.sample_number, specimen_number: Number(r.specimen_number), observation_id: null });
     }
     day.names.set(nameKey, n);
   }
@@ -347,6 +350,12 @@ export async function identificationBatches(
       .map((n) => ({ ...n, specimens: n.specimens.sort((a, b) => String(a.field_number).localeCompare(String(b.field_number))) }))
       .sort((a, b) => b.count - a.count || a.scientific_name.localeCompare(b.scientific_name)),
   }));
+  // Which of the specimens named have a photo observation on iNaturalist, asked once for all of them.
+  const photographed = new Map<number, number>();
+  for (const l of await linkedObservations(db, [...new Set(batches.flatMap((b) => b.names.flatMap((n) => n.specimens.map((x) => x.specimen_id))))])) {
+    if (!photographed.has(l.specimen_id)) photographed.set(l.specimen_id, l.inat_id);
+  }
+  for (const b of batches) for (const n of b.names) for (const x of n.specimens) x.observation_id = photographed.get(x.specimen_id) ?? null;
   const shown = new Set(theirs.map((r) => Number(r.specimen_id)));
   const undated = countUndated ? new Set(eligible.map((r) => Number(r.specimen_id)).filter((id) => !shown.has(id))).size : null;
   return { batches, undated };

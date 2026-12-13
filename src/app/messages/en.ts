@@ -4640,6 +4640,9 @@ export const en = {
       /** A specimen with no field number yet, by its place in its sample. */
       specimen: (sampleNumber: string, specimenNumber: number) => `sample ${sampleNumber}, specimen ${specimenNumber}`,
       andMore: (count: number) => `and ${n(count)} more`,
+      /** After a specimen that has an observation on iNaturalist (beeline-l58q.2), linked to it. */
+      photo: "Photo on iNaturalist",
+      photoOf: (specimen: string) => `Photo of ${specimen} on iNaturalist`,
     },
   },
 
