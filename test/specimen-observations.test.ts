@@ -138,6 +138,24 @@ describe("what is kept", () => {
     expect(waba.kept).toBe(1);
   });
 
+  test("a known museum prefix typed with a space, a hyphen or nothing is kept as written, and listed as matching nothing", async () => {
+    await person("Ada Collector", ADA);
+    const result = await run(CATALOG, [[
+      photoObs(1, CATALOG, "WSDA 2303966"),
+      photoObs(2, CATALOG, "wsda-2303966"),
+      photoObs(3, CATALOG, "WSDA2303966"),
+      photoObs(4, CATALOG, "WSDA_ 2303966"),
+      photoObs(5, CATALOG, "USNM 1234567"),
+      photoObs(6, CATALOG, "WSDA"),
+    ]]);
+    expect(result).toMatchObject({ fetched: 6, kept: 4 });
+    expect(await rows(conn, `SELECT inat_id, value FROM specimen_observation ORDER BY 1`)).toEqual([
+      [1n, "WSDA 2303966"], [2n, "wsda-2303966"], [3n, "WSDA2303966"], [4n, "WSDA_ 2303966"],
+    ]);
+    // Not turned into a match: each shows to its poster as matching no specimen.
+    expect(await unlinked()).toEqual([[1n, "matches no specimen"], [2n, "matches no specimen"], [3n, "matches no specimen"], [4n, "matches no specimen"]]);
+  });
+
   test("what is kept does not depend on what the store holds", async () => {
     // A number no specimen has is kept, since the store may learn of the specimen tomorrow.
     await run(CATALOG, [[photoObs(1, CATALOG, "26000001")]]);

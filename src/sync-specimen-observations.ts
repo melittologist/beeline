@@ -56,9 +56,18 @@ const MUSEUM_NUMBER = /^[A-Za-z]+_\d+$/;
 const FIELD_NUMBER = /^(?:\d{7,8}|E\d+)$/;
 const NAME_BASED = /^[A-Za-z][A-Za-z'.-]*(?:_[A-Za-z'.-]+)+[_:]?\d{1,2}[A-Za-z]?[-.]\d+(?:\.\d+)*$/;
 
-/** Whether a cleaned value has the shape of something this store numbers or catalogs. */
-export function looksLikeOurNumber(value: string): boolean {
-  return MUSEUM_NUMBER.test(value) || FIELD_NUMBER.test(value) || NAME_BASED.test(value);
+/**
+ * Whether a cleaned value has the shape of something this store numbers or catalogs. `prefixes` are the museum
+ * catalog prefixes (museum_catalog_prefix, WSDA_): a known prefix followed by a number is kept however it was
+ * typed, with a space, a hyphen, an underscore or nothing between them, so a volunteer's `WSDA 2303966` is kept and
+ * listed as matching no specimen, where they can correct it. It is kept as written and never turned into a match.
+ */
+export function looksLikeOurNumber(value: string, prefixes: readonly string[] = []): boolean {
+  if (MUSEUM_NUMBER.test(value) || FIELD_NUMBER.test(value) || NAME_BASED.test(value)) return true;
+  return prefixes.some((prefix) => {
+    const letters = prefix.replace(/_+$/, "");
+    return letters !== "" && value.length > letters.length && value.slice(0, letters.length).toUpperCase() === letters.toUpperCase() && /^[\s_-]*\d+$/.test(value.slice(letters.length));
+  });
 }
 
 export interface SyncSpecimenFieldOptions {
@@ -116,6 +125,7 @@ async function syncField(
   // values are kept. A shared field holds other collections' numbers and
   // free text, so only values shaped like ours are.
   const keepAll = field.atlasCode !== null;
+  const prefixes = ((await (await conn.run(`SELECT prefix FROM museum_catalog_prefix`)).getRows()) as [string][]).map((r) => r[0]);
 
   await conn.run("BEGIN TRANSACTION");
   try {
@@ -179,7 +189,7 @@ async function syncField(
               `iNaturalist did not filter on the field we asked for; aborting the run`,
           );
         }
-        if (!keepAll && !values.some(looksLikeOurNumber)) continue;
+        if (!keepAll && !values.some((v) => looksLikeOurNumber(v, prefixes))) continue;
         kept += 1;
         if (await recordObservation(conn, syncRunId, obs)) newLoads += 1;
         else unchanged += 1;
