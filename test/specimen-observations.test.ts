@@ -233,12 +233,10 @@ describe("the fetch", () => {
     await expect(run(CATALOG, [[]])).rejects.toThrow(/may have been renamed/);
   });
 
-  test("refuses a run that kept fewer than half of what the previous run kept", async () => {
+  test("a field that shrinks a lot still completes, so a real shrinkage never leaves it refused every night", async () => {
     await run(WABA, [[1, 2, 3, 4].map((n) => photoObs(n, WABA, `2600000${n}`))]);
-    await expect(run(WABA, [[photoObs(1, WABA, "26000001")]])).rejects.toThrow(/previous run kept 4/);
-    // Half is enough.
-    await run(WABA, [[photoObs(1, WABA, "26000001"), photoObs(2, WABA, "26000002")]]);
-    expect(await rows(conn, `SELECT count(*) FROM specimen_observation`)).toEqual([[2n]]);
+    await run(WABA, [[photoObs(1, WABA, "26000001")]]);
+    expect(await rows(conn, `SELECT inat_id FROM specimen_observation`)).toEqual([[1n]]);
   });
 
   test("a field's value is read from the load its own run recorded, not a later one another field's run stored", async () => {

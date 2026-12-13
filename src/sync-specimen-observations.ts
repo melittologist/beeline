@@ -198,22 +198,14 @@ async function syncField(
     // iNaturalist answers a filter on a field name it does not know with no
     // observations at all, so a renamed field looks like a field everyone
     // removed. Completing such a run would delete every earlier sighting and
-    // so every link. Refuse a run that returned nothing, or kept fewer than
-    // half as many as the previous completed run of this field.
-    const [[previous]] = (await (
-      await conn.run(
-        `SELECT count(*) FROM specimen_observation_seen
-         WHERE sync_run_id = (SELECT entity_id FROM sync_run
-                              WHERE source = $1 AND completed_at IS NOT NULL AND entity_id <> $2
-                              ORDER BY started_at DESC, entity_id DESC LIMIT 1)`,
-        [source, syncRunId],
-      )
-    ).getRows()) as [[bigint | number]];
-    const before = Number(previous);
-    if (fetched === 0 || kept * 2 < before) {
+    // so every link. Refuse a run that returned nothing. Not a comparison with
+    // the previous run's count: a refused run leaves that count as the one to
+    // beat, so a field that genuinely shrank would be refused every night
+    // after, and a renamed field returns nothing at all anyway.
+    if (fetched === 0) {
       throw new Error(
-        `${field.fieldName} (field ${field.fieldId}) returned ${fetched} observations and kept ${kept}, ` +
-          `where its previous run kept ${before} — the field may have been renamed; refusing to complete the run`,
+        `${field.fieldName} (field ${field.fieldId}) returned no observations — ` +
+          `the field may have been renamed; refusing to complete the run`,
       );
     }
 
