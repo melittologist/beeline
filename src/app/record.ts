@@ -1,5 +1,6 @@
 import { loadSampleAdditional, specimenTotal, type SampleAdditionalRecord } from "./additional-specimens.js";
 import { sql, type Kysely } from "kysely";
+import { isViaOsac } from "../fetch-gbif.js";
 import type { DeterminedOnPrecision,
   PrintRunState,
   Database,
@@ -381,7 +382,16 @@ export interface SpecimenDetail {
   catalog_number: string | null;
   /** The Ecdysis record the number was read from, which the page links to; null where Ecdysis gave none. */
   ecdysis_record_id: string | null;
+  /** The records GBIF holds for the specimen (specimen_gbif_occurrence, beeline-t1ua); empty where it holds none we know of. */
+  gbif: SpecimenGbifRecord[];
   sample: SampleDetail;
+}
+
+/** A record GBIF holds for a specimen, with whether it reaches Beeline through OSAC's dataset (Oregon's). */
+export interface SpecimenGbifRecord {
+  gbif_id: number;
+  dataset_key: string;
+  via_osac: boolean;
 }
 
 /** A row of the sample page's specimen list: its number and its conclusion. */
@@ -847,6 +857,10 @@ export async function loadSpecimen(
     remarks_on: row.remarks_on,
     catalog_number: row.catalog_number,
     ecdysis_record_id: row.ecdysis_record_id,
+    gbif: (
+      await sql<{ gbif_id: bigint | number; dataset_key: string }>`
+        SELECT gbif_id, dataset_key FROM specimen_gbif_occurrence WHERE specimen_id = ${specimenId} ORDER BY gbif_id`.execute(db)
+    ).rows.map((g) => ({ gbif_id: Number(g.gbif_id), dataset_key: g.dataset_key, via_osac: isViaOsac(g.dataset_key) })),
     sample: await hydrate(db, row),
   };
 }
