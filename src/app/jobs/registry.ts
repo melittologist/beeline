@@ -31,6 +31,8 @@ import { promoteObservations } from "../../promote-observations.js";
 import { checkObservationFields, checkObservationLocalities, checkObservationPlaces } from "../../refresh-observation-fields.js";
 import { checkSampleMethods } from "../../check-sample-methods.js";
 import { fetchObservationsById, pruneSightings, syncINat, type FetchByIdOptions } from "../../sync-inat.js";
+import { refreshSpecimenObservationMatches } from "../../refresh-specimen-observations.js";
+import { listSpecimenNumberFields, syncSpecimenField, type SyncSpecimenFieldOptions } from "../../sync-specimen-observations.js";
 import { DEFAULT_QUERY_COPY_PATH, type AppConfig } from "../config.js";
 import { deploymentPath } from "../../deployment-path.js";
 import { describeManifest, writeProgramArchives } from "../program-archives.js";
@@ -357,6 +359,94 @@ export async function refreshCitedObservations(
 }
 
 /**
+ * How long the whole fetch of specimen photos may take, whatever the requests
+ * are doing: each request has its own 60 second timeout, and nothing else
+ * bounds the step. It runs after the taxa step (NIGHTLY_TAXON_DEADLINE_MS) and
+ * the 3am backup follows. Two fields take about 18 requests, a second apart,
+ * so about 20 seconds when iNaturalist is quiet (measured 2026-12-12: 2,150
+ * observations of WABA and 1,322 of Catalog Number, 200 to a page); ten minutes
+ * leaves room for a slow night and, after the nightly's longest recorded
+ * length of 8 minutes (2026-11-04 to 2026-11-13) and the taxa step's own 8,
+ * still ends before 2:30, half an hour before the backup.
+ */
+export const NIGHTLY_SPECIMEN_PHOTOS_DEADLINE_MS = 10 * 60_000;
+
+/** Whether an error is the deadline's own stop (its abort reason), not some other failure that came near it. */
+function isDeadlineStop(err: unknown, deadline: AbortSignal): boolean {
+  return deadline.aborted && (err === deadline.reason || (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")));
+}
+
+/**
+ * The iNaturalist observations that carry a specimen's number, one full fetch
+ * for each field in specimen_number_field (beeline-l58q). Each field is a run
+ * and a transaction of its own, so one field's failure leaves the other's
+ * fetched, and what an earlier night stored stays.
+ *
+ * NEVER FAILS THE RUN, for refreshPlaces's reason: a photo linked one more
+ * night late is no harm, and a skipped promotion is. A shutdown is rethrown.
+ * A stop at the deadline is not a failure. A run whose fetch had not finished
+ * when the deadline came is rolled back and keeps the field's earlier
+ * sightings, and tomorrow's run does it again; a run that had fetched every
+ * page is complete and commits, whatever the clock says by then.
+ */
+export async function refreshSpecimenObservations(
+  conn: JobContext["conn"],
+  opts: SyncSpecimenFieldOptions & Tolerant & {
+    deadlineMs?: number;
+    /** Tests only: a deadline they trip themselves, so the outcome does not depend on how fast the machine is. */
+    deadline?: AbortSignal;
+  } = {},
+): Promise<string> {
+  const deadlineMs = opts.deadlineMs ?? NIGHTLY_SPECIMEN_PHOTOS_DEADLINE_MS;
+  const deadline = opts.deadline ?? AbortSignal.timeout(deadlineMs);
+  const signal = opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline;
+  const parts: string[] = [];
+  try {
+    for (const field of await listSpecimenNumberFields(conn)) {
+      try {
+        const r = await syncSpecimenField(conn, field, { ...opts, signal });
+        parts.push(`${field.fieldName}: ${r.kept} of ${r.fetched} observations kept (${r.newLoads} new)`);
+      } catch (err) {
+        // A shutdown, not the deadline, is the caller's to see.
+        opts.signal?.throwIfAborted();
+        // Classified by this field's own error, not by whether the timer has
+        // fired since: an HTTP error from iNaturalist is a failure even when
+        // the deadline expired while the run rolled back. The deadline stops
+        // the fetch by aborting its request or its check between pages, and
+        // either way the error is the deadline's own reason.
+        if (isDeadlineStop(err, deadline)) {
+          parts.push(`${field.fieldName}: stopped at the ${Math.round(deadlineMs / 60_000)} minute limit; its earlier sightings stay`);
+          break;
+        }
+        opts.onFailure?.();
+        parts.push(`${field.fieldName}: not read (${(err as Error).message})`);
+        // No more fields once the time is up; the next night does them.
+        if (deadline.aborted) break;
+      }
+    }
+  } catch (err) {
+    opts.signal?.throwIfAborted();
+    opts.onFailure?.();
+    parts.push(`specimen photos not read (${(err as Error).message})`);
+  }
+  // Match whatever is stored, once more, after promotion, whether or not the
+  // fetches above got anywhere. A change made in the app during the day waits
+  // for this, and so does a catalog number: the Ecdysis fetch that writes them
+  // runs at 3am, after this job, so it reaches the links the next night
+  // (schema/061).
+  try {
+    opts.signal?.throwIfAborted();
+    const m = await refreshSpecimenObservationMatches(conn, { transaction: true });
+    parts.push(`${m.links} linked, ${m.unlinkedObservations} not`);
+  } catch (err) {
+    opts.signal?.throwIfAborted();
+    opts.onFailure?.();
+    parts.push(`photos not matched (${(err as Error).message})`);
+  }
+  return `specimen photos on iNaturalist, ${parts.join("; ")}`;
+}
+
+/**
  * How many DEM tiles one run may download. The sandbox's 123 tiles average
  * 14 MB, so this is about 350 MB, and fetching 83 of them by hand on
  * 2026-10-16 took a few minutes; a store that suddenly gains a continent's
@@ -533,6 +623,8 @@ export async function pipelineTail(
   samplePaths: SampleLogPaths,
   sampleOverlayPath?: string,
   tiles: FetchTilesOptions & { demDir?: string; gazetteerPath?: string } = {},
+  /** The token the sync read iNaturalist with. Without one the specimen photos are not fetched. */
+  inatToken?: string,
 ): Promise<string> {
   // After the runs, so the sightings each just wrote are the ones kept. It is
   // housekeeping the next night repeats, so a failure is reported and the run
@@ -655,6 +747,17 @@ export async function pipelineTail(
   // does not stop the cache filling and the cache cannot make the check
   // late; never fails the run (refreshInatTaxa).
   parts.push(await tolerantStep(ctx, "fetch taxa", (onFailure) => refreshInatTaxa(ctx.conn, { signal: ctx.signal, onFailure })));
+  // The photos volunteers post of pinned specimens (beeline-l58q). After the
+  // store's own steps, since nothing in promotion reads them; never fails the
+  // run. Only with the sync's token: the jobs pass theirs, and a caller with
+  // none (a test) must not reach iNaturalist.
+  if (inatToken !== undefined) {
+    parts.push(
+      await tolerantStep(ctx, "fetch specimen photos", (onFailure) =>
+        refreshSpecimenObservations(ctx.conn, { token: inatToken, signal: ctx.signal, onFailure }),
+      ),
+    );
+  }
   // The same for the methods, which promotion does not refresh and so stay last: every writer of a sample's method as written
   // writes its method with it, and a row the view names is one that did not
   // (beeline-ni5m.15). Counted, never named.
@@ -847,7 +950,7 @@ export function buildJobs(
             refreshCitedObservations(ctx.conn, { token, signal: ctx.signal, onFailure }),
           ),
         );
-        return pipelineTail(ctx, parts, config.personChangesPath, samplePaths, config.sampleOverlayPath);
+        return pipelineTail(ctx, parts, config.personChangesPath, samplePaths, config.sampleOverlayPath, undefined, token);
       },
     },
     {
@@ -907,7 +1010,7 @@ export function buildJobs(
           const r = await ctx.step(`sweep ${projectId}`, () => syncINat(ctx.conn, { projectId, d1, token, signal: ctx.signal }));
           parts.push(`project ${projectId} (full sweep since ${d1}): ${r.fetched} fetched, ${r.newLoads} new`);
         }
-        return pipelineTail(ctx, parts, config.personChangesPath, samplePaths, config.sampleOverlayPath);
+        return pipelineTail(ctx, parts, config.personChangesPath, samplePaths, config.sampleOverlayPath, undefined, token);
       },
     },
     {

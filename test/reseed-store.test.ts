@@ -44,11 +44,16 @@ beforeAll(async () => {
     `INSERT INTO sync_run (entity_id, source, authenticated, updated_since, completed_at)
      VALUES (${SOURCE_SYNC_RUN_ID}, '18521', true, NULL, now())`,
   );
+  // A run that fetched photos of pinned specimens (schema/061): its loads and
+  // sightings are not carried, so neither is the run.
+  await seed.run(
+    `INSERT INTO sync_run (source, authenticated, completed_at) VALUES ('specimen-field:18116', true, now())`,
+  );
   await seed.run(
     `INSERT INTO observation_load (inat_id, sync_run_id, content, content_hash)
-     SELECT 991, entity_id, '{}', 'hash' FROM sync_run`,
+     SELECT 991, entity_id, '{}', 'hash' FROM sync_run WHERE source = '18521'`,
   );
-  await seed.run(`INSERT INTO observation_seen (sync_run_id, inat_id) SELECT entity_id, 991 FROM sync_run`);
+  await seed.run(`INSERT INTO observation_seen (sync_run_id, inat_id) SELECT entity_id, 991 FROM sync_run WHERE source = '18521'`);
   await seed.run(
     `INSERT INTO job_run (job_name, outcome, detail) VALUES ('nightly-pipeline', 'succeeded', 'ok')`,
   );
@@ -327,6 +332,11 @@ describe("reseeding a store that cannot be blown away", () => {
        JOIN observation_seen seen ON seen.sync_run_id = s.entity_id`,
     );
     expect(joined).toEqual([["18521", 991n, 991n]]);
+  });
+
+  test("a run that fetched photos of pinned specimens is not carried, since its loads are not", async () => {
+    expect(await rows(conn, `SELECT count(*) FROM sync_run WHERE source LIKE 'specimen-field:%'`)).toEqual([[0n]]);
+    expect(await rows(conn, `SELECT count(*) FROM specimen_observation_load`)).toEqual([[0n]]);
   });
 
   test("carried rows take fresh ids, so reseeding does not ratchet the floor", async () => {
