@@ -1147,7 +1147,9 @@ code.secret { user-select: all; overflow-wrap: anywhere; }
 
 /* The specimen page's picture of its label: the real label is 0.666 in
    wide, shown large, white with a thin border like a label on a desk. */
-.label-figure { margin: var(--space-3) 0; }
+/* Floats right of the intro; the run table starts below it, at full width. */
+.label-figure { float: right; max-width: 100%; margin: 0 0 var(--space-3) var(--space-4); }
+.label-figure ~ .table-scroll { clear: both; }
 .label-figure .label-image {
   display: block;
   width: 400px;
