@@ -347,38 +347,18 @@ export async function recordDeterminations(trx: Transaction<Database>, lines: re
   const now = await recordOf(trx, lines.map((l) => l.specimenId));
   if (lines.some((l) => (now.get(l.specimenId) ?? null) !== l.standingId)) return false;
   for (const l of lines) {
-    const made = await trx
-      .insertInto("determination")
-      .values({
-        specimen_id: l.specimenId,
-        animal_id: l.animalId,
-        qualifier: l.qualifier as never,
-        verbatim_identification: l.verbatim,
-        sex: l.sex,
-        caste: l.caste,
-        determiner_id: l.determinerId,
-        determiner_name: l.determinerName,
-        is_expert: l.isExpert,
-        channel: "worksheet_import",
-        determined_on: l.determinedOn,
-        determined_on_precision: l.precision,
-        recorded_at: rec.now.toISOString(),
-        notes: null,
-      })
-      .returning("entity_id")
-      .executeTakeFirstOrThrow();
-    await trx
-      .insertInto("worksheet_determination")
-      .values({
-        determination_id: made.entity_id,
-        file_id: provenanceId(rec.uploadId),
-        file_name: rec.fileName,
-        file_modified_at: rec.uploadedAt,
-        sheet: rec.sheet,
-        row_number: l.row,
-        loaded_at: rec.now.toISOString(),
-      })
-      .execute();
+    // Typed in the SQL: the driver cannot bind a bare null.
+    const made = await sql<{ id: number }>`
+      INSERT INTO determination (specimen_id, animal_id, qualifier, verbatim_identification, sex, caste, determiner_id, determiner_name,
+                                 is_expert, channel, determined_on, determined_on_precision, recorded_at)
+      VALUES (${l.specimenId}, ${l.animalId}, CAST(${l.qualifier} AS TEXT), ${l.verbatim}, CAST(${l.sex} AS TEXT), CAST(${l.caste} AS TEXT),
+              CAST(${l.determinerId} AS INTEGER), CAST(${l.determinerName} AS TEXT), ${l.isExpert}, 'worksheet_import',
+              CAST(${l.determinedOn} AS DATE), CAST(${l.precision} AS TEXT), CAST(${rec.now.toISOString()} AS TIMESTAMPTZ))
+      RETURNING entity_id AS id`.execute(trx);
+    await sql`
+      INSERT INTO worksheet_determination (determination_id, file_id, file_name, file_modified_at, sheet, row_number, loaded_at)
+      VALUES (${Number(made.rows[0]!.id)}, ${provenanceId(rec.uploadId)}, ${rec.fileName}, CAST(${rec.uploadedAt.toISOString()} AS TIMESTAMPTZ), ${rec.sheet},
+              ${l.row}, CAST(${rec.now.toISOString()} AS TIMESTAMPTZ))`.execute(trx);
   }
   return true;
 }
