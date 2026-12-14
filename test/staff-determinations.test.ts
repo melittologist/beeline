@@ -87,7 +87,7 @@ describe("a staff member's determinations", () => {
     const { html, digest, href } = await preview(f, await aFile(f));
     expect(digest).not.toBeNull();
     expect(html).toContain(p.determinationsRecord(2));
-    expect(html).toContain(p.staffOnlyDeterminations.replace("'", "&#39;"));
+    expect(html).toContain(p.staffOnlyDeterminations.replaceAll("'", "&#39;"));
     expect(html).toContain("ready to record");
     // Who they will be recorded as: Dee carried over from the earlier determination, Sam from the file; neither is an expert.
     expect(html).toContain(p.determinationsBy(1, "Dee Determiner", false));
