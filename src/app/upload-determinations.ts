@@ -75,6 +75,7 @@ export interface DeterminationLine {
   caste: string | null;
   determinerId: number | null;
   determinerName: string | null;
+  /** Expert if and only if the determiner already has an expert determination in the store (Peter, 2026-12-14); never read from the file. */
   isExpert: boolean;
   determinedOn: string | null;
   precision: "month" | "year" | null;
@@ -84,18 +85,28 @@ export interface DeterminationLine {
   settled: boolean;
 }
 
+/** Who the determinations will be recorded as, with how many of each. */
+export interface DeterminerCount {
+  name: string;
+  expert: boolean;
+  count: number;
+}
+
 export interface DeterminationPlan {
   /** The comparison, with the rows that cannot be recorded moved to its held list, and the rows that say what Beeline already has dropped. */
   plan: UploadPlan;
   lines: DeterminationLine[];
   /** How many will be recorded, by the season of their sample. */
   ready: SeasonSplit;
+  /** Who they will be recorded as, so that a determiner carried over from the file's earlier determination is visible. */
+  by: DeterminerCount[];
   /** What recording would write, as a short hash: the preview's form carries it, and recording refuses a plan that changed since. */
   digest: string;
 }
 
 interface Standing {
   id: number;
+  specimenId: number;
   animalId: number;
   qualifier: string | null;
   sex: string | null;
@@ -108,21 +119,27 @@ interface Standing {
 }
 
 const CHUNK = 500;
+const SCAFFOLDING = ["kingdom", "phylum", "class"];
 const textOf = (v: CellValue | undefined): string => (v === undefined ? "" : v.kind === "text" ? v.text : v.kind === "word" ? v.word : v.kind === "moment" ? v.date : "");
 const day = (d: Date | string | null): string | null => (d === null ? null : typeof d === "string" ? d.slice(0, 10) : d.toISOString().slice(0, 10));
 
-async function standingOf(db: Kysely<Database>, ids: readonly number[]): Promise<Map<number, Standing>> {
-  const out = new Map<number, Standing>();
+/** A date as it is written to the page and the notes: as precisely as it was said. */
+export const dateText = (on: string | null, precision: "month" | "year" | null): string =>
+  on === null ? "" : precision === "year" ? on.slice(0, 4) : precision === "month" ? on.slice(0, 7) : on;
+
+async function standingOf(db: Kysely<Database>, where: "entity_id" | "specimen_id", ids: readonly number[]): Promise<Standing[]> {
+  const out: Standing[] = [];
   for (let i = 0; i < ids.length; i += CHUNK) {
     const r = await sql<{
-      id: number; animal_id: number; qualifier: string | null; sex: string | null; caste: string | null; determiner_id: number | null;
+      id: number; specimen_id: number; animal_id: number; qualifier: string | null; sex: string | null; caste: string | null; determiner_id: number | null;
       determiner_name: string | null; is_expert: boolean; determined_on: Date | string | null; precision: "month" | "year" | null;
-    }>`SELECT entity_id AS id, animal_id, qualifier, sex, caste, determiner_id, determiner_name, is_expert, determined_on,
+    }>`SELECT entity_id AS id, specimen_id, animal_id, qualifier, sex, caste, determiner_id, determiner_name, is_expert, determined_on,
               determined_on_precision AS precision
-       FROM determination WHERE entity_id IN (${sql.join(ids.slice(i, i + CHUNK))})`.execute(db);
+       FROM determination WHERE ${sql.ref(where)} IN (${sql.join(ids.slice(i, i + CHUNK))})`.execute(db);
     for (const d of r.rows) {
-      out.set(Number(d.id), {
+      out.push({
         id: Number(d.id),
+        specimenId: Number(d.specimen_id),
         animalId: Number(d.animal_id),
         qualifier: d.qualifier,
         sex: d.sex,
@@ -150,41 +167,65 @@ async function recordOf(db: Kysely<Database> | Transaction<Database>, ids: reado
 }
 
 /** The determiners' names a file gives, each to the people who could be meant: by the alias file, else by display name. */
-async function peopleNamed(db: Kysely<Database>, names: readonly string[]): Promise<Map<string, number[]>> {
+async function peopleNamed(db: Kysely<Database>, names: readonly string[]): Promise<Map<string, Array<{ id: number; name: string }>>> {
   const a = loadAliases();
-  const out = new Map<string, number[]>();
+  const out = new Map<string, Array<{ id: number; name: string }>>();
   const wanted = [...new Set(names.flatMap((n) => [n, a.determiner.get(n) ?? n]))];
-  const found = new Map<string, number[]>();
+  const found = new Map<string, Array<{ id: number; name: string }>>();
   for (let i = 0; i < wanted.length; i += CHUNK) {
     const r = await sql<{ id: number; name: string }>`
       SELECT entity_id AS id, display_name AS name FROM person WHERE display_name IN (${sql.join(wanted.slice(i, i + CHUNK))})`.execute(db);
-    for (const p of r.rows) (found.get(p.name) ?? found.set(p.name, []).get(p.name)!).push(Number(p.id));
+    for (const p of r.rows) (found.get(p.name) ?? found.set(p.name, []).get(p.name)!).push({ id: Number(p.id), name: p.name });
   }
   for (const n of names) out.set(n, found.get(a.determiner.get(n) ?? n) ?? found.get(n) ?? []);
   return out;
 }
 
+/** Every node of the tree a file's name can mean, as the volunteer's drafts read it: not the scaffolding above the bees. */
 async function nodesNamed(db: Kysely<Database>, names: readonly string[]): Promise<Map<string, Array<{ id: number; name: string }>>> {
   const out = new Map<string, Array<{ id: number; name: string }>>();
   for (let i = 0; i < names.length; i += CHUNK) {
     const r = await sql<{ id: number; name: string }>`
-      SELECT entity_id AS id, scientific_name AS name FROM animal WHERE scientific_name IN (${sql.join(names.slice(i, i + CHUNK))})`.execute(db);
+      SELECT entity_id AS id, scientific_name AS name FROM animal
+      WHERE scientific_name IN (${sql.join(names.slice(i, i + CHUNK))}) AND rank NOT IN (${sql.join(SCAFFOLDING)})`.execute(db);
     for (const n of r.rows) (out.get(n.name) ?? out.set(n.name, []).get(n.name)!).push({ id: Number(n.id), name: n.name });
   }
   return out;
 }
 
+/** The people, among these, who already have a determination marked expert. */
+async function expertsAmong(db: Kysely<Database>, ids: readonly number[]): Promise<Set<number>> {
+  const out = new Set<number>();
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const r = await sql<{ id: number }>`
+      SELECT DISTINCT determiner_id AS id FROM determination WHERE is_expert AND determiner_id IN (${sql.join(ids.slice(i, i + CHUNK))})`.execute(db);
+    for (const d of r.rows) out.add(Number(d.id));
+  }
+  return out;
+}
+
+/** The same determiner: the same person, or, where neither is one, the same name as written. */
+const sameDeterminer = (a: { determinerId: number | null; determinerName: string | null }, b: { determinerId: number | null; determinerName: string | null }) =>
+  a.determinerId === b.determinerId && (a.determinerId !== null || (a.determinerName ?? null) === (b.determinerName ?? null));
+
 export async function determinationPlan(db: Kysely<Database>, compared: UploadPlan): Promise<DeterminationPlan> {
   const mine = compared.differences.filter((d) => d.unit === "determination");
   const cellOf = (d: SpecimenDifference, column: string) => d.cells.find((c) => c.column === column);
   const changed = (d: SpecimenDifference, column: string) => cellOf(d, column)?.differs === true;
-  const standing = await standingOf(db, [...new Set(mine.flatMap((d) => (d.determinationId === null ? [] : [d.determinationId])))]);
-  const record = await recordOf(db, mine.map((d) => d.specimenId));
+  const standing = new Map((await standingOf(db, "entity_id", [...new Set(mine.flatMap((d) => (d.determinationId === null ? [] : [d.determinationId])))])).map((s) => [s.id, s]));
+  const specimenIds = [...new Set(mine.map((d) => d.specimenId))];
+  // Every determination the specimens have: a row that says what any of them says records nothing.
+  const everyDetermination = new Map<number, Standing[]>();
+  for (const s of await standingOf(db, "specimen_id", specimenIds)) (everyDetermination.get(s.specimenId) ?? everyDetermination.set(s.specimenId, []).get(s.specimenId)!).push(s);
+  const record = await recordOf(db, specimenIds);
   const settled = new Set<number>();
+  const started = new Map<number, string>();
   const sampleIds = [...new Set(mine.map((d) => d.sampleId))];
   for (let i = 0; i < sampleIds.length; i += CHUNK) {
     const r = await sql<{ sample_id: number }>`SELECT sample_id FROM settled_sample WHERE sample_id IN (${sql.join(sampleIds.slice(i, i + CHUNK))})`.execute(db);
     for (const s of r.rows) settled.add(Number(s.sample_id));
+    const dates = await sql<{ id: number; on: Date | string }>`SELECT entity_id AS id, date_start AS "on" FROM sample WHERE entity_id IN (${sql.join(sampleIds.slice(i, i + CHUNK))})`.execute(db);
+    for (const s of dates.rows) started.set(Number(s.id), day(s.on)!);
   }
 
   // Every name and determiner the file changed, looked up once.
@@ -226,9 +267,16 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   const wanted: number[] = [];
   for (const d of mine) {
     const was = d.determinationId === null ? undefined : standing.get(d.determinationId);
+    // The determination of record read now is the one the comparison read: otherwise the row was made against a determination that has been superseded.
+    if ((record.get(d.specimenId) ?? null) !== d.determinationId) {
+      hold(d, "determination_changed_since", "scientificName", "");
+      continue;
+    }
     const nameCell = cellOf(d, "scientificName");
+    const nameChanged = changed(d, "scientificName");
+    const byChanged = changed(d, "identifiedBy");
     let animalId: number;
-    if (was !== undefined && !changed(d, "scientificName")) animalId = was.animalId;
+    if (was !== undefined && !nameChanged) animalId = was.animalId;
     else {
       const text = textOf(nameCell?.value);
       const seen = new Map<number, string>();
@@ -245,32 +293,59 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     }
     let determinerId: number | null;
     let determinerName: string | null;
-    if (was !== undefined && !changed(d, "identifiedBy")) {
+    if (was !== undefined && !byChanged) {
       determinerId = was.determinerId;
       determinerName = was.determinerName;
+      // A new name with nobody to say who gave it: a determination needs a determiner.
+      if (nameChanged && determinerId === null && (determinerName ?? "") === "") {
+        hold(d, "determiner_unsaid", "identifiedBy", "");
+        continue;
+      }
     } else {
       const text = textOf(cellOf(d, "identifiedBy")?.value);
       const found = text === "" ? [] : (people.get(text) ?? []);
+      if (found.length > 1) {
+        hold(d, "determiner_ambiguous", "identifiedBy", text);
+        continue;
+      }
       if (found.length !== 1) {
         hold(d, "determiner_unknown", "identifiedBy", text);
         continue;
       }
-      determinerId = found[0]!;
-      determinerName = text;
+      determinerId = found[0]!.id;
+      determinerName = found[0]!.name;
     }
-    const expert = textOf(cellOf(d, "identifiedByExpert")?.value);
-    if (expert !== "true" && expert !== "false") {
-      hold(d, "expert_unsaid", "identifiedByExpert", expert);
-      continue;
+    // A column the file lacks keeps what the standing determination says; one it has, blank, says blank.
+    const keep = (column: string, now: string | null): string | null => {
+      const cell = cellOf(d, column);
+      return cell === undefined ? now : textOf(cell.value) || null;
+    };
+    const sex = keep("sex", was?.sex ?? null);
+    const qualifier = keep("identificationQualifier", was?.qualifier ?? null);
+    // With the caste column, the file's cell. Without it, the standing caste is carried over only while the bee is the same name and sex.
+    const caste = cellOf(d, "caste") !== undefined ? textOf(cellOf(d, "caste")!.value) || null : was !== undefined && !nameChanged && !changed(d, "sex") ? was.caste : null;
+    const dateCell = cellOf(d, "dateIdentified");
+    let determinedOn: string | null;
+    let precision: "month" | "year" | null;
+    if (dateCell === undefined || (!dateCell.differs && was !== undefined)) {
+      determinedOn = was?.determinedOn ?? null;
+      precision = was?.precision ?? null;
+      // The old date on a new name or a new identifier would record an identification that never happened on that day.
+      if (dateCell !== undefined && determinedOn !== null && (nameChanged || byChanged)) {
+        hold(d, "date_unsaid", "dateIdentified", determinedOn);
+        continue;
+      }
+    } else {
+      const when = dateCell.value;
+      determinedOn = when.kind === "moment" ? (when.precision === "year" ? `${when.date}-01-01` : when.precision === "month" ? `${when.date}-01` : when.date) : null;
+      precision = when.kind === "moment" && when.precision !== "day" ? when.precision : null;
+      // Compared as precisely as it was said: a month is not before the collecting that began in it.
+      const began = started.get(d.sampleId);
+      if (determinedOn !== null && began !== undefined && dateText(determinedOn, precision) < began.slice(0, dateText(determinedOn, precision).length)) {
+        hold(d, "date_before_collection", "dateIdentified", dateText(determinedOn, precision));
+        continue;
+      }
     }
-    const sex = textOf(cellOf(d, "sex")?.value) || null;
-    const qualifier = textOf(cellOf(d, "identificationQualifier")?.value) || null;
-    // A caste the file changed is taken as it is. Otherwise the standing one is carried over only while the bee is the same name and sex.
-    const casteCell = textOf(cellOf(d, "caste")?.value) || null;
-    const caste = changed(d, "caste") ? casteCell : was !== undefined && !changed(d, "scientificName") && !changed(d, "sex") ? was.caste : null;
-    const when = cellOf(d, "dateIdentified")?.value;
-    const determinedOn = when?.kind === "moment" ? (when.precision === "year" ? `${when.date}-01-01` : when.precision === "month" ? `${when.date}-01` : when.date) : null;
-    const precision = when?.kind === "moment" && when.precision !== "day" ? when.precision : null;
     const rawName = textOf(nameCell?.value);
     lines.push({
       difference: d,
@@ -283,36 +358,47 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       caste,
       determinerId,
       determinerName,
-      isExpert: expert === "true",
+      isExpert: false,
       determinedOn,
       precision,
       verbatim: rawName,
-      standingId: record.get(d.specimenId) ?? null,
+      standingId: d.determinationId,
       settled: settled.has(d.sampleId),
     });
     wanted.push(animalId);
   }
   await namesOf([...new Set(wanted)]);
   for (const l of lines) l.name = nodeNames.get(l.animalId) ?? l.verbatim;
+  // Expert, if and only if the determiner already has an expert determination (Peter, 2026-12-14).
+  const experts = await expertsAmong(db, [...new Set(lines.flatMap((l) => (l.determinerId === null ? [] : [l.determinerId])))]);
+  for (const l of lines) l.isExpert = l.determinerId !== null && experts.has(l.determinerId);
 
-  // A row that would record what the standing determination already says (a determiner written as an alias of the person Beeline names, say) is the same as Beeline has.
+  // A row that says what any determination of the specimen already says (a determiner written as an alias of the person Beeline names, say) is the same as Beeline has.
   const kept = lines.filter((l) => {
-    const was = l.difference.determinationId === null ? undefined : standing.get(l.difference.determinationId);
-    const same =
-      was !== undefined && was.animalId === l.animalId && was.qualifier === l.qualifier && was.sex === l.sex && was.caste === l.caste &&
-      was.determinerId === l.determinerId && was.isExpert === l.isExpert && was.determinedOn === l.determinedOn && was.precision === l.precision;
+    const same = (everyDetermination.get(l.specimenId) ?? []).some(
+      (e) =>
+        e.animalId === l.animalId && e.qualifier === l.qualifier && e.sex === l.sex && e.caste === l.caste && sameDeterminer(e, l) &&
+        e.isExpert === l.isExpert && e.determinedOn === l.determinedOn && e.precision === l.precision,
+    );
     if (same) dropped.add(l.difference);
     return !same;
   });
 
   const ready: SeasonSplit = { active: 0, settled: 0, unplaced: 0 };
   for (const l of kept) ready[l.settled ? "settled" : "active"]++;
+  const counted = new Map<string, DeterminerCount>();
+  for (const l of kept) {
+    const name = l.determinerName ?? "";
+    const key = `${name}\u0000${l.isExpert}`;
+    (counted.get(key) ?? counted.set(key, { name, expert: l.isExpert, count: 0 }).get(key)!).count++;
+  }
+  const by = [...counted.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const plan: UploadPlan = {
     ...compared,
     differences: compared.differences.filter((d) => !dropped.has(d)),
     held: held.sort((a, b) => a.row - b.row),
   };
-  return { plan, lines: kept, ready, digest: digestOf(kept) };
+  return { plan, lines: kept, ready, by, digest: digestOf(kept) };
 }
 
 /** A short hash of what recording would write, in the file's order. */
@@ -363,14 +449,23 @@ export async function recordDeterminations(trx: Transaction<Database>, lines: re
   return true;
 }
 
-/** What each row of an applied upload became: the name and determiner recorded, by the row's number in the file. */
-export async function recordedRows(db: Kysely<Database>, uploadId: number): Promise<Map<number, { name: string; by: string | null }>> {
-  const r = await sql<{ row_number: number; name: string; by: string | null }>`
-    SELECT w.row_number, a.scientific_name AS name, coalesce(p.display_name, d.determiner_name) AS by
+/** What each row of an applied upload became: the name and determiner recorded, whether expert, the date, and the sample's season, by the row's number in the file. */
+export interface RecordedRow {
+  name: string;
+  by: string | null;
+  expert: boolean;
+  date: string;
+  settled: boolean;
+}
+export async function recordedRows(db: Kysely<Database>, uploadId: number): Promise<Map<number, RecordedRow>> {
+  const r = await sql<{ row_number: number; name: string; by: string | null; expert: boolean; on: Date | string | null; precision: "month" | "year" | null; settled: boolean }>`
+    SELECT w.row_number, a.scientific_name AS name, coalesce(p.display_name, d.determiner_name) AS by, d.is_expert AS expert,
+           d.determined_on AS "on", d.determined_on_precision AS precision,
+           EXISTS (SELECT 1 FROM specimen s JOIN settled_sample ss ON ss.sample_id = s.sample_id WHERE s.entity_id = d.specimen_id) AS settled
     FROM worksheet_determination w
     JOIN determination d ON d.entity_id = w.determination_id
     JOIN animal a ON a.entity_id = d.animal_id
     LEFT JOIN person p ON p.entity_id = d.determiner_id
     WHERE w.file_id = ${provenanceId(uploadId)}`.execute(db);
-  return new Map(r.rows.map((x) => [Number(x.row_number), { name: x.name, by: x.by }]));
+  return new Map(r.rows.map((x) => [Number(x.row_number), { name: x.name, by: x.by, expert: x.expert === true, date: dateText(day(x.on), x.precision), settled: x.settled === true }]));
 }

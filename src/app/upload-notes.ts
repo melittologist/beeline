@@ -8,7 +8,7 @@ import { SAMPLES_UNITS, countRows, isHeld, type SampleRowResult, type SamplesCou
 import { specimenWorkbook, type Audience } from "./specimen-workbook.js";
 import type { OtherProgram } from "./upload-atlases.js";
 import type { DraftPlan } from "./upload-drafts.js";
-import type { DeterminationLine } from "./upload-determinations.js";
+import { dateText, type DeterminationLine, type RecordedRow } from "./upload-determinations.js";
 import { NOTE_COLUMN, type HeldItem, type ParsedUpload, type SeasonSplit, type UploadPlan } from "./upload-plan.js";
 import { writeXlsx, type XlsxWriterOptions } from "./xlsx.js";
 import { annotateWorkbook } from "./xlsx-annotate.js";
@@ -48,8 +48,9 @@ export interface StaffSummary {
   otherPrograms: OtherProgram[];
   /** Determinations that applying would record, by the season of their sample, before the file is applied. */
   ready: SeasonSplit;
-  /** Determinations recorded from this file, once it was applied. */
+  /** Determinations recorded from this file, once it was applied, by the season of their sample. */
   recorded: number;
+  recordedSplit: SeasonSplit;
 }
 
 /** A new row that looks like an existing sample, which waits for its tick. */
@@ -152,8 +153,8 @@ function reasonsOf(m: Messages, items: readonly HeldItem[]): string {
         ? n.columnMissing(h.detail)
         : h.reason === "determiner_unknown"
           ? n.determinerUnknown(h.detail)
-          : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous"
-            ? n.reason[h.reason]!.replace("{name}", h.detail)
+          : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous" || h.reason === "determiner_ambiguous" || h.reason === "date_before_collection"
+            ? n.reason[h.reason]!.replace("{name}", () => h.detail)
             : (n.reason[h.reason] ?? h.reason),
     );
   }
@@ -202,7 +203,7 @@ export function staffNotes(
   m: Messages,
   upload: ParsedUpload,
   plan: UploadPlan,
-  determinations: { ready: readonly DeterminationLine[]; split: SeasonSplit; recorded: ReadonlyMap<number, { name: string; by: string | null }>; applied: boolean } | null = null,
+  determinations: { ready: readonly DeterminationLine[]; split: SeasonSplit; recorded: ReadonlyMap<number, RecordedRow>; applied: boolean } | null = null,
 ): Noted<StaffSummary> {
   const n = m.uploads.notes;
   const ready = new Map((determinations?.ready ?? []).map((l) => [l.row, l]));
@@ -222,9 +223,13 @@ export function staffNotes(
     same: 0,
     grey: 0,
     otherPrograms: plan.otherPrograms ?? [],
-    ready: determinations?.split ?? { active: 0, settled: 0, unplaced: 0 },
+    // Once applied, nothing is ready: what was recorded is counted apart, and a row that was not is not ready either.
+    ready: determinations === null || determinations.applied ? { active: 0, settled: 0, unplaced: 0 } : determinations.split,
     recorded: determinations?.recorded.size ?? 0,
+    recordedSplit: { active: 0, settled: 0, unplaced: 0 },
   };
+  for (const r of determinations?.recorded.values() ?? []) summary.recordedSplit[r.settled ? "settled" : "active"]++;
+  const applied = determinations?.applied === true;
   const notes = new Map<number, string>();
   for (const { row } of upload.rows) {
     const parts: string[] = [];
@@ -232,14 +237,21 @@ export function staffNotes(
     const changed = differs.get(row);
     const ignored = notRead.get(row);
     const did = determinations?.recorded.get(row);
-    if (did !== undefined) parts.push(n.recorded(did.name, by(did.by)));
-    if (wrong !== undefined) parts.push(determinations?.applied === true ? n.notRecorded(reasonsOf(m, wrong)) : n.cantUse(reasonsOf(m, wrong)));
+    if (did !== undefined) parts.push(n.recorded(did.name, n.detail(by(did.by), did.expert, did.date)));
+    // "Not recorded" is for a determination that was not recorded; anything else wrong with the row is only unusable.
+    if (wrong !== undefined) {
+      const ofDetermination = applied && did === undefined ? wrong.filter((h) => h.unit === "determination") : [];
+      const rest = wrong.filter((h) => !ofDetermination.includes(h));
+      if (ofDetermination.length > 0) parts.push(n.notRecorded(reasonsOf(m, ofDetermination)));
+      if (rest.length > 0) parts.push(n.cantUse(reasonsOf(m, rest)));
+    }
     const willRecord = ready.get(row);
-    if (willRecord !== undefined) parts.push(n.willRecord(willRecord.name, by(willRecord.determinerName)));
+    // After applying, a row that was ready but is not among those recorded was not recorded: it is never said to be waiting.
+    if (willRecord !== undefined && (!applied || did === undefined)) parts.push(applied ? n.notRecordedNow : n.willRecord(willRecord.name, n.detail(by(willRecord.determinerName), willRecord.isExpert, dateText(willRecord.determinedOn, willRecord.precision))));
     if (changed !== undefined) parts.push(n.differs(changed.join("; ")));
     if (ignored !== undefined) parts.push(n.notRead(cellsText(m, ignored)));
     if (did !== undefined) summary.same++;
-    else if (wrong !== undefined) summary.cantUse++;
+    else if (wrong !== undefined || (applied && willRecord !== undefined)) summary.cantUse++;
     else if (changed !== undefined) summary.differ++;
     else if (ignored !== undefined) summary.grey++;
     else summary.same++;

@@ -100,8 +100,12 @@ export interface DeterminationsPreview {
   canApply: boolean;
   /** How many will be recorded. */
   ready: number;
-  /** When the determinations were recorded, by whom and how many, once they were. */
-  applied: { at: Date; by: string; count: number } | null;
+  /** Who they will be recorded as, with how many each. */
+  by: Array<{ name: string; expert: boolean; count: number }>;
+  /** When the determinations were recorded, by whom, how many and in which seasons, once they were. */
+  applied: { at: Date; by: string; count: number; split: SeasonSplit } | null;
+  /** Recording was asked for while something else was writing, so nothing was recorded and trying again will do. */
+  busy: boolean;
   /** Recording was asked for, but something had changed since the page was shown, so this is how things stand now. */
   changedSince: boolean;
 }
@@ -238,9 +242,10 @@ export function UploadPreview({
       )}
       {volunteer !== null && volunteer.changedSince && <Callout tone="warning">{p.changedSince}</Callout>}
       {determinations?.applied != null && (
-        <Callout tone="success">{p.determinationsRecorded(determinations.applied.count, m.format.dateTime(determinations.applied.at), determinations.applied.by)}</Callout>
+        <Callout tone="success">{p.determinationsRecorded(determinations.applied.count, split(determinations.applied.split), m.format.dateTime(determinations.applied.at), determinations.applied.by)}</Callout>
       )}
       {determinations !== null && determinations.changedSince && <Callout tone="warning">{p.determinationsChanged}</Callout>}
+      {determinations !== null && determinations.busy && <Callout tone="warning">{p.determinationsConflict}</Callout>}
       {staffSummary !== null && <Callout>{p.staffOnlyDeterminations}</Callout>}
       {staffSummary !== null && staffSummary.otherPrograms.length > 0 && (
         <>
@@ -390,6 +395,12 @@ export function UploadPreview({
         )}
         {determinations !== null && determinations.canApply && (
           <form method="post" action={`${uploadHref(upload.entity_id)}/apply-determinations`}>
+            <p>{p.determinationsByHeading}</p>
+            <ul>
+              {determinations.by.map((b) => (
+                <li>{p.determinationsBy(b.count, b.name, b.expert)}</li>
+              ))}
+            </ul>
             <input type="hidden" name="digest" value={determinations.digest} />
             <Button>{p.determinationsRecord(determinations.ready)}</Button>
           </form>

@@ -106,7 +106,6 @@ function aboutRows(m: Messages, audience: Audience): Rows {
   const takes = (column: string): string => {
     if (column === "scientificName") return audience === "staff" ? a.scientificName : v.scientificName;
     if (column === "identifiedBy") return a.identifiedBy;
-    if (column === "identifiedByExpert") return a.identifiedByExpert;
     if (column === "occurrenceRemarks") return a.occurrenceRemarks;
     if (column === "caste" && audience === "volunteer") return v.caste;
     const words = vocabularies[column];

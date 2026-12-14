@@ -111,7 +111,7 @@ import {
   type ParsedUpload,
 } from "./upload-plan.js";
 import { draftPlan, draftState, fileSpecimenIds, type DraftWho } from "./upload-drafts.js";
-import { determinationPlan, recordDeterminations, recordedRows } from "./upload-determinations.js";
+import { determinationPlan, recordDeterminations, recordedRows, type RecordedRow } from "./upload-determinations.js";
 import { notesFile, samplesClaimedSummary, samplesNotes, staffNotes, volunteerNotes } from "./upload-notes.js";
 import { canAnnotate } from "./xlsx-annotate.js";
 import { ownIdentifications, ownVersion, withOwnIdentification } from "./own-identification.js";
@@ -3218,7 +3218,7 @@ export function createApp({
       // Staff's determinations become new determinations (beeline-kgyd.14); someone no longer staff is only shown the comparison.
       if (!c.get("admin")) return { kind: "staff" as const, plan: compared, dets: null, noted: staffNotes(m, kept.upload, compared) };
       const dets = await determinationPlan(db, compared);
-      const recorded = row.applied_at === null ? new Map<number, { name: string; by: string | null }>() : await recordedRows(db, row.entity_id);
+      const recorded = row.applied_at === null ? new Map<number, RecordedRow>() : await recordedRows(db, row.entity_id);
       const noted = staffNotes(m, kept.upload, dets.plan, { ready: dets.lines, split: dets.ready, recorded, applied: row.applied_at !== null });
       return { kind: "staff" as const, plan: dets.plan, dets, noted };
     }
@@ -3233,7 +3233,7 @@ export function createApp({
     kept: { upload: ParsedUpload; bytes: Uint8Array },
     outcome: UploadOutcome,
     changedSince = false,
-    samplesNotice: "changed" | "nothing_ticked" | "confirm_elsewhere" | null = null,
+    samplesNotice: "changed" | "nothing_ticked" | "confirm_elsewhere" | "conflict" | null = null,
   ) => {
     const m = c.get("m");
     const { sha256: _kept, uploaded_by: _by, applied_at, draft_count, stopped_row, ...shown } = row;
@@ -3256,8 +3256,10 @@ export function createApp({
             digest: outcome.dets.digest,
             canApply: c.get("admin") && row.uploaded_by === c.get("session").personId && applied_at === null && outcome.dets.lines.length > 0,
             ready: outcome.dets.lines.length,
-            applied: applied_at === null ? null : { at: applied_at, by: row.uploader, count: draft_count ?? 0 },
+            by: outcome.dets.by,
+            applied: applied_at === null ? null : { at: applied_at, by: row.uploader, count: draft_count ?? 0, split: outcome.noted.summary.recordedSplit },
             changedSince,
+            busy: samplesNotice === "conflict",
           };
     // The staff member who uploaded a samples file applies it, unless viewing as somebody else.
     const samples =
@@ -3274,7 +3276,7 @@ export function createApp({
                 return k.newReady.active + k.newReady.settled + k.newReady.unplaced + k.newHeld.active + k.newHeld.settled + k.newHeld.unplaced > 0 || (() => { const x = outcome.noted.summary.changes?.samples; return x !== undefined && x.active + x.settled + x.unplaced > 0; })();
               })(),
             applied: applied_at === null ? null : { at: applied_at, by: row.uploader },
-            notice: samplesNotice,
+            notice: samplesNotice === "conflict" ? null : samplesNotice,
             stoppedRow: stopped_row,
             canRetry: c.get("admin") && stopped_row !== null,
             stoppedNote: stopped_row === null ? null : (outcome.outcomes.find((o) => o.outcome === "pending" && o.detail !== null)?.detail ?? null),
@@ -3407,6 +3409,7 @@ export function createApp({
     const refused = uploadsGate(c);
     if (refused !== null) return refused;
     const m = c.get("m");
+    if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
     const row = await visibleUpload(c, Number(c.req.param("id")));
     if (row === null || !c.get("admin") || row.uploaded_by !== c.get("session").personId || !(await isStaff(row.uploaded_by))) {
       return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
@@ -3416,26 +3419,33 @@ export function createApp({
     const kept = await readKept(c, row, layoutFor(true));
     if (kept.problem !== undefined) return kept.problem;
     if (!kept.staffFile || kept.upload.layout.kind !== "specimens") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
+    const applied = async () => (await db.selectFrom("upload_applied").select("upload_id").where("upload_id", "=", row.entity_id).executeTakeFirst()) !== undefined;
+    // A second submission whose page was worked out after the first recorded sees the recorded rows as the same as Beeline has: it is told what was recorded.
+    const stale = async () => ((await applied()) ? c.redirect(uploadHref(row.entity_id), 303) : previewPage(c, row, kept, await uploadOutcome(c, row, kept), true));
     const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by });
     const dets = await determinationPlan(db, compared);
-    const stale = async () => previewPage(c, row, kept, await uploadOutcome(c, row, kept), true);
     if (dets.digest !== asked || dets.lines.length === 0) return stale();
-    const now = new Date();
+    // One turn at a time, the turn that saves a volunteer's drafts (src/app/determine.ts): two recordings cannot both write.
     let recorded = false;
     try {
-      recorded = await db.transaction().execute(async (trx) => {
-        await trx.insertInto("upload_applied").values({ upload_id: row.entity_id, applied_by: row.uploaded_by, applied_at: now.toISOString(), draft_count: dets.lines.length }).execute();
-        const done = await recordDeterminations(trx, dets.lines, { uploadId: row.entity_id, fileName: row.file_name, uploadedAt: new Date(row.uploaded_at), sheet: kept.upload.sheetName, now });
-        // Throwing rolls back the row saying the upload was applied with the rest.
-        if (!done) throw new StalePlan();
-        return true;
+      recorded = await inDraftTurn(async () => {
+        if (await applied()) return true;
+        const now = new Date();
+        return db.transaction().execute(async (trx) => {
+          await trx.insertInto("upload_applied").values({ upload_id: row.entity_id, applied_by: row.uploaded_by, applied_at: now.toISOString(), draft_count: dets.lines.length }).execute();
+          const done = await recordDeterminations(trx, dets.lines, { uploadId: row.entity_id, fileName: row.file_name, uploadedAt: new Date(row.uploaded_at), sheet: kept.upload.sheetName, now });
+          // Throwing rolls back the row saying the upload was applied with the rest.
+          if (!done) throw new StalePlan();
+          return true;
+        });
       });
     } catch (err) {
-      if (!(err instanceof StalePlan)) {
-        // A second submission got there first: the key on the upload's row refused this one.
-        if ((await db.selectFrom("upload_applied").select("upload_id").where("upload_id", "=", row.entity_id).executeTakeFirst()) !== undefined) return c.redirect(uploadHref(row.entity_id), 303);
-        throw err;
-      }
+      if (err instanceof StalePlan) return stale();
+      // A second submission got there first: the key on the upload's row refused this one.
+      if (await applied()) return c.redirect(uploadHref(row.entity_id), 303);
+      // Lost a write to a job that was working on the same rows: nothing was recorded, and trying again will do.
+      if (isWriteConflict(err)) return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, "conflict")).text(), 409);
+      throw err;
     }
     return recorded ? c.redirect(uploadHref(row.entity_id), 303) : stale();
   });

@@ -367,6 +367,8 @@ export interface DeterminationEvent {
   notes: string | null;
   /** Whether determination_of_record picks this event out of the history. */
   of_record: boolean;
+  /** The upload of a staff member's specimens file this determination was recorded from, if it was (beeline-kgyd.14). */
+  upload_id: number | null;
 }
 
 export interface SpecimenDetail {
@@ -897,7 +899,9 @@ export async function determinationHistory(
            d.qualifier, d.verbatim_identification, d.sex, d.caste,
            coalesce(p.display_name, d.determiner_name) AS determiner,
            d.is_expert, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
-           (dor.entity_id IS NOT NULL) AS of_record
+           (dor.entity_id IS NOT NULL) AS of_record,
+           (SELECT CAST(substr(w.file_id, 8) AS INTEGER) FROM worksheet_determination w
+             WHERE w.determination_id = d.entity_id AND w.file_id LIKE 'upload:%' LIMIT 1) AS upload_id
     FROM determination d
     JOIN animal an ON an.entity_id = d.animal_id
     LEFT JOIN person p ON p.entity_id = d.determiner_id
@@ -909,6 +913,7 @@ export async function determinationHistory(
     entity_id: Number(r.entity_id),
     is_expert: Boolean(r.is_expert),
     of_record: Boolean(r.of_record),
+    upload_id: r.upload_id === null ? null : Number(r.upload_id),
   }));
 }
 

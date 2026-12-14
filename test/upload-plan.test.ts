@@ -10,7 +10,6 @@ import { DISPOSITIONS } from "../src/load-dispositions.js";
 import {
   HOLD_REASONS,
   DRAFT_HOLDS,
-  DETERMINATION_HOLDS,
   MAX_FILE_BYTES,
   MAX_ROWS,
   SPECIMENS_LAYOUT,
@@ -23,6 +22,7 @@ import {
   type UploadPlan,
 } from "../src/app/upload-plan.js";
 import { readXlsxHere } from "../src/app/xlsx-reader.js";
+import { determinationPlan } from "../src/app/upload-determinations.js";
 import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample } from "./helpers.js";
 import { bytesOf, edited, matrixOf, sharedUploadFixture, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 import { buildWorkbook, serialOf, serialOf1904, type TestCell } from "./workbook.js";
@@ -702,7 +702,6 @@ describe("what a plan carries for a later step", () => {
       { kind: "word", word: "female" },
       { kind: "text", text: "Dee Determiner" },
       { kind: "moment", date: "2025-07", precision: "month" },
-      { kind: "word", word: "true" },
       { kind: "blank" },
     ]);
     // A specimen with no determination has none to name.
@@ -920,8 +919,8 @@ describe("saying what kind of change each cell is", () => {
     expect(p.differences.map((c) => [c.unit, c.cells.map((x) => x.column), differing(c)])).toEqual([
       [
         "determination",
-        ["scientificName", "identificationQualifier", "sex", "identifiedBy", "dateIdentified", "identifiedByExpert", "caste"],
-        ["scientificName", "identificationQualifier", "sex", "identifiedBy", "dateIdentified", "identifiedByExpert", "caste"],
+        ["scientificName", "identificationQualifier", "sex", "identifiedBy", "dateIdentified", "caste"],
+        ["scientificName", "identificationQualifier", "sex", "identifiedBy", "dateIdentified", "caste"],
       ],
       ["disposition", ["disposition", "occurrenceRemarks"], ["disposition", "occurrenceRemarks"]],
     ]);
@@ -931,7 +930,7 @@ describe("saying what kind of change each cell is", () => {
       ["coordinates", ["decimalLatitude", "decimalLongitude", "coordinateUncertaintyInMeters"], ["decimalLongitude"]],
     ]);
     expect(p.notApplied.map((c) => c.column).sort()).toEqual(
-      ["associatedTaxa", "catalogNumber", "county", "hostFamily", "minimumElevationInMeters", "recordedBy", "sampleNumber", "scientificNameAuthorship", "taxonRank"].sort(),
+      ["associatedTaxa", "catalogNumber", "county", "hostFamily", "identifiedByExpert", "minimumElevationInMeters", "recordedBy", "sampleNumber", "scientificNameAuthorship", "taxonRank"].sort(),
     );
     // The row's identity is never a difference.
     for (const key of ["specimenId", "specimenVersion", "sampleVersion", "fieldNumber", "determinationId"]) {
@@ -1299,12 +1298,77 @@ describe("a row for a specimen Beeline does not have", () => {
   });
 });
 
+describe("a staff member's determinations are held for their own reasons", () => {
+  /** The determinations' plan as the app makes it, with its held reasons counted as produced. */
+  async function detPlan(f: UploadFixture, bytes: Uint8Array, between?: () => Promise<void>) {
+    const result = await planUpload(f.db, bytes, { today: DEFAULT_TODAY });
+    if (!result.ok) throw new Error(`refused: ${result.refusal}`);
+    await between?.();
+    const dets = await determinationPlan(f.db, result.plan);
+    for (const h of dets.plan.held) seen.add(h.reason);
+    return dets;
+  }
+  const reasons = (d: Awaited<ReturnType<typeof detPlan>>) => d.plan.held.map((h) => [h.row, h.reason]);
+
+  it("holds an unknown name, an unknown determiner, a stale date, a date before collecting, and a moved determination of record", async () => {
+    const f = await uploadFixture();
+    const { a1, a2, a3, b1 } = f.ids;
+    const bytes = edited(await f.file(), [
+      { id: a1, set: { scientificName: "Bombus" } },
+      { id: a2, set: { scientificName: "Not a bee" } },
+      { id: a3, set: { identifiedBy: "Nobody Known", dateIdentified: `${CURRENT_SEASON}-08` } },
+      { id: b1, set: { dateIdentified: "1999-01-01" } },
+    ]);
+    const dets = await detPlan(f, bytes, () =>
+      f.conn.run(
+        `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_name, verbatim_identification)
+         SELECT ${b1}, entity_id, true, 'ecdysis_import', 'Late Expert', 'Bombus' FROM animal WHERE scientific_name = 'Bombus'`,
+      ).then(() => undefined),
+    );
+    expect(reasons(dets)).toEqual([[2, "date_unsaid"], [3, "staff_name_unknown"], [4, "determiner_unknown"], [5, "determination_changed_since"]]);
+  });
+
+  it("holds a date before the specimen was collected", async () => {
+    const f = await uploadFixture();
+    const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a1, set: { dateIdentified: `${CURRENT_SEASON}-05-01` } }]));
+    expect(reasons(dets)).toEqual([[2, "date_before_collection"]]);
+  });
+
+  it("holds a blank identifier under a new name, and a name two people share", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`UPDATE determination SET determiner_name = NULL WHERE specimen_id = ${f.ids.a3}`);
+    for (const name of ["Twin Name", "Twin Name"]) await f.conn.run(`INSERT INTO person (display_name, given_name, family_name) VALUES ('${name}', 'Twin', 'Name')`);
+    const dets = await detPlan(
+      f,
+      edited(await f.file(), [
+        { id: f.ids.a3, set: { scientificName: "Bombus", dateIdentified: `${CURRENT_SEASON}-08` } },
+        { id: f.ids.a1, set: { identifiedBy: "Twin Name", dateIdentified: `${CURRENT_SEASON}-08` } },
+      ]),
+    );
+    expect(reasons(dets)).toEqual([[2, "determiner_ambiguous"], [4, "determiner_unsaid"]]);
+  });
+
+  it("holds a name that is one of two nodes, as an alias and its target are", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('genus', 'Agopostemon'), ('genus', 'Agapostemon')`);
+    const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a2, set: { scientificName: "Agopostemon" } }]));
+    expect(reasons(dets)).toEqual([[3, "staff_name_ambiguous"]]);
+  });
+
+  it("does not take the kingdom, phylum or class a name matches", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('class', 'Insecta')`);
+    const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a2, set: { scientificName: "Insecta" } }]));
+    expect(reasons(dets)).toEqual([[3, "staff_name_unknown"]]);
+  });
+});
+
 describeInOrder("the reasons", () => {
   it("every reason a plan can hold for was produced by a test in this file", () => {
     // A partial run (one test by name) has not produced them all.
     if (seen.size < 10) return;
     // The drafts' own reasons are produced by test/volunteer-uploads.test.ts, which plans as a volunteer.
-    expect([...HOLD_REASONS].filter((r) => !seen.has(r) && !DRAFT_HOLDS.includes(r) && !DETERMINATION_HOLDS.includes(r))).toEqual([]);
+    expect([...HOLD_REASONS].filter((r) => !seen.has(r) && !DRAFT_HOLDS.includes(r))).toEqual([]);
   });
 });
 

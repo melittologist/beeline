@@ -542,7 +542,7 @@ describe("the upload page and the file with notes", () => {
 
   it("still reads a specimens file as before, on the same page", async () => {
     const f = await uploadFixture();
-    const { html } = await pageOf(f, edited(await f.file(), [{ id: f.ids.a1, set: { scientificName: "Bombus" } }]));
+    const { html } = await pageOf(f, edited(await f.file(), [{ id: f.ids.a1, set: { scientificName: "Bombus", dateIdentified: `${CURRENT_SEASON}-08-01` } }]));
     expect(html).toContain(esc(en.uploads.page.differ(1)));
     expect(html).toContain(esc(en.uploads.page.staffOnlyDeterminations));
     expect(html).not.toContain(esc(en.uploads.page.samplesNothingChanged));

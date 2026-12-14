@@ -32,7 +32,6 @@ export const SPECIMEN_CHOICES = {
   identificationQualifier: DETERMINATION_QUALIFIERS,
   sex: DETERMINATION_SEXES,
   caste: DETERMINATION_CASTES,
-  identifiedByExpert: ["true", "false"],
 } as const;
 
 /**
@@ -143,7 +142,11 @@ export const HOLD_REASONS = [
   "staff_name_unknown",
   "staff_name_ambiguous",
   "determiner_unknown",
-  "expert_unsaid",
+  "determiner_ambiguous",
+  "determiner_unsaid",
+  "date_unsaid",
+  "date_before_collection",
+  "determination_changed_since",
 ] as const;
 export type HoldReason = (typeof HOLD_REASONS)[number];
 /** The reasons only a volunteer's drafts hold for (src/app/upload-drafts.ts), never the comparison itself. */
@@ -159,7 +162,16 @@ export const DRAFT_HOLDS: readonly HoldReason[] = [
   "matches_another",
 ];
 /** The reasons only a staff member's determinations hold for (src/app/upload-determinations.ts), never the comparison itself. */
-export const DETERMINATION_HOLDS: readonly HoldReason[] = ["staff_name_unknown", "staff_name_ambiguous", "determiner_unknown", "expert_unsaid"];
+export const DETERMINATION_HOLDS: readonly HoldReason[] = [
+  "staff_name_unknown",
+  "staff_name_ambiguous",
+  "determiner_unknown",
+  "determiner_ambiguous",
+  "determiner_unsaid",
+  "date_unsaid",
+  "date_before_collection",
+  "determination_changed_since",
+];
 const ROW_HOLDS: readonly HoldReason[] = ["no_id", "repeated", "no_specimen", "number_disagrees"];
 
 /** What kind of change a cell is, which decides what a later slice may do with it. */
@@ -212,8 +224,8 @@ rule("decimalLongitude", "coordinates", "number");
 rule("coordinateUncertaintyInMeters", "coordinates", "number");
 rule("disposition", "disposition", "text");
 rule("occurrenceRemarks", "disposition", "text");
-// Beeline writes this as true or false; a spreadsheet may write TRUE, which is read as a word. A staff upload records it with the determination.
-rule("identifiedByExpert", "determination", "word");
+// Beeline writes this as true or false; a spreadsheet may write TRUE. Never applied.
+rule("identifiedByExpert", "not_applied", "word");
 
 /**
  * The tabs Beeline puts in the download beside the one that is edited, which
@@ -310,7 +322,6 @@ export const SPECIMENS_LAYOUT: Layout = layout(RECOGNISE, [
   "sex",
   "caste",
   "identifiedBy",
-  "identifiedByExpert",
   "dateIdentified",
   "disposition",
   "occurrenceRemarks",
@@ -820,8 +831,7 @@ export function evaluateAs(reads: Reads, column: string, cell: XlsxCell | undefi
     if (isProblem(read)) return { column, nowText: was, fileText, value: { kind: "text", text: fileText }, differs: true, problem: read };
     return { column, nowText: was, fileText, value: read, differs: !sameValue(read, readOwn(reads, was)), problem: null };
   }
-  // Excel turns a typed true into a boolean cell; for the one column whose words are true and false, that is what was typed.
-  const convertedTo = type === "boolean" && column === "identifiedByExpert" ? undefined : PROBLEM_OF_TYPE[type];
+  const convertedTo = PROBLEM_OF_TYPE[type];
   if (convertedTo !== undefined) {
     return { column, nowText: was, fileText, value: { kind: "text", text: fileText }, differs: true, problem: convertedTo };
   }

@@ -252,7 +252,7 @@ export const FINDING_PUBLISHED: Publish<RecordFinding> = {
 export const DETERMINATION_PUBLISHED: Publish<DeterminationEvent> = {
   entity_id: true, rank: true, scientific_name: true, authorship: true, qualifier: true, verbatim_identification: true,
   sex: true, caste: true, determiner: true, is_expert: true, channel: true, determined_on: true, determined_on_precision: true,
-  recorded_at: true, notes: true, of_record: true,
+  recorded_at: true, notes: true, of_record: true, upload_id: false,
 };
 export const LABEL_PUBLISHED: Publish<SpecimenLabelRow> = {
   print_run_id: false, number_text: true, state: true, sheet: true, cell: true, prepared_at: true, printed_at: true,

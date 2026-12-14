@@ -2630,14 +2630,14 @@ describe("the specimens Excel file's tabs, shading and suggestions (beeline-kgyd
       expect(xml).not.toContain(`sqref="${letter("identifiedBy")}2:`);
       expect(xml).not.toContain("identifiers!");
       // The suggestions never warn: only the vocabularies this file reads do.
-      expect([...xml.matchAll(/errorStyle="warning"/g)]).toHaveLength(5);
+      expect([...xml.matchAll(/errorStyle="warning"/g)]).toHaveLength(4);
     });
 
     it("warns, and does not refuse, in the columns that take a few words that this file reads, naming the column", async () => {
       const { bytes } = await download();
       const xml = sheetXml(bytes);
       const head = rowsOf(book(bytes), "specimens")[0]!;
-      for (const column of ["identificationQualifier", "sex", "caste", "identifiedByExpert", "disposition"]) {
+      for (const column of ["identificationQualifier", "sex", "caste", "disposition"]) {
         const l = columnName(head.indexOf(column));
         const validation = new RegExp(
           `<dataValidation type="list" errorStyle="warning" allowBlank="1" showErrorMessage="1" errorTitle="([^"]*)" error="([^"]*)" sqref="${l}2:${l}\\d+"><formula1>words!\\$([A-Z]+)\\$2:\\$[A-Z]+\\$(\\d+)</formula1>`,
@@ -2673,11 +2673,11 @@ describe("the specimens Excel file's tabs, shading and suggestions (beeline-kgyd
       expect(head).toEqual([
         "fieldNumber", "sampleNumber", "specimenNumber", "recordedBy", "eventDate", "samplingProtocol", "locality", "county", "stateProvince",
         "decimalLatitude", "decimalLongitude", "coordinateUncertaintyInMeters", "minimumElevationInMeters", "maximumElevationInMeters", "associatedTaxa", "hostFamily",
-        "scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "identifiedByExpert", "dateIdentified", "disposition", "occurrenceRemarks",
+        "scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified", "disposition", "occurrenceRemarks",
         "specimenId", "specimenVersion",
       ]);
       expect(grey).toEqual([...SPECIMENS_LAYOUT.recognise, "specimenId", "specimenVersion"]);
-      expect(bold).toEqual(["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "identifiedByExpert", "dateIdentified", "disposition", "occurrenceRemarks"]);
+      expect(bold).toEqual(["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified", "disposition", "occurrenceRemarks"]);
       // The shaded set is the complement of what the comparison reads from this file, worked out here from its own rules:
       // every column that belongs to a unit the layout reads is white, every other is grey.
       expect(grey).toEqual(head.filter((c) => !SPECIMENS_LAYOUT.read.includes(c)));
