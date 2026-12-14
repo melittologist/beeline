@@ -86,7 +86,7 @@ import { HeldBackPage } from "./views/held-back.js";
 import { LegacyChangesPage } from "./views/legacy-changes.js";
 import { changesDir, GENERATION, LINES, lineFile, lineProgramFile, lineUnownedFile, readChangesSummary, summaryFor } from "../legacy-changes.js";
 import { heldBackCsvRows, heldBackRecords, UNOWNED_PROGRAMS } from "./held-back.js";
-import { legacyChangesPath, legacyExportPath, legacyProgramExportDir, legacyProgramExportName, legacyProgramExportPath } from "../legacy-export.js";
+import { legacyChangesPath, legacyExportPath, legacyProgramExportDir, legacyProgramAllYearsPath, legacyProgramExportName, legacyProgramExportPath } from "../legacy-export.js";
 import { changedSince } from "../legacy-changed-since.js";
 import { CHANGES_FROM_DAY, pacificDayStart, parseDay } from "../legacy-export-history.js";
 import { PrintRun, PrintRuns } from "./views/print-runs.js";
@@ -2796,6 +2796,7 @@ export function createApp({
           archives={{ scope, manifest: await readArchiveManifest(exportsDir()) }}
           ecdysis={ecdysis}
           occurrences={occurrences}
+          allYearsOccurrences={await fileInfo(legacyProgramAllYearsPath(exportsDir(), program.code))}
           changedSince={await fileInfo(legacyChangesPath(exportsDir(), program.code))}
         />,
       ),
@@ -3769,6 +3770,15 @@ export function createApp({
       "content-disposition": `attachment; filename="occurrences_${gate.program.code}_changed-since-${day}_${info.mtime.toISOString().slice(0, 19).replaceAll(":", ".")}.csv"`,
       "cache-control": "no-store",
     });
+  });
+
+  // A program's occurrences file of every year together (beeline-0we6), offered under its every-year archive and so,
+  // for whoever may download the program's per-year occurrences files: leads and admins (Peter, 2026-12-14).
+  app.get("/programs/:code/data/occurrences/all.csv", async (c) => {
+    const gate = await dataGate(c, { acts: true });
+    if (gate instanceof Response) return gate;
+    const code = gate.program.code;
+    return sendFile(c, legacyProgramAllYearsPath(exportsDir(), code), "text/csv; charset=utf-8", (written) => `occurrences_${code}_all_${written.toISOString().slice(0, 19).replaceAll(":", ".")}.csv`);
   });
 
   app.get("/programs/:code/data/occurrences/:file{[0-9]{4}\\.csv}", async (c) => {

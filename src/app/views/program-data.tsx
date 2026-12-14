@@ -44,6 +44,7 @@ export function ProgramData({
   archives,
   ecdysis,
   occurrences,
+  allYearsOccurrences,
   changedSince,
 }: {
   m: Messages;
@@ -54,6 +55,8 @@ export function ProgramData({
   ecdysis: EcdysisUploadSection | null;
   /** This program's occurrences files in the legacy system's format, by year; empty before a night has written them. */
   occurrences: Map<number, ExportFile>;
+  /** The occurrences file of every year of this program together, in the legacy format, which admins download beside its every-year archive; null before a night has written it. */
+  allYearsOccurrences: ExportFile | null;
   /** The file the night wrote of this program's rows changed since cutover, which the "changed since" download is cut from; null before the first night. */
   changedSince: ExportFile | null;
 }) {
@@ -64,7 +67,7 @@ export function ProgramData({
       <PageHeader title={d.title(program.name)} lede={d.intro} />
       {tabs}
       <OldBeelineFiles m={m} program={program} />
-      <FilesByYear m={m} program={program} ecdysis={ecdysis} archives={archives} entries={entries} occurrences={occurrences} />
+      <FilesByYear m={m} program={program} ecdysis={ecdysis} archives={archives} entries={entries} occurrences={occurrences} allYearsOccurrences={allYearsOccurrences} />
       {changedSince !== null && <ChangedSince m={m} program={program} file={changedSince} />}
       {ecdysis !== null && readsWholeCollection(ecdysis.collection) && <Instructions m={m} />}
     </>
@@ -121,6 +124,7 @@ function FilesByYear({
   archives,
   entries,
   occurrences,
+  allYearsOccurrences,
 }: {
   m: Messages;
   program: ProgramDataAccess;
@@ -128,6 +132,7 @@ function FilesByYear({
   archives: ProgramArchives;
   entries: ArchiveEntry[];
   occurrences: Map<number, ExportFile>;
+  allYearsOccurrences: ExportFile | null;
 }) {
   const d = m.programData;
   const e = d.ecdysis;
@@ -227,6 +232,14 @@ function FilesByYear({
       )}
       {allYears !== null && (
         <AllYears m={m} code={program.code} entry={allYears} name={program.name} />
+      )}
+      {allYearsOccurrences !== null && (
+        <p>
+          {allYears !== null ? d.allYearsOccurrences : d.allYearsOccurrencesAlone}{" "}
+          <a href={`${programDataHref(program.code)}/occurrences/all.csv`} aria-label={d.linkName(d.downloadSized(fileSize(allYearsOccurrences.bytes)), d.allYearsOccurrencesLabel(program.name))}>
+            {d.downloadSized(fileSize(allYearsOccurrences.bytes))}
+          </a>
+        </p>
       )}
       {showArchives && <Callout tone="warning">{d.archivesCaution}</Callout>}
     </>

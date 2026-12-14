@@ -3479,6 +3479,11 @@ export const en = {
         ? `Every year together: ${n(specimens)} ${specimens === 1 ? "specimen" : "specimens"}, all from ${first}.`
         : `Every year together: ${n(specimens)} ${specimens === 1 ? "specimen" : "specimens"}, ${first} to ${last}.`,
     allYearsDownload: (program: string) => `${program} Darwin Core archive, every year`,
+    /** The same specimens as the every-year archive, in the old Beeline's format, under it (beeline-0we6). */
+    allYearsOccurrences: "The same specimens, in the old Beeline's format.",
+    /** The same file's line where the archive above it is not shown, for a lead. */
+    allYearsOccurrencesAlone: "Every year together, in the old Beeline's format.",
+    allYearsOccurrencesLabel: (program: string) => `${program} occurrences file, every year, in the old Beeline format`,
     /** The files a person uploads to Ecdysis (beeline-8dx9.12). */
     ecdysis: {
       instructionsHeading: "Instructions",

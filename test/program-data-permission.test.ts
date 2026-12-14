@@ -44,20 +44,20 @@ const KINDS = [
 ] as const;
 type Kind = (typeof KINDS)[number];
 
-const ROUTES = ["tab", "archive download", "specimens file", "associations file", "year associations file", "check Ecdysis", "changed-since file", "Exports"] as const;
+const ROUTES = ["tab", "archive download", "all-years occurrences file", "specimens file", "associations file", "year associations file", "check Ecdysis", "changed-since file", "Exports"] as const;
 type Route = (typeof ROUTES)[number];
 
 /** The status each kind of person gets from each route of the British Columbia program (Ecdysis collection 196). */
 const EXPECTED: Record<Kind, Record<Route, number>> = {
-  "signed out": { tab: 401, "archive download": 401, "specimens file": 401, "associations file": 401, "year associations file": 401, "check Ecdysis": 401, "changed-since file": 401, Exports: 401 },
-  "signed in, no role": { tab: 404, "archive download": 404, "specimens file": 404, "associations file": 404, "year associations file": 404, "check Ecdysis": 404, "changed-since file": 404, Exports: 403 },
-  "member of the program, not a lead": { tab: 404, "archive download": 404, "specimens file": 404, "associations file": 404, "year associations file": 404, "check Ecdysis": 404, "changed-since file": 404, Exports: 403 },
-  "lead of a different program": { tab: 404, "archive download": 404, "specimens file": 404, "associations file": 404, "year associations file": 404, "check Ecdysis": 404, "changed-since file": 404, Exports: 403 },
-  "lead of this program": { tab: 200, "archive download": 404, "specimens file": 200, "associations file": 200, "year associations file": 200, "check Ecdysis": 403, "changed-since file": 200, Exports: 403 },
-  admin: { tab: 200, "archive download": 200, "specimens file": 200, "associations file": 200, "year associations file": 200, "check Ecdysis": 302, "changed-since file": 200, Exports: 200 },
+  "signed out": { tab: 401, "archive download": 401, "all-years occurrences file": 401, "specimens file": 401, "associations file": 401, "year associations file": 401, "check Ecdysis": 401, "changed-since file": 401, Exports: 401 },
+  "signed in, no role": { tab: 404, "archive download": 404, "all-years occurrences file": 404, "specimens file": 404, "associations file": 404, "year associations file": 404, "check Ecdysis": 404, "changed-since file": 404, Exports: 403 },
+  "member of the program, not a lead": { tab: 404, "archive download": 404, "all-years occurrences file": 404, "specimens file": 404, "associations file": 404, "year associations file": 404, "check Ecdysis": 404, "changed-since file": 404, Exports: 403 },
+  "lead of a different program": { tab: 404, "archive download": 404, "all-years occurrences file": 404, "specimens file": 404, "associations file": 404, "year associations file": 404, "check Ecdysis": 404, "changed-since file": 404, Exports: 403 },
+  "lead of this program": { tab: 200, "archive download": 404, "all-years occurrences file": 200, "specimens file": 200, "associations file": 200, "year associations file": 200, "check Ecdysis": 403, "changed-since file": 200, Exports: 403 },
+  admin: { tab: 200, "archive download": 200, "all-years occurrences file": 200, "specimens file": 200, "associations file": 200, "year associations file": 200, "check Ecdysis": 302, "changed-since file": 200, Exports: 200 },
   // The tab is drawn as the impersonated lead would see it; nothing is downloaded or started meanwhile.
-  "admin impersonating a lead of this program": { tab: 200, "archive download": 403, "specimens file": 403, "associations file": 403, "year associations file": 403, "check Ecdysis": 403, "changed-since file": 403, Exports: 403 },
-  "admin impersonating someone who is not a lead": { tab: 404, "archive download": 404, "specimens file": 404, "associations file": 404, "year associations file": 404, "check Ecdysis": 404, "changed-since file": 404, Exports: 403 },
+  "admin impersonating a lead of this program": { tab: 200, "archive download": 403, "all-years occurrences file": 403, "specimens file": 403, "associations file": 403, "year associations file": 403, "check Ecdysis": 403, "changed-since file": 403, Exports: 403 },
+  "admin impersonating someone who is not a lead": { tab: 404, "archive download": 404, "all-years occurrences file": 404, "specimens file": 404, "associations file": 404, "year associations file": 404, "check Ecdysis": 404, "changed-since file": 404, Exports: 403 },
 };
 
 const readNames = (res: Response) => res.headers.get("content-type") ?? "";
@@ -120,6 +120,8 @@ const request = (s: Setup, route: Route, init: { cookie?: string } = {}): [strin
       return ["/programs/BC/data", { headers }];
     case "archive download":
       return [`/programs/BC/data/dwca/BC-${CURRENT_SEASON}.zip`, { headers }];
+    case "all-years occurrences file":
+      return ["/programs/BC/data/occurrences/all.csv", { headers }];
     case "specimens file":
       return [`/programs/BC/data/ecdysis/${CURRENT_SEASON}-upload.zip`, { method: "POST", headers: form, body: "" }];
     case "associations file":
@@ -160,7 +162,7 @@ describe("HEAD on a route that sends a file", () => {
   it("is refused with 405 for an admin, before any file is opened, where GET sends the file", async () => {
     const s = await setup();
     const app = await s.appFor(s.who.admin);
-    for (const route of ["archive download", "changed-since file", "associations file", "year associations file"] as const) {
+    for (const route of ["archive download", "all-years occurrences file", "changed-since file", "associations file", "year associations file"] as const) {
       const [path, init] = request(s, route);
       const got = await app.request(path, init);
       expect(got.status, `GET ${route}`).toBe(200);
@@ -169,6 +171,25 @@ describe("HEAD on a route that sends a file", () => {
       expect(head.status, `HEAD ${route}`).toBe(405);
       expect(head.headers.get("allow")).toBe("GET");
     }
+  });
+});
+
+describe("the occurrences file of every year together", () => {
+  it("is linked under the every-year archive for an admin and on its own for a lead, and holds only that program's specimens", async () => {
+    const s = await setup();
+    const link = 'href="/programs/BC/data/occurrences/all.csv"';
+    const adminTab = await (await (await s.appFor(s.who.admin)).request("/programs/BC/data", { headers: { origin: "http://localhost:3054" } })).text();
+    expect(adminTab).toContain(link);
+    const leadTab = await (await (await s.appFor(s.who.lead)).request("/programs/BC/data", { headers: { origin: "http://localhost:3054" } })).text();
+    expect(leadTab).toContain(link);
+    expect(leadTab).toContain("Every year together, in the old Beeline&#39;s format.");
+    expect(leadTab).not.toContain("The same specimens");
+    expect(adminTab).toContain("The same specimens, in the old Beeline&#39;s format.");
+    const file = await (await s.appFor(s.who.admin)).request("/programs/BC/data/occurrences/all.csv");
+    expect(file.status).toBe(200);
+    expect(file.headers.get("content-disposition")).toMatch(/^attachment; filename="occurrences_BC_all_/);
+    const text = await file.text();
+    expect(text).toContain("2500001");
   });
 });
 

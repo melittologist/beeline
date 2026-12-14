@@ -677,12 +677,15 @@ export const legacyExportPath = (exportsDir: string) => `${exportsDir.replace(/\
  * Where a program's occurrences file for one collection year is: the rows of
  * the whole file that belong to that program and year, in the same order and
  * format, written by the same night's run (beeline-xazg). The program's code is
- * the store's (`program.code`). There is no file of a program's every year:
- * the program's Data tab lists the years, and the file of every program
- * together is the whole file.
+ * the store's (`program.code`). Beside them each program with a specimen has
+ * one file of every year together, `<code>-all.csv` (beeline-0we6), the rows of
+ * its every-year Darwin Core archive in the same order, for the admins who
+ * download that archive. The file of every program together is the whole file.
  */
 export const legacyProgramExportDir = (exportsDir: string) => `${exportsDir.replace(/\/$/, "")}/occurrences-by-program`;
 export const legacyProgramExportPath = (exportsDir: string, code: string, year: number) => `${legacyProgramExportDir(exportsDir)}/${code}-${year}.csv`;
+export const legacyProgramAllYearsName = (code: string) => `${code}-all.csv`;
+export const legacyProgramAllYearsPath = (exportsDir: string, code: string) => `${legacyProgramExportDir(exportsDir)}/${legacyProgramAllYearsName(code)}`;
 /** The program and year a file name in that directory is for, or null. */
 export const legacyProgramExportName = (name: string): { code: string; year: number } | null => {
   const found = /^([A-Za-z0-9_]+)-(\d{4})\.csv$/.exec(name);
@@ -908,6 +911,14 @@ export async function writeLegacyExport(
       );
       kept.add(`${code}-${Number(year)}.csv`);
       programs[code] = (programs[code] ?? 0) + Number(n);
+    }
+    // Each program's every year together, cut from the same rows (beeline-0we6).
+    for (const code of new Set(held.map(([c]) => c))) {
+      await write(
+        `(SELECT r.* FROM legacy_export_rows r WHERE r.export_program = '${code.replaceAll("'", "''")}') AS r`,
+        legacyProgramAllYearsPath(dirname(path), code),
+      );
+      kept.add(legacyProgramAllYearsName(code));
     }
     // A program-year that no longer has a specimen keeps no file from an earlier night, nor does a file of the older kind.
     for (const f of await readdir(dir)) {

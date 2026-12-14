@@ -6,7 +6,7 @@ import { IMPERSONATING_COOKIE } from "../src/app/acting.js";
 import { createApp } from "../src/app/server.js";
 import { AT_LARGE, NO_STATE_WRITTEN, programGroups } from "../src/legacy-program.js";
 import { changesDir, LINES, lineFile, lineProgramFile, lineUnownedFile, summaryFor, type ChangesSummary } from "../src/legacy-changes.js";
-import { legacyExportPath, legacyProgramExportDir, legacyProgramExportPath, writeLegacyExport } from "../src/legacy-export.js";
+import { legacyExportPath, legacyProgramExportDir, legacyProgramExportName, legacyProgramExportPath, writeLegacyExport } from "../src/legacy-export.js";
 import { en } from "../src/app/messages/en.js";
 import { writeProgramArchives } from "../src/app/program-archives.js";
 import { UPLOAD_CONSTANTS } from "../src/app/ecdysis-upload.js";
@@ -142,6 +142,23 @@ describe("a program's own occurrences files, one for each collection year", () =
     await expect(writeLegacyExport(f.conn, legacyExportPath(f.dir), { byProgramYear: true })).rejects.toThrow(/Odd Code/);
   });
 
+  it("has one file of every year together for each program, with that program's specimens of every year and no one else's", async () => {
+    const { f } = await setup();
+    const all = (code: string) => readFile(`${legacyProgramExportDir(f.dir)}/${code}-all.csv`, "utf8");
+    const bc = await all("BC");
+    expect(bc).toContain("BC000001");
+    expect(bc).toContain("BC000002");
+    expect(bc).not.toMatch(/OBA00001|WABA0001|MM000001/);
+    expect(bc.split("\n")[0]).toBe((await readFile(legacyExportPath(f.dir), "utf8")).split("\n")[0]);
+    expect(await all("OBA")).toContain("OBA00001");
+    expect(await all("MM")).toContain("MM000001");
+    // It is the program's year files together, so the rows are the same ones.
+    const rowsOf = (t: string) => t.split("\n").slice(1).filter((l) => l !== "").sort();
+    expect(rowsOf(bc)).toEqual([...rowsOf(await part(f.dir, "BC", CURRENT_SEASON)), ...rowsOf(await part(f.dir, "BC", SETTLED_SEASON))].sort());
+    // The lister of a program's years does not mistake it for a year.
+    expect(legacyProgramExportName("BC-all.csv")).toBeNull();
+  });
+
   it("is removed on the night a program-year has no specimen left, with an older file of the program's every year", async () => {
     const { f } = await setup();
     await writeFile(`${legacyProgramExportDir(f.dir)}/OBA.csv`, "old kind");
@@ -150,6 +167,8 @@ describe("a program's own occurrences files, one for each collection year", () =
     await expect(part(f.dir, "OBA", CURRENT_SEASON)).rejects.toThrow();
     await expect(readFile(`${legacyProgramExportDir(f.dir)}/OBA.csv`, "utf8")).rejects.toThrow();
     expect(await part(f.dir, "BC", SETTLED_SEASON)).toContain("BC000002");
+    // Nor does a program with no specimen left keep its file of every year.
+    await expect(readFile(`${legacyProgramExportDir(f.dir)}/OBA-all.csv`, "utf8")).rejects.toThrow();
   });
 });
 
