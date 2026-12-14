@@ -8,6 +8,7 @@ import { SAMPLES_UNITS, countRows, isHeld, type SampleRowResult, type SamplesCou
 import { specimenWorkbook, type Audience } from "./specimen-workbook.js";
 import type { OtherProgram } from "./upload-atlases.js";
 import type { DraftPlan } from "./upload-drafts.js";
+import type { DeterminationLine } from "./upload-determinations.js";
 import { NOTE_COLUMN, type HeldItem, type ParsedUpload, type SeasonSplit, type UploadPlan } from "./upload-plan.js";
 import { writeXlsx, type XlsxWriterOptions } from "./xlsx.js";
 import { annotateWorkbook } from "./xlsx-annotate.js";
@@ -45,6 +46,10 @@ export interface StaffSummary {
   grey: number;
   /** Programs the person does not lead whose specimens' disposition or remarks the file changes, with counts. */
   otherPrograms: OtherProgram[];
+  /** Determinations that applying would record, by the season of their sample, before the file is applied. */
+  ready: SeasonSplit;
+  /** Determinations recorded from this file, once it was applied. */
+  recorded: number;
 }
 
 /** A new row that looks like an existing sample, which waits for its tick. */
@@ -141,7 +146,17 @@ const rowsOf = (items: readonly HeldItem[]) => {
 function reasonsOf(m: Messages, items: readonly HeldItem[]): string {
   const n = m.uploads.notes;
   const said = new Set<string>();
-  for (const h of items) said.add(h.reason === "column_missing" ? n.columnMissing(h.detail) : (n.reason[h.reason] ?? h.reason));
+  for (const h of items) {
+    said.add(
+      h.reason === "column_missing"
+        ? n.columnMissing(h.detail)
+        : h.reason === "determiner_unknown"
+          ? n.determinerUnknown(h.detail)
+          : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous"
+            ? n.reason[h.reason]!.replace("{name}", h.detail)
+            : (n.reason[h.reason] ?? h.reason),
+    );
+  }
   return [...said].join(" ");
 }
 
@@ -178,9 +193,20 @@ export function volunteerNotes(m: Messages, upload: ParsedUpload, drafts: DraftP
   return { notes, summary };
 }
 
-/** Staff's file, which changes nothing yet: what differs, cell by cell, and what Beeline could not use. */
-export function staffNotes(m: Messages, upload: ParsedUpload, plan: UploadPlan): Noted<StaffSummary> {
+/**
+ * Staff's file: what differs, cell by cell, and what Beeline could not use. With `determinations`, which of the
+ * differences would be recorded as determinations; once the file was applied, `recorded` says what each row became
+ * and a row that was not recorded says "Not recorded".
+ */
+export function staffNotes(
+  m: Messages,
+  upload: ParsedUpload,
+  plan: UploadPlan,
+  determinations: { ready: readonly DeterminationLine[]; split: SeasonSplit; recorded: ReadonlyMap<number, { name: string; by: string | null }>; applied: boolean } | null = null,
+): Noted<StaffSummary> {
   const n = m.uploads.notes;
+  const ready = new Map((determinations?.ready ?? []).map((l) => [l.row, l]));
+  const by = (who: string | null) => who ?? "";
   const held = rowsOf(plan.held);
   const differs = new Map<number, string[]>();
   const add = (row: number, text: string) => (differs.get(row) ?? differs.set(row, []).get(row)!).push(text);
@@ -188,17 +214,32 @@ export function staffNotes(m: Messages, upload: ParsedUpload, plan: UploadPlan):
   for (const d of plan.sampleDifferences) for (const row of d.everyRow) add(row, cellsText(m, d.cells.filter((c) => c.differs)));
   const notRead = new Map<number, Array<{ column: string; was: string; fileSays: string }>>();
   for (const c of plan.notApplied) (notRead.get(c.row) ?? notRead.set(c.row, []).get(c.row)!).push(c);
-  const summary: StaffSummary = { kind: "staff", rows: upload.rows.length, differ: 0, cantUse: 0, same: 0, grey: 0, otherPrograms: plan.otherPrograms ?? [] };
+  const summary: StaffSummary = {
+    kind: "staff",
+    rows: upload.rows.length,
+    differ: 0,
+    cantUse: 0,
+    same: 0,
+    grey: 0,
+    otherPrograms: plan.otherPrograms ?? [],
+    ready: determinations?.split ?? { active: 0, settled: 0, unplaced: 0 },
+    recorded: determinations?.recorded.size ?? 0,
+  };
   const notes = new Map<number, string>();
   for (const { row } of upload.rows) {
     const parts: string[] = [];
     const wrong = held.get(row);
     const changed = differs.get(row);
     const ignored = notRead.get(row);
-    if (wrong !== undefined) parts.push(n.cantUse(reasonsOf(m, wrong)));
+    const did = determinations?.recorded.get(row);
+    if (did !== undefined) parts.push(n.recorded(did.name, by(did.by)));
+    if (wrong !== undefined) parts.push(determinations?.applied === true ? n.notRecorded(reasonsOf(m, wrong)) : n.cantUse(reasonsOf(m, wrong)));
+    const willRecord = ready.get(row);
+    if (willRecord !== undefined) parts.push(n.willRecord(willRecord.name, by(willRecord.determinerName)));
     if (changed !== undefined) parts.push(n.differs(changed.join("; ")));
     if (ignored !== undefined) parts.push(n.notRead(cellsText(m, ignored)));
-    if (wrong !== undefined) summary.cantUse++;
+    if (did !== undefined) summary.same++;
+    else if (wrong !== undefined) summary.cantUse++;
     else if (changed !== undefined) summary.differ++;
     else if (ignored !== undefined) summary.grey++;
     else summary.same++;

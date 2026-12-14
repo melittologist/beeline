@@ -168,7 +168,7 @@ describe("a volunteer's download", () => {
     body.set("file", new File([bytes as BlobPart], "hers.xlsx", { type: XLSX_TYPE }));
     const href = (await staff.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body })).headers.get("location")!;
     const html = await (await staff.request(href)).text();
-    expect(html).toContain(esc(p.staffNothingChanged));
+    expect(html).toContain(esc(p.staffOnlyDeterminations));
     expect((await notesOf({ app: staff }, href)).get(String(f.ids.a2))).toBe(n.cantUse(n.reason.specimen_changed_since!));
   });
 
@@ -192,7 +192,7 @@ describe("uploading a volunteer's file", () => {
     expect(html).toContain(p.ready(1));
     expect(html).toContain(p.same(3));
     expect(html).toContain(p.save(1));
-    expect(html).not.toContain(esc(p.staffNothingChanged));
+    expect(html).not.toContain(esc(p.staffOnlyDeterminations));
     // Nothing that can't be saved, so no file of notes offered; and every note blank.
     expect(html).not.toContain(p.download);
     expect([...notes.values()].every((note) => note === "")).toBe(true);
@@ -479,7 +479,7 @@ describe("what keeps its own reason", () => {
     await f.conn.run(`DELETE FROM person_admin WHERE person_id = ${f.staffer}`);
     const page = await f.app.request(href);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain(esc(p.staffNothingChanged));
+    expect(await page.text()).toContain(esc(p.staffOnlyDeterminations));
     // No longer staff, he is not shown it: what Beeline holds reads as blank.
     const now = (await notesOf(f, href)).get(String(f.ids.a2))!;
     expect(now).not.toContain("Corvallis");

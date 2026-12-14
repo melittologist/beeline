@@ -10,6 +10,7 @@ import { DISPOSITIONS } from "../src/load-dispositions.js";
 import {
   HOLD_REASONS,
   DRAFT_HOLDS,
+  DETERMINATION_HOLDS,
   MAX_FILE_BYTES,
   MAX_ROWS,
   SPECIMENS_LAYOUT,
@@ -701,6 +702,7 @@ describe("what a plan carries for a later step", () => {
       { kind: "word", word: "female" },
       { kind: "text", text: "Dee Determiner" },
       { kind: "moment", date: "2025-07", precision: "month" },
+      { kind: "word", word: "true" },
       { kind: "blank" },
     ]);
     // A specimen with no determination has none to name.
@@ -918,8 +920,8 @@ describe("saying what kind of change each cell is", () => {
     expect(p.differences.map((c) => [c.unit, c.cells.map((x) => x.column), differing(c)])).toEqual([
       [
         "determination",
-        ["scientificName", "identificationQualifier", "sex", "identifiedBy", "dateIdentified", "caste"],
-        ["scientificName", "identificationQualifier", "sex", "identifiedBy", "dateIdentified", "caste"],
+        ["scientificName", "identificationQualifier", "sex", "identifiedBy", "dateIdentified", "identifiedByExpert", "caste"],
+        ["scientificName", "identificationQualifier", "sex", "identifiedBy", "dateIdentified", "identifiedByExpert", "caste"],
       ],
       ["disposition", ["disposition", "occurrenceRemarks"], ["disposition", "occurrenceRemarks"]],
     ]);
@@ -929,7 +931,7 @@ describe("saying what kind of change each cell is", () => {
       ["coordinates", ["decimalLatitude", "decimalLongitude", "coordinateUncertaintyInMeters"], ["decimalLongitude"]],
     ]);
     expect(p.notApplied.map((c) => c.column).sort()).toEqual(
-      ["associatedTaxa", "catalogNumber", "county", "hostFamily", "identifiedByExpert", "minimumElevationInMeters", "recordedBy", "sampleNumber", "scientificNameAuthorship", "taxonRank"].sort(),
+      ["associatedTaxa", "catalogNumber", "county", "hostFamily", "minimumElevationInMeters", "recordedBy", "sampleNumber", "scientificNameAuthorship", "taxonRank"].sort(),
     );
     // The row's identity is never a difference.
     for (const key of ["specimenId", "specimenVersion", "sampleVersion", "fieldNumber", "determinationId"]) {
@@ -1302,7 +1304,7 @@ describeInOrder("the reasons", () => {
     // A partial run (one test by name) has not produced them all.
     if (seen.size < 10) return;
     // The drafts' own reasons are produced by test/volunteer-uploads.test.ts, which plans as a volunteer.
-    expect([...HOLD_REASONS].filter((r) => !seen.has(r) && !DRAFT_HOLDS.includes(r))).toEqual([]);
+    expect([...HOLD_REASONS].filter((r) => !seen.has(r) && !DRAFT_HOLDS.includes(r) && !DETERMINATION_HOLDS.includes(r))).toEqual([]);
   });
 });
 
