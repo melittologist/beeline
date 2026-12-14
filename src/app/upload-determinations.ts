@@ -330,8 +330,9 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     if (dateCell === undefined || (!dateCell.differs && was !== undefined)) {
       determinedOn = was?.determinedOn ?? null;
       precision = was?.precision ?? null;
-      // The old date on a new name or a new identifier would record an identification that never happened on that day.
-      if (dateCell !== undefined && determinedOn !== null && (nameChanged || byChanged)) {
+      // The old date on a new name or a new identifier would record an identification that never happened on that day,
+      // whether the file left the date as it was or has no dateIdentified column at all.
+      if (determinedOn !== null && (nameChanged || byChanged)) {
         hold(d, "date_unsaid", "dateIdentified", determinedOn);
         continue;
       }

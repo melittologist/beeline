@@ -244,10 +244,14 @@ describe("a staff member's determinations", () => {
   it("keeps the standing value of a column the file lacks, and records a blank for one it has", async () => {
     const f = await uploadFixture();
     await f.conn.run(`UPDATE determination SET caste = 'worker', qualifier = 'cf.' WHERE specimen_id = ${f.ids.a3}`);
-    const lacking = edited(await f.file(), [{ id: f.ids.a3, set: { identifiedBy: "Sam Staff" } }], { dropColumns: ["sex", "identificationQualifier", "dateIdentified", "caste"] });
+    // Without a dateIdentified column, a new identifier would take the standing date, so the row is held.
+    const undated = edited(await f.file(), [{ id: f.ids.a3, set: { identifiedBy: "Sam Staff" } }], { dropColumns: ["dateIdentified"] });
+    const held = await preview(f, undated);
+    expect((await notesOf(f, held.href)).get(String(f.ids.a3))).toContain(n.cantUse(n.reason.date_unsaid!));
+    const lacking = edited(await f.file(), [{ id: f.ids.a3, set: { identifiedBy: "Sam Staff", dateIdentified: IN("08-01") } }], { dropColumns: ["sex", "identificationQualifier", "caste"] });
     const first = await preview(f, lacking);
     await record(f, first.href, first.digest!);
-    expect(await written(f)).toEqual([[String(f.ids.a3), "false", "Sam Staff", "female", "worker", "cf.", "2024-05-03", "null"]]);
+    expect(await written(f)).toEqual([[String(f.ids.a3), "false", "Sam Staff", "female", "worker", "cf.", IN("08-01"), "null"]]);
     const f2 = await uploadFixture();
     await f2.conn.run(`UPDATE determination SET qualifier = 'cf.' WHERE specimen_id = ${f2.ids.a3}`);
     const blank = edited(await f2.file(), [{ id: f2.ids.a3, set: { identificationQualifier: "", sex: "" } }]);
