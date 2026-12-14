@@ -386,6 +386,16 @@ export function UploadPreview({
           </LinkButton>
         </p>
       )}
+      {determinations !== null && determinations.canApply && (
+        <>
+          <p>{p.determinationsByHeading}</p>
+          <ul>
+            {determinations.by.map((b) => (
+              <li>{p.determinationsBy(b.count, b.name, b.expert)}</li>
+            ))}
+          </ul>
+        </>
+      )}
       <div class="row">
         {volunteer !== null && volunteer.canSave && (
           <form method="post" action={`${uploadHref(upload.entity_id)}/apply`}>
@@ -395,12 +405,6 @@ export function UploadPreview({
         )}
         {determinations !== null && determinations.canApply && (
           <form method="post" action={`${uploadHref(upload.entity_id)}/apply-determinations`}>
-            <p>{p.determinationsByHeading}</p>
-            <ul>
-              {determinations.by.map((b) => (
-                <li>{p.determinationsBy(b.count, b.name, b.expert)}</li>
-              ))}
-            </ul>
             <input type="hidden" name="digest" value={determinations.digest} />
             <Button>{p.determinationsRecord(determinations.ready)}</Button>
           </form>
