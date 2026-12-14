@@ -251,20 +251,14 @@ export async function loadDashboard(db: Kysely<Database>, personId: number, dete
     // member sees their own and no other observer's, and the shared Catalog Number field's observers who are not
     // Beeline people never match an account.
     // Of any date: a wrong number does not stop being wrong when its season settles, and an observation with no date
-    // would never show otherwise. A link made only because the specimen is in the field's atlas, though the person
-    // did not collect it (matched_by = 'atlas'), is listed with the numbers that match a specimen they did not
-    // collect: linked or not, the advice is to correct the number if they mistyped it.
+    // would never show otherwise. Only observations that linked to no specimen are listed. One that linked, even
+    // through the atlas to a specimen someone else collected (matched_by = 'atlas'), is someone photographing
+    // another collector's bee, which is wanted and has nothing to correct (Peter, 2026-12-14).
     sql<{ inat_id: bigint; field_name: string; value: string; observed_on: Date | null; reason: PhotoObservation["reason"] }>`
       SELECT u.inat_id, u.field_name, u.value, u.observed_on, u.reason
       FROM specimen_observation_unlinked u
       WHERE u.observer_inat_id IN (SELECT inat_user_id FROM inat_account WHERE person_id = ${personId})
-      UNION ALL
-      SELECT o.inat_id, o.field_name, o.value, o.observed_on, 'matches without passing the tests' AS reason
-      FROM specimen_observation_link l
-      JOIN specimen_observation o ON o.inat_id = l.inat_id AND o.field_id = l.field_id
-      WHERE l.matched_by = 'atlas'
-        AND o.observer_inat_id IN (SELECT inat_user_id FROM inat_account WHERE person_id = ${personId})
-      ORDER BY observed_on DESC NULLS LAST, inat_id DESC`.execute(db),
+      ORDER BY u.observed_on DESC NULLS LAST, u.inat_id DESC`.execute(db),
   ]);
 
   // Where the observations on the page are. The two are stored tables
