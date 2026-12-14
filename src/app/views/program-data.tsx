@@ -231,7 +231,15 @@ function FilesByYear({
         </p>
       )}
       {allYears !== null && (
-        <AllYears m={m} code={program.code} entry={allYears} name={program.name} occurrences={allYearsOccurrences} />
+        <AllYears m={m} code={program.code} entry={allYears} name={program.name} />
+      )}
+      {allYearsOccurrences !== null && (
+        <p>
+          {allYears !== null ? d.allYearsOccurrences : d.allYearsOccurrencesAlone}{" "}
+          <a href={`${programDataHref(program.code)}/occurrences/all.csv`} aria-label={d.linkName(d.downloadSized(fileSize(allYearsOccurrences.bytes)), d.allYearsOccurrencesLabel(program.name))}>
+            {d.downloadSized(fileSize(allYearsOccurrences.bytes))}
+          </a>
+        </p>
       )}
       {showArchives && <Callout tone="warning">{d.archivesCaution}</Callout>}
     </>
@@ -290,7 +298,7 @@ const fileSize = (bytes: number) =>
 /**
  * A program's archive of every year (beeline-9bnm), above its years.
  */
-function AllYears({ m, code, entry, name, occurrences }: { m: Messages; code: string; entry: AllYearsEntry; name: string; occurrences: ExportFile | null }) {
+function AllYears({ m, code, entry, name }: { m: Messages; code: string; entry: AllYearsEntry; name: string }) {
   const d = m.programData;
   return (
     <>
@@ -300,14 +308,6 @@ function AllYears({ m, code, entry, name, occurrences }: { m: Messages; code: st
           {d.downloadSized(fileSize(entry.bytes))}
         </a>
       </p>
-      {occurrences !== null && (
-        <p>
-          {d.allYearsOccurrences}{" "}
-          <a href={`${programDataHref(code)}/occurrences/all.csv`} aria-label={d.linkName(d.downloadSized(fileSize(occurrences.bytes)), d.allYearsOccurrencesLabel(name))}>
-            {d.downloadSized(fileSize(occurrences.bytes))}
-          </a>
-        </p>
-      )}
     </>
   );
 }

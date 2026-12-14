@@ -2796,7 +2796,7 @@ export function createApp({
           archives={{ scope, manifest: await readArchiveManifest(exportsDir()) }}
           ecdysis={ecdysis}
           occurrences={occurrences}
-          allYearsOccurrences={program.admin ? await fileInfo(legacyProgramAllYearsPath(exportsDir(), program.code)) : null}
+          allYearsOccurrences={await fileInfo(legacyProgramAllYearsPath(exportsDir(), program.code))}
           changedSince={await fileInfo(legacyChangesPath(exportsDir(), program.code))}
         />,
       ),
@@ -3773,11 +3773,10 @@ export function createApp({
   });
 
   // A program's occurrences file of every year together (beeline-0we6), offered under its every-year archive and so,
-  // like the archive, for admins only: a lead gets the not-found answer.
+  // for whoever may download the program's per-year occurrences files: leads and admins (Peter, 2026-12-14).
   app.get("/programs/:code/data/occurrences/all.csv", async (c) => {
     const gate = await dataGate(c, { acts: true });
     if (gate instanceof Response) return gate;
-    if (!gate.program.admin) return errorResponse(c, "notFound");
     const code = gate.program.code;
     return sendFile(c, legacyProgramAllYearsPath(exportsDir(), code), "text/csv; charset=utf-8", (written) => `occurrences_${code}_all_${written.toISOString().slice(0, 19).replaceAll(":", ".")}.csv`);
   });
