@@ -2701,9 +2701,9 @@ describe("the specimens Excel file's tabs, shading and suggestions (beeline-kgyd
       expect(text(en.workbook.about.purposeTopic)).toBe(en.workbook.about.purpose);
       expect(text(en.workbook.about.leaveTopic)).toBe(en.workbook.about.leave);
       for (const key of ["specimenId", "specimenVersion"]) expect(en.workbook.about.leaveTopic).toContain(key);
-      // A name that is not on the identifiers tab is not a fault.
+      // A person Beeline does not know is held, and the column says so.
       expect(text("identifiedBy")).toBe(en.workbook.about.identifiedBy);
-      expect(en.workbook.about.identifiedBy).toMatch(/not on the identifiers tab is fine/);
+      expect(en.workbook.about.identifiedBy).toMatch(/Beeline doesn't know is not recorded/);
       expect(text(en.workbook.about.lookupTopic)).toBe(en.workbook.about.lookup);
       // What a column takes is the vocabulary the comparison holds it to, and the page's own words for dates.
       expect(text("sex")).toBe(en.workbook.about.oneOf(["female", "male", "gynandromorph"].join(", ")));

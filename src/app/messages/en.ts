@@ -2100,6 +2100,8 @@ export const en = {
         ecdysis_import: "imported from Ecdysis",
         legacy_import: "imported from old Beeline",
         worksheet_import: "imported from a determination worksheet",
+        /** A worksheet_import determination that came from a staff member's uploaded specimens file. */
+        uploaded_file: "recorded from an uploaded file",
       } as Record<string, string>,
     },
   },
@@ -2894,7 +2896,7 @@ export const en = {
       headingText: "What to know",
       purposeTopic: "What this file is for",
       purpose:
-        "This file is for editing specimens: giving them their names, and recording what became of them. Fill in the white columns. When you upload it on the Edited downloads page, Beeline counts what differs from what it has and gives the file back with a note on each row. It does not change any record from a staff upload yet. The grey columns are there to help you recognise each bee.",
+        "This file is for editing specimens: giving them their names, and recording what became of them. Fill in the white columns. When you upload it on the Edited downloads page, Beeline counts what differs from what it has and gives the file back with a note on each row. When you apply the file, each row whose name, qualifier, sex, caste, identifier or date identified differs is recorded as a new determination, and the earlier ones are left as they are. Nothing else in it changes a record yet. The grey columns are there to help you recognise each bee.",
       columnsTopic: "White and grey columns",
       columns:
         "Beeline reads the white columns when the file is uploaded, and their headings are in bold. The grey columns are for reference: Beeline ignores what is in them, and tells you if you changed one, apart from fieldNumber and the two named below. Leave fieldNumber as it is: Beeline checks it against the specimen the row is for, and sets the whole row aside if the two disagree. Nothing is locked, so you can still sort and filter on any column. Every cell is kept as text, so Excel leaves it as it is: keep the cells you edit as text, and type a date as YYYY-MM-DD.",
@@ -2912,11 +2914,11 @@ export const en = {
       oneOf: (words: string) => `One of ${words}, or leave it blank.`,
       momentRule: "A date written as YYYY-MM-DD, YYYY-MM or YYYY. A cell that the spreadsheet made a date is read as that day.",
       scientificName:
-        "A scientific name. The names tab lists those in Beeline's taxonomy; a name that is not there is fine for now, and Beeline does not yet check names against its taxonomy.",
+        "A scientific name from the names tab, which lists those in Beeline's taxonomy. A row with a name that is not there is not recorded.",
       occurrenceRemarks:
         "The remark that says what became of the specimen. Beeline keeps a disposition with its remark, so a disposition needs one.",
       identifiedBy:
-        "The person who identified the specimen. A name that is not on the identifiers tab is fine: Beeline will ask about new names when it can apply changes.",
+        "The person who identified the specimen, as the identifiers tab spells the name. A row naming someone Beeline doesn't know is not recorded. If you change this or the name, give the date of the new identification in dateIdentified, or clear it: a row that keeps the old date is not recorded.",
       /** The same tab in the file of someone who is not staff, which holds their own identifications (beeline-kgyd.7). */
       volunteer: {
         purpose:
@@ -2984,7 +2986,7 @@ export const en = {
     title: "Edited downloads",
     heading: "Compare an edited download",
     intro:
-      "Upload an Excel file for editing specimens that you downloaded from Specimens, or one for editing samples that you downloaded from Samples, and edited. Beeline counts what differs from what it has, and gives the file back with a note on each row. From a samples file, staff can apply the new rows as trap samples; differences on existing samples, and everything in a specimens file from staff, are only shown, not applied.",
+      "Upload an Excel file for editing specimens that you downloaded from Specimens, or one for editing samples that you downloaded from Samples, and edited. Beeline counts what differs from what it has, and gives the file back with a note on each row. From a samples file, staff can apply the new rows as trap samples, and can tick the kinds of change to make to existing samples. From a specimens file, staff can record the changed determinations, each as a new determination. Everything else in the files is only shown, not applied.",
     headingVolunteer: "Upload your identifications",
     introVolunteer:
       "Upload the Excel file you downloaded from Specimens and edited. Beeline says how many of your identifications it can save, and saves them when you choose. If some can't be saved, you can download your file with a note on each row saying why.",
@@ -3066,7 +3068,17 @@ export const en = {
       cantUse: (count: number) => `${n(count)} ${count === 1 ? "row has" : "rows have"} something Beeline can't use as it stands.`,
       staffGrey: (count: number) => `${n(count)} ${count === 1 ? "row has" : "rows have"} changes only in columns Beeline doesn't read from this file.`,
       staffNotes: "Each row's note in the file says what differs, or what is wrong.",
-      staffNothingChanged: "Beeline doesn't change any record from a staff upload yet.",
+      staffOnlyDeterminations:
+        "Applying this file records each changed determination as a new one, and leaves the earlier determinations as they are. Beeline doesn't change anything else from a staff upload yet.",
+      determinationsReady: (count: number, split: string) => `${n(count)} ${count === 1 ? "determination" : "determinations"} ready to record${split}.`,
+      determinationsRecord: (count: number) => `Record ${n(count)} ${count === 1 ? "determination" : "determinations"}`,
+      determinationsRecorded: (count: number, split: string, when: string, who: string) =>
+        `${who} recorded ${n(count)} ${count === 1 ? "determination" : "determinations"}${split} from this file on ${when}. The earlier determinations are unchanged. The file with notes says what became of each row.`,
+      /** One line for each person the determinations will be recorded as, before the button. */
+      determinationsBy: (count: number, name: string, expert: boolean) => `${name === "" ? "No determiner" : name}, ${expert ? "expert" : "not expert"}: ${n(count)}`,
+      determinationsByHeading: "They will be recorded as identified by:",
+      determinationsConflict: "Beeline was busy with another change, so nothing was recorded. Choose Record again in a moment.",
+      determinationsChanged: "Something changed in Beeline after this page was shown, so nothing was recorded. This is how things stand now.",
       /** Programs the person does not lead whose records an upload changes (beeline-kgyd.13): one line for each, with its count. A program is named as people abbreviate it. */
       otherProgramSamples: (abbreviation: string, count: number, split: string) =>
         `${n(count)} ${count === 1 ? "sample" : "samples"} in ${abbreviation}, a program you don't lead${split}.`,
@@ -3219,6 +3231,15 @@ export const en = {
     notes: {
       notSaved: (why: string) => `Not saved: ${why}`,
       cantUse: (why: string) => `Can't use: ${why}`,
+      /** The determiner, and whether they are an expert, as it will be or was recorded, then the date. */
+      detail: (by: string, expert: boolean, date: string) =>
+        `${by === "" ? "no determiner" : `${by}, ${expert ? "an expert" : "not an expert"}`}${date === "" ? ", no date identified" : `, identified ${date}`}`,
+      willRecord: (name: string, detail: string) => `Will be recorded as a new determination: ${name}, by ${detail}.`,
+      recorded: (name: string, detail: string) => `Recorded: ${name}, by ${detail}.`,
+      notRecordedNow: "Not recorded: this row was not among those recorded when the file was applied.",
+      notRecorded: (why: string) => `Not recorded: ${why}`,
+      determinerUnknown: (name: string) =>
+        name === "" ? "identifiedBy is blank, so Beeline can't tell who identified it. Type the person's name." : `Beeline doesn't know a person named ${name}. Type a name as the identifiers tab spells it.`,
       differs: (cells: string) => `Differs: ${cells}.`,
       notRead: (cells: string) => `Not read from this file: ${cells}.`,
       grey: "Your changes to the grey columns aren't saved. Beeline reads only scientificName, sex and caste.",
@@ -3300,6 +3321,15 @@ export const en = {
           "this bee isn't one you can name. If it's a bee of someone you act for, choose Act for them in your account menu and upload the file again; otherwise leave this row as it is.",
         name_not_in_tree: "Beeline doesn't know this name. Name it on Identify specimens.",
         name_ambiguous: "Beeline has this name at more than one rank. Name it on Identify specimens.",
+        staff_name_unknown: "{name} isn't a name in Beeline's taxonomy. Type a name from the names tab.",
+        staff_name_ambiguous: "{name} matches more than one name in Beeline's taxonomy, so Beeline can't tell which is meant. Type the name as the names tab has it.",
+        determiner_unknown: "Beeline doesn't know the person named in identifiedBy. Type a name as the identifiers tab spells it.",
+        determiner_ambiguous: "More than one person in Beeline is named {name}, so Beeline can't tell which is meant.",
+        determiner_unsaid: "identifiedBy is blank, so Beeline can't tell who identified it under the new name. Type who identified it.",
+        date_unsaid:
+          "the date identified is still the one from the download, which was for the earlier name or identifier. Give the date of this identification, or clear the cell.",
+        date_before_collection: "the date identified, {name}, is before the specimen was collected. Correct it, or clear the cell.",
+        determination_changed_since: "this bee was identified again in Beeline after the file was downloaded. Download a new file.",
         sex_not_draft: "sex must be female or male, or blank.",
         caste_not_taken: "this kind of bee has no castes. Clear the caste.",
         caste_no_sex: "give the sex too: a gyne or worker is female, and a drone is male.",

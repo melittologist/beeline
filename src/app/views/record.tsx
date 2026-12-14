@@ -1564,7 +1564,7 @@ function SampleHistory({ m, history: logged }: { m: Messages; history: readonly 
  * replace. Where the two differ the page says why, because a volunteer whose
  * later identification is not the one in use is owed the reason.
  */
-export function Determinations({ m, events }: { m: Messages; events: readonly DeterminationEvent[] }) {
+export function Determinations({ m, events, admin = false }: { m: Messages; events: readonly DeterminationEvent[]; admin?: boolean }) {
   const d = m.record.determinations;
   if (events.length === 0) {
     return (
@@ -1640,7 +1640,15 @@ export function Determinations({ m, events }: { m: Messages; events: readonly De
             cell: (e) => (
               <>
                 {m.format.day(e.recorded_at)}
-                <Meta block>{d.channels[e.channel] ?? e.channel}</Meta>
+                <Meta block>
+                  {e.upload_id === null ? (
+                    (d.channels[e.channel] ?? e.channel)
+                  ) : admin ? (
+                    <a href={`/uploads/${e.upload_id}`}>{d.channels.uploaded_file}</a>
+                  ) : (
+                    d.channels.uploaded_file
+                  )}
+                </Meta>
               </>
             ),
           },
@@ -1867,7 +1875,7 @@ export function SpecimenPage({
 
       {/* The history first: it is why this page exists. */}
       <Card>
-        <Determinations m={m} events={events} />
+        <Determinations m={m} events={events} admin={admin} />
         {/* Only the person whose specimen it is can name it on that screen,
             so staff browsing someone else's are not pointed there. */}
         {sample.mine && !events.some((e) => !e.is_expert) && (

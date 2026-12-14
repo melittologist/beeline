@@ -9,7 +9,7 @@ import { Button, Callout, Card, DataTable, EmptyState, Field, LinkButton, Meta, 
  * person's earlier uploads, and one upload's page. The page is a few counts
  * and two actions, never a list of rows: what is wrong with a row is a note on
  * that row of the file handed back (src/app/upload-notes.ts; Peter,
- * 2026-11-18). Staff's upload changes nothing; a volunteer's saves their own
+ * 2026-11-18). A staff member's upload records changed determinations (beeline-kgyd.14); a volunteer's saves their own
  * identifications to Identify specimens (beeline-kgyd.7).
  */
 
@@ -92,6 +92,24 @@ export interface VolunteerPreview {
   changedSince: boolean;
 }
 
+/** What a staff member's specimens file shows beyond the counts: the form that records its determinations, and whether it did. */
+export interface DeterminationsPreview {
+  /** What recording would write, carried by the form so that recording refuses a page that went stale. */
+  digest: string;
+  /** The person looking is the staff member who uploaded the file, it is not applied yet, and there is something to record. */
+  canApply: boolean;
+  /** How many will be recorded. */
+  ready: number;
+  /** Who they will be recorded as, with how many each. */
+  by: Array<{ name: string; expert: boolean; count: number }>;
+  /** When the determinations were recorded, by whom, how many and in which seasons, once they were. */
+  applied: { at: Date; by: string; count: number; split: SeasonSplit } | null;
+  /** Recording was asked for while something else was writing, so nothing was recorded and trying again will do. */
+  busy: boolean;
+  /** Recording was asked for, but something had changed since the page was shown, so this is how things stand now. */
+  changedSince: boolean;
+}
+
 /** What the samples file's page shows beyond the counts: the form that applies it, and what applying has done. */
 export interface SamplesPreview {
   /** What applying would do, carried by the form so that applying refuses a page that went stale. */
@@ -134,6 +152,7 @@ export function UploadPreview({
   staffSummary = null,
   samplesSummary = null,
   samples = null,
+  determinations = null,
   staff = true,
   notesCopy = false,
 }: {
@@ -149,6 +168,8 @@ export function UploadPreview({
   samplesSummary?: SamplesSummary | null;
   /** The samples file's form and state. */
   samples?: SamplesPreview | null;
+  /** The staff member's specimens file's form and state. */
+  determinations?: DeterminationsPreview | null;
   /** Whether the reader is staff, who alone can open the copy kept in the program's shared drive. */
   staff?: boolean;
   /** The file with notes is a copy Beeline makes, since the person's own file cannot have a column added safely. */
@@ -169,6 +190,7 @@ export function UploadPreview({
     if (s.grey > 0) lines.push(p.grey(s.grey));
   } else if (staffSummary !== null) {
     const s = staffSummary;
+    if (total(s.ready) > 0 && determinations?.applied == null) lines.push(p.determinationsReady(total(s.ready), split(s.ready)));
     if (s.differ > 0) lines.push(p.differ(s.differ));
     if (s.cantUse > 0) lines.push(p.cantUse(s.cantUse));
     if (s.same > 0) lines.push(p.same(s.same));
@@ -199,7 +221,7 @@ export function UploadPreview({
     volunteer !== null
       ? volunteer.summary.notSaved + volunteer.summary.grey > 0
       : staffSummary !== null
-        ? staffSummary.same < staffSummary.rows
+        ? staffSummary.same < staffSummary.rows || staffSummary.recorded > 0
         : samplesSummary !== null && samplesSummary.counts.same.active + samplesSummary.counts.same.settled + samplesSummary.counts.same.unplaced < samplesSummary.rows;
   return (
     <>
@@ -219,7 +241,12 @@ export function UploadPreview({
         </Callout>
       )}
       {volunteer !== null && volunteer.changedSince && <Callout tone="warning">{p.changedSince}</Callout>}
-      {staffSummary !== null && <Callout>{p.staffNothingChanged}</Callout>}
+      {determinations?.applied != null && (
+        <Callout tone="success">{p.determinationsRecorded(determinations.applied.count, split(determinations.applied.split), m.format.dateTime(determinations.applied.at), determinations.applied.by)}</Callout>
+      )}
+      {determinations !== null && determinations.changedSince && <Callout tone="warning">{p.determinationsChanged}</Callout>}
+      {determinations !== null && determinations.busy && <Callout tone="warning">{p.determinationsConflict}</Callout>}
+      {staffSummary !== null && <Callout>{p.staffOnlyDeterminations}</Callout>}
       {staffSummary !== null && staffSummary.otherPrograms.length > 0 && (
         <>
           <p>{p.staffOtherPrograms}</p>
@@ -359,11 +386,27 @@ export function UploadPreview({
           </LinkButton>
         </p>
       )}
+      {determinations !== null && determinations.canApply && (
+        <>
+          <p>{p.determinationsByHeading}</p>
+          <ul>
+            {determinations.by.map((b) => (
+              <li>{p.determinationsBy(b.count, b.name, b.expert)}</li>
+            ))}
+          </ul>
+        </>
+      )}
       <div class="row">
         {volunteer !== null && volunteer.canSave && (
           <form method="post" action={`${uploadHref(upload.entity_id)}/apply`}>
             <input type="hidden" name="digest" value={volunteer.digest} />
             <Button>{p.save(volunteer.summary.ready)}</Button>
+          </form>
+        )}
+        {determinations !== null && determinations.canApply && (
+          <form method="post" action={`${uploadHref(upload.entity_id)}/apply-determinations`}>
+            <input type="hidden" name="digest" value={determinations.digest} />
+            <Button>{p.determinationsRecord(determinations.ready)}</Button>
           </form>
         )}
         {notes && (

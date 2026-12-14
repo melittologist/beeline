@@ -138,6 +138,15 @@ export const HOLD_REASONS = [
   "drone_unsaid",
   "already_said",
   "matches_another",
+  // A staff member's determination, which becomes a new recorded determination (src/app/upload-determinations.ts).
+  "staff_name_unknown",
+  "staff_name_ambiguous",
+  "determiner_unknown",
+  "determiner_ambiguous",
+  "determiner_unsaid",
+  "date_unsaid",
+  "date_before_collection",
+  "determination_changed_since",
 ] as const;
 export type HoldReason = (typeof HOLD_REASONS)[number];
 /** The reasons only a volunteer's drafts hold for (src/app/upload-drafts.ts), never the comparison itself. */
@@ -151,6 +160,17 @@ export const DRAFT_HOLDS: readonly HoldReason[] = [
   "drone_unsaid",
   "already_said",
   "matches_another",
+];
+/** The reasons only a staff member's determinations hold for (src/app/upload-determinations.ts), never the comparison itself. */
+export const DETERMINATION_HOLDS: readonly HoldReason[] = [
+  "staff_name_unknown",
+  "staff_name_ambiguous",
+  "determiner_unknown",
+  "determiner_ambiguous",
+  "determiner_unsaid",
+  "date_unsaid",
+  "date_before_collection",
+  "determination_changed_since",
 ];
 const ROW_HOLDS: readonly HoldReason[] = ["no_id", "repeated", "no_specimen", "number_disagrees"];
 

@@ -111,6 +111,7 @@ import {
   type ParsedUpload,
 } from "./upload-plan.js";
 import { draftPlan, draftState, fileSpecimenIds, type DraftWho } from "./upload-drafts.js";
+import { determinationPlan, recordDeterminations, recordedRows, type RecordedRow } from "./upload-determinations.js";
 import { notesFile, samplesClaimedSummary, samplesNotes, staffNotes, volunteerNotes } from "./upload-notes.js";
 import { canAnnotate } from "./xlsx-annotate.js";
 import { ownIdentifications, ownVersion, withOwnIdentification } from "./own-identification.js";
@@ -426,6 +427,9 @@ export interface AppDeps {
  * after the gate (and everything added later by other modules) sees a
  * session or doesn't run: no anonymous reads, structurally.
  */
+/** The plan a page showed is no longer how things stand, so recording rolls back. */
+class StalePlan extends Error {}
+
 export function createApp({
   db,
   config,
@@ -3210,8 +3214,13 @@ export function createApp({
       return { kind: "samples" as const, plan, outcomes, noted: samplesNotes(m, kept.upload, plan, outcomes, !c.get("admin")) };
     }
     if (kept.staffFile) {
-      const plan = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...(c.get("admin") ? {} : { view: { reader: readerOf(c) } }) });
-      return { kind: "staff" as const, plan, noted: staffNotes(m, kept.upload, plan) };
+      const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...(c.get("admin") ? {} : { view: { reader: readerOf(c) } }) });
+      // Staff's determinations become new determinations (beeline-kgyd.14); someone no longer staff is only shown the comparison.
+      if (!c.get("admin")) return { kind: "staff" as const, plan: compared, dets: null, noted: staffNotes(m, kept.upload, compared) };
+      const dets = await determinationPlan(db, compared);
+      const recorded = row.applied_at === null ? new Map<number, RecordedRow>() : await recordedRows(db, row.entity_id);
+      const noted = staffNotes(m, kept.upload, dets.plan, { ready: dets.lines, split: dets.ready, recorded, applied: row.applied_at !== null });
+      return { kind: "staff" as const, plan: dets.plan, dets, noted };
     }
     const drafts = await volunteerDrafts(c, row, kept.upload);
     return { kind: "volunteer" as const, drafts, plan: drafts.plan, noted: volunteerNotes(m, kept.upload, drafts) };
@@ -3224,7 +3233,7 @@ export function createApp({
     kept: { upload: ParsedUpload; bytes: Uint8Array },
     outcome: UploadOutcome,
     changedSince = false,
-    samplesNotice: "changed" | "nothing_ticked" | "confirm_elsewhere" | null = null,
+    samplesNotice: "changed" | "nothing_ticked" | "confirm_elsewhere" | "conflict" | null = null,
   ) => {
     const m = c.get("m");
     const { sha256: _kept, uploaded_by: _by, applied_at, draft_count, stopped_row, ...shown } = row;
@@ -3238,6 +3247,19 @@ export function createApp({
             canSave: draftWho(c, row).theirs && applied_at === null && outcome.drafts.lines.length > 0,
             applied: applied_at === null ? null : { at: applied_at, count: draft_count ?? 0 },
             changedSince,
+          };
+    // The staff member who uploaded a specimens file records its determinations, unless viewing as somebody else.
+    const determinations =
+      outcome.kind !== "staff" || outcome.dets === null
+        ? null
+        : {
+            digest: outcome.dets.digest,
+            canApply: c.get("admin") && row.uploaded_by === c.get("session").personId && applied_at === null && outcome.dets.lines.length > 0,
+            ready: outcome.dets.lines.length,
+            by: outcome.dets.by,
+            applied: applied_at === null ? null : { at: applied_at, by: row.uploader, count: draft_count ?? 0, split: outcome.noted.summary.recordedSplit },
+            changedSince,
+            busy: samplesNotice === "conflict",
           };
     // The staff member who uploaded a samples file applies it, unless viewing as somebody else.
     const samples =
@@ -3254,7 +3276,7 @@ export function createApp({
                 return k.newReady.active + k.newReady.settled + k.newReady.unplaced + k.newHeld.active + k.newHeld.settled + k.newHeld.unplaced > 0 || (() => { const x = outcome.noted.summary.changes?.samples; return x !== undefined && x.active + x.settled + x.unplaced > 0; })();
               })(),
             applied: applied_at === null ? null : { at: applied_at, by: row.uploader },
-            notice: samplesNotice,
+            notice: samplesNotice === "conflict" ? null : samplesNotice,
             stoppedRow: stopped_row,
             canRetry: c.get("admin") && stopped_row !== null,
             stoppedNote: stopped_row === null ? null : (outcome.outcomes.find((o) => o.outcome === "pending" && o.detail !== null)?.detail ?? null),
@@ -3281,6 +3303,7 @@ export function createApp({
           staffSummary={outcome.kind === "staff" ? outcome.noted.summary : null}
           samplesSummary={outcome.kind === "samples" ? outcome.noted.summary : null}
           samples={samples}
+          determinations={determinations}
           staff={c.get("admin")}
           notesCopy={!canAnnotate(kept.bytes, kept.upload.sheetName).ok}
         />,
@@ -3376,6 +3399,55 @@ export function createApp({
       return true;
     });
     return saved ? c.redirect(uploadHref(row.entity_id), 303) : stale();
+  });
+
+  // Recording a staff member's determinations (beeline-kgyd.14). The plan is worked out again from the kept file and must
+  // be the plan the page showed (the form carries its digest). The row saying the upload was applied and the new
+  // determinations go in one transaction; the row's key stops a second submission recording them twice, and the
+  // transaction records nothing if a specimen's determination of record is no longer the one the plan was made against.
+  app.post("/uploads/:id{[0-9]+}/apply-determinations", async (c) => {
+    const refused = uploadsGate(c);
+    if (refused !== null) return refused;
+    const m = c.get("m");
+    if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
+    const row = await visibleUpload(c, Number(c.req.param("id")));
+    if (row === null || !c.get("admin") || row.uploaded_by !== c.get("session").personId || !(await isStaff(row.uploaded_by))) {
+      return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
+    }
+    if (row.applied_at !== null) return c.redirect(uploadHref(row.entity_id), 303);
+    const asked = String((await c.req.formData()).get("digest") ?? "");
+    const kept = await readKept(c, row, layoutFor(true));
+    if (kept.problem !== undefined) return kept.problem;
+    if (!kept.staffFile || kept.upload.layout.kind !== "specimens") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
+    const applied = async () => (await db.selectFrom("upload_applied").select("upload_id").where("upload_id", "=", row.entity_id).executeTakeFirst()) !== undefined;
+    // A second submission whose page was worked out after the first recorded sees the recorded rows as the same as Beeline has: it is told what was recorded.
+    const stale = async () => ((await applied()) ? c.redirect(uploadHref(row.entity_id), 303) : previewPage(c, row, kept, await uploadOutcome(c, row, kept), true));
+    const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by });
+    const dets = await determinationPlan(db, compared);
+    if (dets.digest !== asked || dets.lines.length === 0) return stale();
+    // One turn at a time, the turn that saves a volunteer's drafts (src/app/determine.ts): two recordings cannot both write.
+    let recorded = false;
+    try {
+      recorded = await inDraftTurn(async () => {
+        if (await applied()) return true;
+        const now = new Date();
+        return db.transaction().execute(async (trx) => {
+          await trx.insertInto("upload_applied").values({ upload_id: row.entity_id, applied_by: row.uploaded_by, applied_at: now.toISOString(), draft_count: dets.lines.length }).execute();
+          const done = await recordDeterminations(trx, dets.lines, { uploadId: row.entity_id, fileName: row.file_name, uploadedAt: new Date(row.uploaded_at), sheet: kept.upload.sheetName, now });
+          // Throwing rolls back the row saying the upload was applied with the rest.
+          if (!done) throw new StalePlan();
+          return true;
+        });
+      });
+    } catch (err) {
+      if (err instanceof StalePlan) return stale();
+      // A second submission got there first: the key on the upload's row refused this one.
+      if (await applied()) return c.redirect(uploadHref(row.entity_id), 303);
+      // Lost a write to a job that was working on the same rows: nothing was recorded, and trying again will do.
+      if (isWriteConflict(err)) return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, "conflict")).text(), 409);
+      throw err;
+    }
+    return recorded ? c.redirect(uploadHref(row.entity_id), 303) : stale();
   });
 
   // Applying a staff member's samples file (beeline-kgyd.4.10): its new rows become trap samples. The plan is worked

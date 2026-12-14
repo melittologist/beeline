@@ -297,7 +297,7 @@ describe("the page and the file with notes", () => {
     const page = await f.app.request(location);
     expect(page.status).toBe(200);
     const body = await page.text();
-    expect(body).toContain(esc(p.staffNothingChanged));
+    expect(body).toContain(esc(p.staffOnlyDeterminations));
     expect(body).toContain(p.rows(4));
     expect(body).toContain(p.differ(3));
     expect(body).toContain(esc(p.cantUse(1)));
