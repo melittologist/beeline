@@ -2630,14 +2630,14 @@ describe("the specimens Excel file's tabs, shading and suggestions (beeline-kgyd
       expect(xml).not.toContain(`sqref="${letter("identifiedBy")}2:`);
       expect(xml).not.toContain("identifiers!");
       // The suggestions never warn: only the vocabularies this file reads do.
-      expect([...xml.matchAll(/errorStyle="warning"/g)]).toHaveLength(4);
+      expect([...xml.matchAll(/errorStyle="warning"/g)]).toHaveLength(5);
     });
 
     it("warns, and does not refuse, in the columns that take a few words that this file reads, naming the column", async () => {
       const { bytes } = await download();
       const xml = sheetXml(bytes);
       const head = rowsOf(book(bytes), "specimens")[0]!;
-      for (const column of ["identificationQualifier", "sex", "caste", "disposition"]) {
+      for (const column of ["identificationQualifier", "sex", "caste", "identifiedByExpert", "disposition"]) {
         const l = columnName(head.indexOf(column));
         const validation = new RegExp(
           `<dataValidation type="list" errorStyle="warning" allowBlank="1" showErrorMessage="1" errorTitle="([^"]*)" error="([^"]*)" sqref="${l}2:${l}\\d+"><formula1>words!\\$([A-Z]+)\\$2:\\$[A-Z]+\\$(\\d+)</formula1>`,
@@ -2673,11 +2673,11 @@ describe("the specimens Excel file's tabs, shading and suggestions (beeline-kgyd
       expect(head).toEqual([
         "fieldNumber", "sampleNumber", "specimenNumber", "recordedBy", "eventDate", "samplingProtocol", "locality", "county", "stateProvince",
         "decimalLatitude", "decimalLongitude", "coordinateUncertaintyInMeters", "minimumElevationInMeters", "maximumElevationInMeters", "associatedTaxa", "hostFamily",
-        "scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified", "disposition", "occurrenceRemarks",
+        "scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "identifiedByExpert", "dateIdentified", "disposition", "occurrenceRemarks",
         "specimenId", "specimenVersion",
       ]);
       expect(grey).toEqual([...SPECIMENS_LAYOUT.recognise, "specimenId", "specimenVersion"]);
-      expect(bold).toEqual(["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified", "disposition", "occurrenceRemarks"]);
+      expect(bold).toEqual(["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "identifiedByExpert", "dateIdentified", "disposition", "occurrenceRemarks"]);
       // The shaded set is the complement of what the comparison reads from this file, worked out here from its own rules:
       // every column that belongs to a unit the layout reads is white, every other is grey.
       expect(grey).toEqual(head.filter((c) => !SPECIMENS_LAYOUT.read.includes(c)));
@@ -2701,9 +2701,9 @@ describe("the specimens Excel file's tabs, shading and suggestions (beeline-kgyd
       expect(text(en.workbook.about.purposeTopic)).toBe(en.workbook.about.purpose);
       expect(text(en.workbook.about.leaveTopic)).toBe(en.workbook.about.leave);
       for (const key of ["specimenId", "specimenVersion"]) expect(en.workbook.about.leaveTopic).toContain(key);
-      // A name that is not on the identifiers tab is not a fault.
+      // A person Beeline does not know is held, and the column says so.
       expect(text("identifiedBy")).toBe(en.workbook.about.identifiedBy);
-      expect(en.workbook.about.identifiedBy).toMatch(/not on the identifiers tab is fine/);
+      expect(en.workbook.about.identifiedBy).toMatch(/Beeline doesn't know is not recorded/);
       expect(text(en.workbook.about.lookupTopic)).toBe(en.workbook.about.lookup);
       // What a column takes is the vocabulary the comparison holds it to, and the page's own words for dates.
       expect(text("sex")).toBe(en.workbook.about.oneOf(["female", "male", "gynandromorph"].join(", ")));

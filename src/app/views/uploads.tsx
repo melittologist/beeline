@@ -9,7 +9,7 @@ import { Button, Callout, Card, DataTable, EmptyState, Field, LinkButton, Meta, 
  * person's earlier uploads, and one upload's page. The page is a few counts
  * and two actions, never a list of rows: what is wrong with a row is a note on
  * that row of the file handed back (src/app/upload-notes.ts; Peter,
- * 2026-11-18). Staff's upload changes nothing; a volunteer's saves their own
+ * 2026-11-18). A staff member's upload records changed determinations (beeline-kgyd.14); a volunteer's saves their own
  * identifications to Identify specimens (beeline-kgyd.7).
  */
 
