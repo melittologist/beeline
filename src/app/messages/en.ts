@@ -2986,7 +2986,7 @@ export const en = {
     title: "Edited downloads",
     heading: "Compare an edited download",
     intro:
-      "Upload an Excel file for editing specimens that you downloaded from Specimens, or one for editing samples that you downloaded from Samples, and edited. Beeline counts what differs from what it has, and gives the file back with a note on each row. From a samples file, staff can apply the new rows as trap samples; differences on existing samples, and a specimens file from staff can apply its changed determinations, each as a new determination. Everything else in them is only shown, not applied.",
+      "Upload an Excel file for editing specimens that you downloaded from Specimens, or one for editing samples that you downloaded from Samples, and edited. Beeline counts what differs from what it has, and gives the file back with a note on each row. From a samples file, staff can apply the new rows as trap samples, and can tick the kinds of change to make to existing samples. From a specimens file, staff can record the changed determinations, each as a new determination. Everything else in the files is only shown, not applied.",
     headingVolunteer: "Upload your identifications",
     introVolunteer:
       "Upload the Excel file you downloaded from Specimens and edited. Beeline says how many of your identifications it can save, and saves them when you choose. If some can't be saved, you can download your file with a note on each row saying why.",

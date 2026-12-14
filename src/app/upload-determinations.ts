@@ -208,6 +208,11 @@ async function expertsAmong(db: Kysely<Database>, ids: readonly number[]): Promi
 const sameDeterminer = (a: { determinerId: number | null; determinerName: string | null }, b: { determinerId: number | null; determinerName: string | null }) =>
   a.determinerId === b.determinerId && (a.determinerId !== null || (a.determinerName ?? null) === (b.determinerName ?? null));
 
+/** Whether a determination already says what a line would record. */
+const saysAlready = (e: Standing, l: DeterminationLine) =>
+  e.animalId === l.animalId && e.qualifier === l.qualifier && e.sex === l.sex && e.caste === l.caste && sameDeterminer(e, l) &&
+  e.isExpert === l.isExpert && e.determinedOn === l.determinedOn && e.precision === l.precision;
+
 export async function determinationPlan(db: Kysely<Database>, compared: UploadPlan): Promise<DeterminationPlan> {
   const mine = compared.differences.filter((d) => d.unit === "determination");
   const cellOf = (d: SpecimenDifference, column: string) => d.cells.find((c) => c.column === column);
@@ -375,13 +380,16 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   for (const l of lines) l.isExpert = l.determinerId !== null && experts.has(l.determinerId);
 
   // A row that says what any determination of the specimen already says (a determiner written as an alias of the person Beeline names, say) is the same as Beeline has.
+  const counts = structuredClone(compared.counts);
   const kept = lines.filter((l) => {
-    const same = (everyDetermination.get(l.specimenId) ?? []).some(
-      (e) =>
-        e.animalId === l.animalId && e.qualifier === l.qualifier && e.sex === l.sex && e.caste === l.caste && sameDeterminer(e, l) &&
-        e.isExpert === l.isExpert && e.determinedOn === l.determinedOn && e.precision === l.precision,
-    );
-    if (same) dropped.add(l.difference);
+    const same = (everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l));
+    if (same) {
+      dropped.add(l.difference);
+      // The row counts as the same as Beeline has, not as differing.
+      const season = l.settled ? "settled" : "active";
+      counts.withDifferences[season]--;
+      counts.unchanged[season]++;
+    }
     return !same;
   });
 
@@ -396,6 +404,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   const by = [...counted.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const plan: UploadPlan = {
     ...compared,
+    counts,
     differences: compared.differences.filter((d) => !dropped.has(d)),
     held: held.sort((a, b) => a.row - b.row),
   };
@@ -428,11 +437,14 @@ export const provenanceId = (uploadId: number) => `upload:${uploadId}`;
 /**
  * Records each line as a new determination and its provenance, in the caller's transaction. Returns false, writing
  * nothing, when a specimen's determination of record is not the one the plan was worked out against: something was
- * recorded on it since the page was shown.
+ * recorded on it since the page was shown, or when a specimen already has a determination saying what a line would record.
  */
 export async function recordDeterminations(trx: Transaction<Database>, lines: readonly DeterminationLine[], rec: Recording): Promise<boolean> {
   const now = await recordOf(trx, lines.map((l) => l.specimenId));
   if (lines.some((l) => (now.get(l.specimenId) ?? null) !== l.standingId)) return false;
+  // Another upload may have recorded the same thing without changing the record (a non-expert row under an expert one).
+  const existing = await standingOf(trx as unknown as Kysely<Database>, "specimen_id", [...new Set(lines.map((l) => l.specimenId))]);
+  if (lines.some((l) => existing.some((e) => e.specimenId === l.specimenId && saysAlready(e, l)))) return false;
   for (const l of lines) {
     // Typed in the SQL: the driver cannot bind a bare null.
     const made = await sql<{ id: number }>`

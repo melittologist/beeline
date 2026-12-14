@@ -155,6 +155,8 @@ describe("a staff member's determinations", () => {
     const again = await preview(f, bytes);
     expect(again.digest).toBeNull();
     expect(again.html).not.toContain(p.determinationsRecord(2));
+    // The rows the filter dropped count as the same as Beeline has, not as differing.
+    expect(again.html).not.toMatch(/[1-9]\d* rows? differs?\b/);
     expect(await determinations(f)).toHaveLength(5);
   });
 
@@ -168,6 +170,25 @@ describe("a staff member's determinations", () => {
     expect(await written(f)).toEqual([[String(f.ids.a1), "false", "Dee Determiner", "male", "null", "null", `2024-05-03`, "null"]]);
     const again = await preview(f, bytes);
     expect(again.digest).toBeNull();
+    expect(await written(f)).toHaveLength(1);
+  });
+
+  it("records nothing when another upload already recorded the same determination without changing the record", async () => {
+    const f = await uploadFixture();
+    const bytes = edited(await f.file(), [{ id: f.ids.a1, set: { sex: "male" } }]);
+    const plan = async () => {
+      const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+      if (!parsed.ok) throw new Error("refused");
+      return determinationPlan(f.db, parsed.plan);
+    };
+    const first = await plan();
+    const second = await plan();
+    expect(first.lines).toHaveLength(1);
+    expect(second.lines).toHaveLength(1);
+    const rec = { fileName: "x.xlsx", uploadedAt: new Date(), sheet: "specimens", now: new Date() };
+    expect(await f.db.transaction().execute((trx) => recordDeterminations(trx, first.lines, { ...rec, uploadId: 1 }))).toBe(true);
+    expect(await written(f)).toHaveLength(1);
+    expect(await f.db.transaction().execute((trx) => recordDeterminations(trx, second.lines, { ...rec, uploadId: 2 }))).toBe(false);
     expect(await written(f)).toHaveLength(1);
   });
 
