@@ -20,7 +20,7 @@ Filters on the left narrow the data, and every table and chart can be downloaded
 
 ## What it means for Beeline
 
-- **Most of it is the same counting the Stewardship Report and a volunteer dashboard need:** what was found, when and where, on which plants, and by whom. It also shows what one atlas's staff report to their partners. The Stewardship Report's port is [#282](https://github.com/rainhead/beeline/issues/282), and a measure of how rare a species is is [#284](https://github.com/rainhead/beeline/issues/284).
+- **Most of it is the same counting the Stewardship Report and a volunteer dashboard need:** what was found, when and where, on which plants, and by whom. It also shows what one atlas's staff report to their partners. The Stewardship Report's port is [#282](https://github.com/melittologist/beeline/issues/282), and a measure of how rare a species is is [#284](https://github.com/melittologist/beeline/issues/284).
 - **Beeline can supply the joined data directly.** [`src/legacy-export.ts`](../../src/legacy-export.ts) writes old Beeline's occurrences file, plant columns included, from current data. One file from it would replace the app's join against a year-old copy and fill the 53 gaps, for any atlas whose records Beeline holds.
 - **Two parts are specific to BC.** The ranks come from a Canadian source, and the regions are BC's regional districts and municipalities. Oregon, Washington and Idaho would need counties, and state ranks from NatureServe, which leave most bees unranked too.
 

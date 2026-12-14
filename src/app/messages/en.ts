@@ -279,7 +279,7 @@ export const en = {
      */
     credits: {
       /** The repository is public (Peter, 2026-10-26: the footer might as well link it). */
-      source: { lead: "Beeline's source code is on", label: "GitHub", href: "https://github.com/rainhead/beeline" },
+      source: { lead: "Beeline's source code is on", label: "GitHub", href: "https://github.com/melittologist/beeline" },
       /**
        * Ecdysis asks to be cited, and for its occurrence data the collections
        * that published it (its Data Usage Guidelines): Beeline reads its

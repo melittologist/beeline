@@ -20,7 +20,7 @@ export const DISCOVERLIFE_URL = "https://zenodo.org/api/records/19954082/files/d
 export const DISCOVERLIFE_MD5 = "3b7af02a08a956a8f2a5f2586294179e";
 export const DISCOVERLIFE_RELEASE = "v57.0";
 export const DISCOVERLIFE_CITATION = "Ascher, J. S. and J. Pickering (2024), Discover Life bee species guide and world checklist";
-const USER_AGENT = "beeline (https://github.com/rainhead/beeline)";
+const USER_AGENT = "beeline (https://github.com/melittologist/beeline)";
 
 /** Where `pnpm discoverlife:load` keeps the fetch, relative to the working directory like every other data/ input. */
 export const LIVE_DISCOVERLIFE_DIR = "data/discoverlife";

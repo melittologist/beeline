@@ -182,7 +182,7 @@ Peter decided at the taxonomists' meeting that how to handle the coordinates
 of a rare host plant is a question for export, and must not stop a sample's
 labels printing. He then decided that labels and every export carry true
 coordinates "until someone tells me differently". Oregon's answer of
-2026-10-21 ([gh-13](https://github.com/rainhead/beeline/issues/13#issuecomment-6327141377))
+2026-10-21 ([gh-13](https://github.com/melittologist/beeline/issues/13#issuecomment-6327141377))
 agrees with this.
 
 So the revelation question above is no longer a go-live blocker: no atlas is

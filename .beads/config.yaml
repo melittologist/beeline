@@ -66,4 +66,4 @@
 # - github.token    → use GITHUB_TOKEN env var instead
 
 sync:
-    remote: "git+https://github.com/rainhead/beeline.git"
+    remote: "git+https://github.com/melittologist/beeline.git"

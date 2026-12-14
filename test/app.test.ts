@@ -151,7 +151,7 @@ describe("app scaffold", () => {
       expect(body, String(login)).toContain("© OpenStreetMap contributors");
       expect(body, String(login)).toContain("Copernicus DEM GLO-30");
       expect(body, String(login)).toContain("Ecdysis and the collections that publish through it");
-      expect(body, String(login)).toContain(`href="https://github.com/rainhead/beeline"`);
+      expect(body, String(login)).toContain(`href="https://github.com/melittologist/beeline"`);
     }
   });
 

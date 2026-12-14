@@ -2,7 +2,7 @@
 
 Part of Beeline's architecture notes; the index is [README.md](README.md).
 
-People register for Master Melittology in Ideal Logic, the registration platform OSU Extension uses. Since 2026-11-18 Ideal Logic gives Beeline one HTTP endpoint that returns every registrant: a name, an email address, a home address, the atlases they said they belong to, and an iNaturalist handle they typed. Beeline reads it for three things (epic beeline-w8ab): to find collectors it does not know, with their atlas; to look up where a collector's labels are mailed, at the moment staff download a print run's addresses; and, later, to email people. This reverses the decision of 2026-09-11 that Beeline would keep mailing addresses itself ([gh-34](https://github.com/rainhead/beeline/issues/34)).
+People register for Master Melittology in Ideal Logic, the registration platform OSU Extension uses. Since 2026-11-18 Ideal Logic gives Beeline one HTTP endpoint that returns every registrant: a name, an email address, a home address, the atlases they said they belong to, and an iNaturalist handle they typed. Beeline reads it for three things (epic beeline-w8ab): to find collectors it does not know, with their atlas; to look up where a collector's labels are mailed, at the moment staff download a print run's addresses; and, later, to email people. This reverses the decision of 2026-09-11 that Beeline would keep mailing addresses itself ([gh-34](https://github.com/melittologist/beeline/issues/34)).
 
 ## The rule: addresses never reach the disk
 

@@ -132,7 +132,7 @@ const DOWNLOAD_URL = "https://ecdysis.org/collections/download/downloadhandler.p
 const API_URL = "https://ecdysis.org/api/v2/occurrence";
 /** The v2 API answers 500 to a lower bound on dateLastModified without an upper one. */
 const FAR_FUTURE = "2999-01-01";
-const USER_AGENT = "beeline (https://github.com/rainhead/beeline)";
+const USER_AGENT = "beeline (https://github.com/melittologist/beeline)";
 
 export interface ProbeBaseline {
   /** Which scope this was counted for; exactly one of the two, as in EcdysisScope. */

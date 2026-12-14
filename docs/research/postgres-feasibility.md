@@ -13,7 +13,7 @@ decision](#the-decision), below).
 
 **Postgres gives the same answers.** Every one of the schema's 78 views returned the
 same rows on both engines, row for row, once the SQL was rewritten by
-a translator, [`src/postgres-port.ts`](https://github.com/rainhead/beeline/blob/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3/src/postgres-port.ts). The rewrite is
+a translator, [`src/postgres-port.ts`](https://github.com/melittologist/beeline/blob/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3/src/postgres-port.ts). The rewrite is
 mechanical: a list of rules, one for each DuckDB-only construct the SQL uses. It and a
 CI check that applied the schema to Postgres through it (beeline-l6w) were removed with
 the decision to stay; [Reproducing it](#reproducing-it) says where they are kept.
@@ -46,7 +46,7 @@ observations (parsing every `place_guess`, then ranking the parts) before keepin
 ## Each page's share of database time
 
 The queries each page of `bench:pages` sends, recorded and replayed on both engines by
-[`bench/postgres/pages.ts`](https://github.com/rainhead/beeline/blob/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3/bench/postgres/pages.ts). Postgres had an index on
+[`bench/postgres/pages.ts`](https://github.com/melittologist/beeline/blob/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3/bench/postgres/pages.ts). Postgres had an index on
 every foreign key, `work_mem` 64 MB, `shared_buffers` 512 MB and JIT off; with the
 defaults (4 MB, JIT on) it was slower still.
 
@@ -94,7 +94,7 @@ that is costly to compute is where it hurts.
 ## The nightly
 
 The batch half of the work, measured by
-[`bench/postgres/promotion.ts`](https://github.com/rainhead/beeline/blob/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3/bench/postgres/promotion.ts): observation
+[`bench/postgres/promotion.ts`](https://github.com/melittologist/beeline/blob/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3/bench/postgres/promotion.ts): observation
 promotion in the order the nightly runs it, each run one transaction rolled back.
 
 | Step | DuckDB | Postgres |
@@ -133,7 +133,7 @@ by way of numeric as DuckDB does.
 
 ## What a move would buy back
 
-From beeline-yfb and from building the nightly backup (rainhead/beeline#152), each
+From beeline-yfb and from building the nightly backup (melittologist/beeline#152), each
 something DuckDB 1.5.5 cannot do and Postgres can:
 
 - Change a deployed schema in place: add a constraint to an existing table, drop a
@@ -198,7 +198,7 @@ only to `userlogin`, so the staging tables have to be created with unquoted name
 ## Reproducing it
 
 The tools were removed with the decision. They are at commit
-[`07fd0f3`](https://github.com/rainhead/beeline/tree/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3), which the tag `postgres-port-2026-10` keeps reachable; check it out
+[`07fd0f3`](https://github.com/melittologist/beeline/tree/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3), which the tag `postgres-port-2026-10` keeps reachable; check it out
 in a worktree, and expect the translator to need rules for whatever DuckDB-only SQL
 has been written since.
 

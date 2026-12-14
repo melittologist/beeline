@@ -3,7 +3,7 @@
 This repo tracks work in **two** places, split by audience — the split is stated in
 [README.md](../../README.md#ways-of-working) and this file is its operational form.
 
-- **[GitHub Issues](https://github.com/rainhead/beeline/issues)** — anything discussion-shaped,
+- **[GitHub Issues](https://github.com/melittologist/beeline/issues)** — anything discussion-shaped,
   and customer requests and bugs. It is the venue where atlas staff (Andony, Arthur) can
   participate, so anything a non-developer might read, answer, or raise belongs here.
 - **[Beads](https://github.com/steveyegge/beads) (`bd`, in-repo)** — everything else:
@@ -19,7 +19,7 @@ one found while working is a bead (`beeline-d34`, `beeline-oyq`). Where this fil
 this file wins, and README.md is the authority behind it. When a GitHub discussion resolves into implementation work, the outcome becomes one or
 more beads that reference the issue by URL; the GitHub issue stays as the conversation.
 
-The repo is public ([memory](https://github.com/rainhead/beeline)): no volunteer PII in either
+The repo is public ([memory](https://github.com/melittologist/beeline)): no volunteer PII in either
 tracker.
 
 ## Beads conventions

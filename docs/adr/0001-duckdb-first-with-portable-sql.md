@@ -124,7 +124,7 @@ casually") is itself a DuckDB property. beeline-yfb has the reasoning.
 
 Both were measured on 2026-10-12
 ([docs/research/postgres-feasibility.md](../research/postgres-feasibility.md)).
-The syntax ports by rule: a translator, [`src/postgres-port.ts`](https://github.com/rainhead/beeline/blob/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3/src/postgres-port.ts),
+The syntax ports by rule: a translator, [`src/postgres-port.ts`](https://github.com/melittologist/beeline/blob/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3/src/postgres-port.ts),
 rewrote each DuckDB-only construct, and every view then answered the dev
 store's rows identically on Postgres 17. The design does not port by indexes: ported as
 written, most pages people open spent 5 to 20 times as long in the database,
@@ -143,4 +143,4 @@ write-up's [decision](../research/postgres-feasibility.md#the-decision). The
 translator, its CI check (beeline-l6w) and the benchmarks were dropped with
 the decision, since every new DuckDB-only construct would have needed a rule
 for a move nobody plans; they are kept at [the commit before
-removal](https://github.com/rainhead/beeline/tree/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3) for whoever revisits this.
+removal](https://github.com/melittologist/beeline/tree/07fd0f37f6a08c6baf3bef749d84c725fd9cc1a3) for whoever revisits this.
