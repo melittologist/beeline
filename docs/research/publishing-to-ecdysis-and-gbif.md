@@ -376,7 +376,7 @@ Columbia, if it agrees).
 - The first upload file holds Washington's 2026 season, and the 160 specimens from
   2025 whose labels were printed in February 2026, after that year's upload file was
   made. The other 6,645 printed Washington specimens from 2018 to 2025 that Ecdysis
-  does not hold wait on [issue 420](https://github.com/rainhead/beeline/issues/420);
+  does not hold wait on [issue 420](https://github.com/melittologist/beeline/issues/420);
   2,237 of them are one collector's trap and net specimens, probably a separate
   project (beeline-h6yi).
 - A new record in the file carries the determination of record only when it is an

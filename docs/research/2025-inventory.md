@@ -5,7 +5,7 @@ Read 2026-11-03 (Peter, with Claude), from the file Andony shared that day,
 (Drive file `1Elznt6C6C2ne9rS4c3H8nERNIKC767BU`), checked against the old system's pull of
 2026-11-03 04:35 UTC, the one production's first store was built from. The loader is
 [src/load-dispositions.ts](../../src/load-dispositions.ts); this note is what it was built
-against. GitHub [#244](https://github.com/rainhead/beeline/issues/244) carries the one
+against. GitHub [#244](https://github.com/melittologist/beeline/issues/244) carries the one
 question the reading raised, and Andony's answer. The file names volunteers, so it lives
 in the gitignored `data/`, and nobody is named here beyond what GitHub already says.
 

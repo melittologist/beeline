@@ -871,7 +871,7 @@ somewhere else, every night, that has been shown to restore.
 ### The nightly copy on the OSU shared drive
 
 The `store-backup` job ([`src/store-backup.ts`](../../src/store-backup.ts),
-beeline-elf, [#126](https://github.com/rainhead/beeline/issues/126)) runs at
+beeline-elf, [#126](https://github.com/melittologist/beeline/issues/126)) runs at
 3am Pacific, after the night's determinations and promotion (and ahead of the
 Sunday sweep and the Ecdysis fetch, so neither can push it past the 5am end of
 the night window; what Ecdysis sends back is in the next night's copy), and

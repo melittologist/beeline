@@ -2,8 +2,8 @@
 
 **Status:** **accepted** (2026-10-21) · proposed 2026-09-09, awaiting Arthur
 and Andony settling the one question left on
-[gh-17](https://github.com/rainhead/beeline/issues/17) · accepted on
-[Arthur's answer](https://github.com/rainhead/beeline/issues/17#issuecomment-6327562233)
+[gh-17](https://github.com/melittologist/beeline/issues/17) · accepted on
+[Arthur's answer](https://github.com/melittologist/beeline/issues/17#issuecomment-6327562233)
 that a bad-data reprint keeps its number, which is decision (2) as written,
 so nothing below changes and the reprint path of phase 5 (beeline-1kb.5) is
 no longer gated · the evidence is
@@ -135,7 +135,7 @@ proposal it motivates is beeline-1kb.15.
 
 Phase 5 has to decide how a number behaves after it is printed, and the two
 people who run printing have answered in opposite directions. Andony, the
-program lead ([gh-17](https://github.com/rainhead/beeline/issues/17),
+program lead ([gh-17](https://github.com/melittologist/beeline/issues/17),
 2026-08-31): *"Field numbers are not voided, even if no physical specimen
 exists for a given number"*, and the label system should *"support
 reprinting of existing IDs when label metadata is updated"*. Arthur, who runs
@@ -155,7 +155,7 @@ data behind a printed label turns out to be wrong, is the replacement printed
 under the same number or a new one?
 
 *Answered 2026-10-21.* The same number. Arthur, on
-[gh-17](https://github.com/rainhead/beeline/issues/17#issuecomment-6327562233):
+[gh-17](https://github.com/melittologist/beeline/issues/17#issuecomment-6327562233):
 when the data is wrong, the record is corrected and a new label for that
 record is printed with the corrected data, and afterwards both should be
 visible — the record's edit history, and the print history of the original
@@ -423,7 +423,7 @@ answers which label is right.
 ### Amendment, 2026-10-22: `catalogNumber` is the museum's
 
 Andony answered for the museums on
-[gh-98](https://github.com/rainhead/beeline/issues/98#issuecomment-6327322699),
+[gh-98](https://github.com/melittologist/beeline/issues/98#issuecomment-6327322699),
 on Lincoln Best's advice: Beeline must not fill in `catalogNumber`; its own
 number goes out as `fieldNumber`. Lincoln adds Oregon's catalog numbers by
 hand, and Washington's and British Columbia's can be read from Ecdysis. That

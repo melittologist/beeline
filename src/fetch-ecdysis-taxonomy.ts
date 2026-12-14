@@ -40,7 +40,7 @@ import { setTimeout as wait } from "node:timers/promises";
 const EXPORT_URL = "https://ecdysis.org/taxa/taxonomy/taxonomydisplay.php";
 const CHILDREN_URL = "https://ecdysis.org/taxa/taxonomy/rpc/getdynamicchildren.php";
 const API_URL = "https://ecdysis.org/api/v2/taxonomy";
-const USER_AGENT = "beeline (https://github.com/rainhead/beeline)";
+const USER_AGENT = "beeline (https://github.com/melittologist/beeline)";
 
 /** Where `pnpm ecdysis:taxonomy` keeps the fetch, relative to the working directory like every other data/ input. */
 export const LIVE_ECDYSIS_TAXONOMY_DIR = "data/ecdysis-taxonomy";

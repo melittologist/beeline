@@ -100,4 +100,4 @@ seconds.
   A Beeline job would need one of its own, kept in the private store's secrets.
 - **The direction out.** Beeline exports nothing to Ecdysis automatically today
   ([roadmap](../roadmap.md), phase 7); the occurrenceID questions on
-  [gh-98](https://github.com/rainhead/beeline/issues/98) come first.
+  [gh-98](https://github.com/melittologist/beeline/issues/98) come first.
