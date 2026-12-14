@@ -143,7 +143,7 @@ describe("the front page's photos with a number that does not match", () => {
     expect(body).not.toContain(en.qc.photoObservations.heading.noSpecimen);
   });
 
-  test("lists a link made only through the atlas, among the numbers that match a specimen someone else collected", async () => {
+  test("does not list a link made only through the atlas to a specimen someone else collected", async () => {
     const { ada, bea } = await people();
     // Bea's specimen is in the Washington atlas, so Ada's WABA number links to it though she did not collect it.
     await conn.run(`INSERT INTO sample_atlas (sample_id, atlas_id) SELECT sample_id, (SELECT entity_id FROM program WHERE code = 'WaBA') FROM specimen WHERE field_number = '25012345'`);
@@ -153,11 +153,11 @@ describe("the front page's photos with a number that does not match", () => {
     });
     expect(await (await conn.run(`SELECT matched_by FROM specimen_observation_link WHERE inat_id = 800020`)).getRows()).toEqual([["atlas"]]);
     const found = await loadDashboard(createKysely(instance), ada);
-    expect(found.photoObservations.map((o) => [o.inat_id, o.reason])).toEqual([[800020, "matches without passing the tests"]]);
-    // The collector of the specimen has nothing to correct.
+    expect(found.photoObservations).toEqual([]);
+    // Neither does the specimen's collector.
     expect((await loadDashboard(createKysely(instance), bea)).photoObservations).toEqual([]);
     const body = await frontPage(ada);
-    expect(body).toContain(en.qc.photoObservations.heading.notYours);
-    expect(body).toContain("ask staff to add you");
+    expect(body).not.toContain(en.qc.photoObservations.heading.notYours);
+    expect(body).not.toContain("800020");
   });
 });
