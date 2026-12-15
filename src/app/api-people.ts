@@ -32,7 +32,7 @@ export type SetMailingResult =
   | { ok: false; refusal: "invalid"; problem: string };
 
 export type SetExpertResult =
-  | { ok: true; outcome: "recorded" | "unchanged"; person_id: number; display_name: string; expert: boolean }
+  | { ok: true; outcome: "saved" | "unchanged"; person_id: number; display_name: string; expert: boolean }
   | { ok: false; refusal: "not_found" };
 
 export interface PeopleDeps {

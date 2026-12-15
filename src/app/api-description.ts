@@ -376,7 +376,7 @@ const ENDPOINTS: Endpoint[] = [
       "Mark a person as an expert determiner, or take the mark away, as the card on their page does. The id is the person's id or their iNaturalist login. A determination in a staff upload is recorded as expert only when its determiner is marked; a person nobody has marked is not one. Saying what is already so records nothing.",
     needs: "staff key",
     body: { expert: "true to mark the person, false to take the mark away", reason: "string of at most 200 characters, optional", reference: REFERENCE },
-    answers: "{ person_id, display_name, outcome, expert } where outcome is recorded or unchanged",
+    answers: "{ person_id, display_name, outcome, expert } where outcome is saved or unchanged",
   },
   {
     method: "GET",

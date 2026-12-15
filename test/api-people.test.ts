@@ -329,18 +329,18 @@ describe("POST /api/v1/people/:id/expert and GET /api/v1/experts", () => {
     const w = await world();
     const res = await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, reason: "Bee taxonomist", reference: "issue 9" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ person_id: w.people.ada, display_name: "Ada Collector", outcome: "recorded", expert: true });
+    expect(await res.json()).toEqual({ person_id: w.people.ada, display_name: "Ada Collector", outcome: "saved", expert: true });
     expect(await marks(w)).toEqual([[w.people.ada, true, "samstaff", "Bee taxonomist", "issue 9"]]);
     expect(await rows(w.conn, `SELECT route, subject, outcome, reference, status FROM api_key_use`)).toEqual([
-      ["/api/v1/people/:id/expert", String(w.people.ada), "recorded", "issue 9", 200],
+      ["/api/v1/people/:id/expert", String(w.people.ada), "saved", "issue 9", 200],
     ]);
   });
 
   it("takes the mark away, reaches a person by login, and answers unchanged when it is already so", async () => {
     const w = await world();
-    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: true })).json()).toMatchObject({ outcome: "recorded", expert: true });
+    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: true })).json()).toMatchObject({ outcome: "saved", expert: true });
     expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: true, reference: "again" })).json()).toMatchObject({ outcome: "unchanged", expert: true });
-    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: false })).json()).toEqual({ person_id: w.people.vol, display_name: "Vol Unteer", outcome: "recorded", expert: false });
+    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: false })).json()).toEqual({ person_id: w.people.vol, display_name: "Vol Unteer", outcome: "saved", expert: false });
     // Not marked, and said not to be: nothing to record.
     expect(await (await w.sendExpert(w.keys.staff, w.people.ada, { expert: false })).json()).toMatchObject({ outcome: "unchanged", expert: false });
     expect(await marks(w)).toEqual([

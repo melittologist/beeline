@@ -4780,7 +4780,7 @@ export function createApp({
       const decided = await decideExpert(db, { personId: id, isExpert: input.expert, decidedBy: input.author, reason: input.reason, reference: input.reference });
       if (!decided.ok) return { ok: false, refusal: "not_found" };
       const person = await db.selectFrom("person").select("display_name").where("entity_id", "=", id).executeTakeFirstOrThrow();
-      return { ok: true, outcome: decided.outcome === "saved" ? "recorded" : "unchanged", person_id: id, display_name: person.display_name, expert: input.expert };
+      return { ok: true, outcome: decided.outcome, person_id: id, display_name: person.display_name, expert: input.expert };
     });
 
   const setMembership: PeopleDeps["setMembership"] = (input) =>
