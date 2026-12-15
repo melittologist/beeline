@@ -4500,7 +4500,7 @@ export const en = {
     noneHint:
       "No registration records that this person has none: they leave this list, Beeline will not link them to a registration on its own later (staff still can, from their page), and in a print run's address file their row has no address, so their labels cannot be mailed from the file.",
     /** The Belongs to column's filter. */
-    belongsAll: "Everyone",
+    belongsAll: "Any atlas",
     belongsProgram: "Program",
     belongsNone: "Not recorded",
     belongsLabel: "Belongs to",
