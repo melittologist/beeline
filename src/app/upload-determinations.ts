@@ -166,18 +166,26 @@ async function recordOf(db: Kysely<Database> | Transaction<Database>, ids: reado
   return out;
 }
 
-/** The determiners' names a file gives, each to the people who could be meant: by the alias file, else by display name. */
+/** A determiner's name as compared: lower case, full stops removed, runs of whitespace made one space, trimmed. */
+export const determinerKey = (text: string): string => text.toLowerCase().replace(/\./g, "").replace(/\s+/g, " ").trim();
+
+/** The determiners' names a file gives, each to the people who could be meant: those the alias file names for it and those whose display name it is, by determinerKey. Two or more people are ambiguous. */
 async function peopleNamed(db: Kysely<Database>, names: readonly string[]): Promise<Map<string, Array<{ id: number; name: string }>>> {
   const a = loadAliases();
-  const out = new Map<string, Array<{ id: number; name: string }>>();
-  const wanted = [...new Set(names.flatMap((n) => [n, a.determiner.get(n) ?? n]))];
-  const found = new Map<string, Array<{ id: number; name: string }>>();
-  for (let i = 0; i < wanted.length; i += CHUNK) {
-    const r = await sql<{ id: number; name: string }>`
-      SELECT entity_id AS id, display_name AS name FROM person WHERE display_name IN (${sql.join(wanted.slice(i, i + CHUNK))})`.execute(db);
-    for (const p of r.rows) (found.get(p.name) ?? found.set(p.name, []).get(p.name)!).push({ id: Number(p.id), name: p.name });
+  const byKey = new Map<string, Array<{ id: number; name: string }>>();
+  const r = await sql<{ id: number; name: string }>`SELECT entity_id AS id, display_name AS name FROM person WHERE display_name IS NOT NULL`.execute(db);
+  for (const p of r.rows) {
+    const k = determinerKey(p.name);
+    (byKey.get(k) ?? byKey.set(k, []).get(k)!).push({ id: Number(p.id), name: p.name });
   }
-  for (const n of names) out.set(n, found.get(a.determiner.get(n) ?? n) ?? found.get(n) ?? []);
+  const out = new Map<string, Array<{ id: number; name: string }>>();
+  for (const n of names) {
+    const keys = new Set([determinerKey(n)]);
+    for (const [alias, person] of a.determiner) if (determinerKey(alias) === determinerKey(n)) keys.add(determinerKey(person));
+    const people = new Map<number, { id: number; name: string }>();
+    for (const k of keys) for (const p of byKey.get(k) ?? []) people.set(p.id, p);
+    out.set(n, [...people.values()]);
+  }
   return out;
 }
 
