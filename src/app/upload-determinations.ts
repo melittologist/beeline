@@ -402,23 +402,25 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
 
   // A row that says what any determination of the specimen already says (a determiner written as an alias of the person Beeline names, say) is the same as Beeline has.
   const counts = structuredClone(compared.counts);
-  for (const d of resolvedSame) {
-    dropped.add(d);
+  const same: SpecimenDifference[] = [...resolvedSame];
+  const kept = lines.filter((l) => {
+    const already = (everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l));
+    if (already) same.push(l.difference);
+    return !already;
+  });
+  for (const d of same) dropped.add(d);
+  // A row counts as the same as Beeline has, not as differing, only when nothing else in it differs or is held: its other
+  // units' differences, and every held item that names the row, keep it where the comparison counted it.
+  const moved = new Set<number>();
+  for (const d of same) {
+    if (moved.has(d.row)) continue;
+    const other = compared.differences.some((x) => x.row === d.row && !dropped.has(x)) || held.some((h) => h.everyRow.includes(d.row));
+    if (other) continue;
+    moved.add(d.row);
     const season = settled.has(d.sampleId) ? "settled" : "active";
     counts.withDifferences[season]--;
     counts.unchanged[season]++;
   }
-  const kept = lines.filter((l) => {
-    const same = (everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l));
-    if (same) {
-      dropped.add(l.difference);
-      // The row counts as the same as Beeline has, not as differing.
-      const season = l.settled ? "settled" : "active";
-      counts.withDifferences[season]--;
-      counts.unchanged[season]++;
-    }
-    return !same;
-  });
 
   const ready: SeasonSplit = { active: 0, settled: 0, unplaced: 0 };
   for (const l of kept) ready[l.settled ? "settled" : "active"]++;

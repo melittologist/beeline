@@ -93,7 +93,9 @@ export function legacyRowsByFieldNumber(conn: DuckDBConnection, fieldNumbers: re
       const among = `SELECT sp.entity_id FROM specimen sp JOIN ${NUMBERS_TABLE} n ON n.field_number = sp.field_number`;
       const samples = new Set((await read(`SELECT DISTINCT sample_id FROM specimen WHERE entity_id IN (${among})`)).map((r) => Number(r.sample_id)));
       if (samples.size === 0) return { byFieldNumber: out, historyReadable };
-      await loadSampleHistory(conn, parts, { table: UPLOAD_HISTORY_TABLE, samples });
+      // A change whose time cannot be read is left out of the history, so a row it changed could keep its old beelineModified.
+      const loaded = await loadSampleHistory(conn, parts, { table: UPLOAD_HISTORY_TABLE, samples });
+      if (loaded.unreadable > 0) historyReadable = false;
       const { rows } = legacyExportSql(staging, rowSource, among, UPLOAD_HISTORY_TABLE);
       for (const r of await read(rows)) {
         const values = new Map<string, string>();

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe as describeInOrder, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { legacyName } from "../src/app/legacy-upload.js";
 import { determinationPlan } from "../src/app/upload-determinations.js";
 import { csvWithNotes } from "../src/app/upload-notes.js";
 import { LEGACY_LAYOUT, NOTE_COLUMN, comparePlan, parseAnyUpload, type HeldItem, type UploadPlan } from "../src/app/upload-plan.js";
+import { STORE_IDENTITY_SQL, formatSampleChanges, type SampleChange } from "../src/sample-change.js";
 import { csvText, readCsvHere } from "../src/app/xlsx-reader.js";
 import { rows } from "./helpers.js";
 import { UPLOAD_TODAY, uploadFixture, type UploadFixture } from "./upload-fixture.js";
@@ -19,6 +20,7 @@ import { csvOf } from "./csv.js";
  * (a name, not a person), a2 none, b1 (OBA10004, a settled season) only a volunteer's.
  */
 const describe = describeInOrder.concurrent;
+const LOG_HEADER = "at,collector,sample_number,date_start,field,old_value,new_value,author,source,reason,store,sample_id";
 const A1 = "OBA10001";
 const A2 = "OBA10002";
 const B1 = "OBA10004";
@@ -270,5 +272,32 @@ describe("item 12: the notes file is the person's file with only the note cell a
     const out = csvWithNotes(raw, upload as never, new Map([[4, "note one"], [6, "note two"]]));
     expect([...out.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     expect(csvText(out).text.replace(/^﻿/, "")).toBe(`A title row\n" specimenId "," identifiedBy ",${NOTE_COLUMN}\n\n1,x,note one\n\n2,"y,z",note two\n`);
+  });
+});
+
+describe("review round 2", () => {
+  it("holds an edited row when a change in the sample history has a time that cannot be read", async () => {
+    const f = await uploadFixture();
+    const matrix = await exportMatrix(f);
+    const identity = String(((await rows(f.conn, STORE_IDENTITY_SQL)) as [[string]])[0]![0]);
+    const log = [
+      { at: "not a time", collector: "name:Casey Collector", sample_number: "UP-1", date_start: "2026-07-14", field: "locality", old_value: "a", new_value: "b", author: "", source: "observation_promotion", reason: "", store: identity, sample_id: String(f.ids.sampleA) },
+    ] as SampleChange[];
+    const path = join(await mkdtemp(join(tmpdir(), "legacy-review-log-")), "sample-changes.csv");
+    await writeFile(path, `${LOG_HEADER}\n${formatSampleChanges(log)}\n`);
+    const p = await plan(f, edit(matrix, { [A1]: { sex: "male" } }), path);
+    expect(p.differences).toEqual([]);
+    expect(heldOf(p, "history_unreadable").map((h) => h.row)).toEqual([rowOf(matrix, A1)]);
+  });
+
+  it("counts a row whose determination resolves to the same as still differing when another of its cells differs", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`UPDATE determination SET determiner_id = (SELECT entity_id FROM person WHERE display_name = 'Sam Staff'), determiner_name = NULL WHERE specimen_id = ${f.ids.a1}`);
+    const matrix = await exportMatrix(f);
+    const compared = await plan(f, edit(matrix, { [A1]: { identifiedBy: "sam staff.", occurrenceRemarks: "Lost in the mail" } }));
+    const dets = await determinationPlan(f.db, compared);
+    expect(dets.lines).toEqual([]);
+    expect(dets.plan.differences.map((d) => d.unit)).toEqual(["disposition"]);
+    expect(dets.plan.counts).toEqual(compared.counts);
   });
 });
