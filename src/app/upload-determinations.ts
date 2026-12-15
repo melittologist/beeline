@@ -326,7 +326,8 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       return cell === undefined ? now : textOf(cell.value) || null;
     };
     const sex = keep("sex", was?.sex ?? null);
-    const qualifier = keep("identificationQualifier", was?.qualifier ?? null);
+    // In old Beeline's format a qualifier is written inside the name ("Lasioglossum nr. tenax"), so a new name has none of the earlier one's.
+    const qualifier = compared.legacyFormat && nameChanged ? null : keep("identificationQualifier", was?.qualifier ?? null);
     // With the caste column, the file's cell. Without it, the standing caste is carried over only while the bee is the same name and sex.
     const caste = cellOf(d, "caste") !== undefined ? textOf(cellOf(d, "caste")!.value) || null : was !== undefined && !nameChanged && !changed(d, "sex") ? was.caste : null;
     const dateCell = cellOf(d, "dateIdentified");
@@ -338,8 +339,15 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       // The old date on a new name or a new identifier would record an identification that never happened on that day,
       // whether the file left the date as it was or has no dateIdentified column at all.
       if (determinedOn !== null && (nameChanged || byChanged)) {
-        hold(d, "date_unsaid", "dateIdentified", determinedOn);
-        continue;
+        // Old Beeline's format has no date identified to give, so the person is not asked for one: the new
+        // determination is recorded with none, and never with the earlier determination's date (beeline-e9pl).
+        if (compared.legacyFormat) {
+          determinedOn = null;
+          precision = null;
+        } else {
+          hold(d, "date_unsaid", "dateIdentified", determinedOn);
+          continue;
+        }
       }
     } else {
       const when = dateCell.value;

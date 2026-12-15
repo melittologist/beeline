@@ -10,6 +10,7 @@ import { DISPOSITIONS } from "../src/load-dispositions.js";
 import {
   HOLD_REASONS,
   DRAFT_HOLDS,
+  LEGACY_HOLDS,
   MAX_FILE_BYTES,
   MAX_ROWS,
   SPECIMENS_LAYOUT,
@@ -1368,7 +1369,7 @@ describeInOrder("the reasons", () => {
     // A partial run (one test by name) has not produced them all.
     if (seen.size < 10) return;
     // The drafts' own reasons are produced by test/volunteer-uploads.test.ts, which plans as a volunteer.
-    expect([...HOLD_REASONS].filter((r) => !seen.has(r) && !DRAFT_HOLDS.includes(r))).toEqual([]);
+    expect([...HOLD_REASONS].filter((r) => !seen.has(r) && !DRAFT_HOLDS.includes(r) && !LEGACY_HOLDS.includes(r))).toEqual([]);
   });
 });
 

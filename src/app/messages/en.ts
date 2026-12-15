@@ -3033,6 +3033,8 @@ export const en = {
         "This file has no sampleId column, so Beeline cannot tell which sample each row is about. Download the Excel file from Samples again and edit the new file, leaving that column in.",
       staff_only_samples:
         "Only staff can upload the Excel file for editing samples for now. Download the Excel file from Specimens and edit that to name your own bees.",
+      staff_only_legacy:
+        "Only staff can upload a file in the old Beeline's format. Download the Excel file from Specimens and edit that to name your own bees.",
       staff_file:
         "This is the file program staff download: its names are the ones Beeline keeps for each bee, an expert's among them, not yours, so Beeline did not read it. Download the Excel file from Specimens again and edit that one: it has your own identifications in it.",
     } as Record<string, string>,
@@ -3192,6 +3194,9 @@ export const en = {
       unrecognised: (columns: string) =>
         `Beeline didn't read these columns: ${columns}. Put a heading back exactly as it was in the download to have it read.`,
       probably: (header: string, meant: string) => `${header} (probably ${meant})`,
+      /** A file in old Beeline's format: most of its columns are not read, and the ones that are are named. */
+      unrecognisedLegacy: (columns: string) =>
+        `This file is in the old Beeline's format. Beeline read its fieldNumber, scientificName, family, genus, subgenus, specificEpithet, sex, caste, identifiedBy, occurrenceRemarks and beelineModified columns, and didn't read these: ${columns}.`,
       otherSheets: (tabs: string, read = "specimens") => `Beeline read only the tab named ${read}, not ${tabs}.`,
       notFound: "No such upload.",
       fileMissing: "The file this upload kept is no longer on disk, so it cannot be compared again.",
@@ -3311,6 +3316,15 @@ export const en = {
         latitude_range: "the latitude isn't between -90 and 90.",
         longitude_range: "the longitude isn't between -180 and 180.",
         uncertainty_invalid: "the coordinate uncertainty must be a whole number of meters above zero.",
+        no_field_number: "the fieldNumber cell is empty. Put back the one from your download.",
+        field_number_unknown:
+          "Beeline has no specimen with the fieldNumber {name}. If your spreadsheet rewrote it, as 1.23E+15 for a long number or without its leading zeros, put back the one from your download.",
+        field_number_shared:
+          "more than one specimen in Beeline has this fieldNumber, so Beeline can't tell which one this row is. Edit these specimens in the Excel file from Specimens.",
+        modified_unreadable:
+          "the beelineModified cell isn't a time written as the download wrote it, such as 2026-11-15T03:00:00Z, which your spreadsheet may have rewritten. Put back the one from your download.",
+        name_columns_disagree:
+          "the name columns say {parts} and scientificName says {name}, which are different names. Change one so they agree, or put one back as it was.",
         specimen_changed_since:
           "this bee changed in Beeline after the file was downloaded, so this row's change wasn't used. Make it again on Identify specimens, or in a new download.",
         sample_changed_since:

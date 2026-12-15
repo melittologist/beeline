@@ -154,9 +154,12 @@ function reasonsOf(m: Messages, items: readonly HeldItem[]): string {
         ? n.columnMissing(h.detail)
         : h.reason === "determiner_unknown"
           ? n.determinerUnknown(h.detail)
-          : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous" || h.reason === "determiner_ambiguous" || h.reason === "date_before_collection"
-            ? n.reason[h.reason]!.replace("{name}", () => h.detail)
-            : (n.reason[h.reason] ?? h.reason),
+          : h.reason === "name_columns_disagree"
+            ? // The detail is what the name columns say, a line break, then what scientificName says.
+              n.reason[h.reason]!.replace("{parts}", () => h.detail.split("\n")[0] || n.nothing).replace("{name}", () => h.detail.split("\n")[1] || n.nothing)
+            : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous" || h.reason === "determiner_ambiguous" || h.reason === "date_before_collection" || h.reason === "field_number_unknown"
+              ? n.reason[h.reason]!.replace("{name}", () => h.detail)
+              : (n.reason[h.reason] ?? h.reason),
     );
   }
   return [...said].join(" ");

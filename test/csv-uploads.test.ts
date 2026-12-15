@@ -4,6 +4,7 @@ import { csvWithNotes } from "../src/app/upload-notes.js";
 import { NOTE_COLUMN, SAMPLES_LAYOUT, parseAnyUpload, parseUpload, planUpload } from "../src/app/upload-plan.js";
 import { csvText, formatOf, readCsvHere, readSpreadsheet } from "../src/app/xlsx-reader.js";
 import { CURRENT_SEASON } from "./helpers.js";
+import { csvOf } from "./csv.js";
 import { UPLOAD_TODAY, edited, matrixOf, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 
 /**
@@ -15,13 +16,6 @@ const describe = describeInOrder.concurrent;
 const ORIGIN = "http://localhost:3054";
 const n = en.uploads.notes;
 const bytes = (text: string) => new TextEncoder().encode(text);
-
-/** A matrix of cells as a CSV, the way a spreadsheet saves one: quoted where it must be. */
-export const csvOf = (matrix: readonly (readonly string[])[], options: { eol?: string; bom?: boolean } = {}): Uint8Array => {
-  const field = (t: string) => (/[",\r\n]|^\s|\s$/.test(t) ? `"${t.replaceAll('"', '""')}"` : t);
-  const text = matrix.map((r) => r.map(field).join(",")).join(options.eol ?? "\n") + (options.eol ?? "\n");
-  return bytes((options.bom === true ? "﻿" : "") + text);
-};
 
 const upload = (f: UploadFixture, file: Uint8Array, fileName = "edited.csv") => {
   const body = new FormData();

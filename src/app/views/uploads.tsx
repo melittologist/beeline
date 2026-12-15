@@ -131,11 +131,12 @@ export interface SamplesPreview {
 }
 
 /** Columns the file has that Beeline did not read, and tabs it did not read: a line each, only where there are any. */
-function NotRead({ m, unrecognised, otherSheets, read }: { m: Messages; unrecognised: UnrecognisedColumn[]; otherSheets: string[]; read?: string }) {
+function NotRead({ m, unrecognised, otherSheets, read, legacy = false }: { m: Messages; unrecognised: UnrecognisedColumn[]; otherSheets: string[]; read?: string; legacy?: boolean }) {
   const p = m.uploads.page;
   return (
     <>
-      {unrecognised.length > 0 && (
+      {unrecognised.length > 0 && legacy && <p>{p.unrecognisedLegacy(m.format.list(unrecognised.map((c) => c.header)))}</p>}
+      {unrecognised.length > 0 && !legacy && (
         <p>{p.unrecognised(m.format.list(unrecognised.map((c) => (c.probably === null ? c.header : p.probably(c.header, c.probably)))))}</p>
       )}
       {otherSheets.length > 0 && <p>{p.otherSheets(m.format.list(otherSheets), read)}</p>}
@@ -155,6 +156,7 @@ export function UploadPreview({
   determinations = null,
   staff = true,
   notesCopy = false,
+  legacyFormat = false,
 }: {
   m: Messages;
   upload: UploadDetail;
@@ -174,6 +176,8 @@ export function UploadPreview({
   staff?: boolean;
   /** The file with notes is a copy Beeline makes, since the person's own file cannot have a column added safely. */
   notesCopy?: boolean;
+  /** The file is in old Beeline's format, whose unread columns are the most of it. */
+  legacyFormat?: boolean;
 }) {
   const p = m.uploads.page;
   const total = (of: SeasonSplit) => of.active + of.settled + of.unplaced;
@@ -288,7 +292,7 @@ export function UploadPreview({
       {samplesSummary !== null && samplesSummary.unknownCollectors.length > 0 && (
         <p>{p.samplesUnknownCollectors(m.format.list(samplesSummary.unknownCollectors.map((c) => p.samplesUnknownCollector(c.name, c.rows))))}</p>
       )}
-      <NotRead m={m} unrecognised={unrecognised} otherSheets={otherSheets} read={samplesSummary !== null ? "samples" : undefined} />
+      <NotRead m={m} unrecognised={unrecognised} otherSheets={otherSheets} read={samplesSummary !== null ? "samples" : undefined} legacy={legacyFormat} />
       {samples !== null && samples.canApply && samplesSummary !== null && (
         <form method="post" action={`${uploadHref(upload.entity_id)}/apply-samples`}>
           <input type="hidden" name="digest" value={samples.digest} />

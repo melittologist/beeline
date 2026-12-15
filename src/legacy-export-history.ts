@@ -146,9 +146,19 @@ export const SAMPLE_HISTORY_TABLE = "legacy_sample_history";
  * the log is not there. The caller reads the history (`readSampleHistoryParts`) before it begins its transaction on the store. `arrival` marks an entry of the pass that first entered the sample: it counts as a time but
  * is not listed, since the sample's specimens say `new` for it.
  */
-export async function loadSampleHistory(conn: DuckDBConnection, parts: SampleHistoryParts | null): Promise<{ entries: number; unreadable: number }> {
-  await conn.run(`DROP TABLE IF EXISTS temp.${SAMPLE_HISTORY_TABLE}`);
-  await conn.run(`CREATE TEMP TABLE ${SAMPLE_HISTORY_TABLE} (
+export async function loadSampleHistory(
+  conn: DuckDBConnection,
+  parts: SampleHistoryParts | null,
+  /**
+   * `table`: another name than {@link SAMPLE_HISTORY_TABLE}, for a caller on a connection the nightly export may be using at the
+   * same time. `samples`: only these samples' entries, for a caller that asks about a few specimens.
+   */
+  options: { table?: string; samples?: ReadonlySet<number> | null } = {},
+): Promise<{ entries: number; unreadable: number }> {
+  const table = options.table ?? SAMPLE_HISTORY_TABLE;
+  const only = options.samples ?? null;
+  await conn.run(`DROP TABLE IF EXISTS temp.${table}`);
+  await conn.run(`CREATE TEMP TABLE ${table} (
     sample_id INTEGER, happened_at VARCHAR, sort_at VARCHAR, field VARCHAR, text VARCHAR, arrival BOOLEAN, left_program VARCHAR, text_left VARCHAR)`);
   if (parts === null || historyIsEmpty(parts)) return { entries: 0, unreadable: 0 };
   const read = duckdbReader(conn);
@@ -162,10 +172,12 @@ export async function loadSampleHistory(conn: DuckDBConnection, parts: SampleHis
   const without = await read(`
     SELECT CAST(s.entity_id AS VARCHAR) AS sample_id, s.sample_number, CAST(s.date_start AS VARCHAR) AS date_start
     FROM sample s WHERE NOT EXISTS (SELECT 1 FROM sample_primary_collector pc WHERE pc.sample_id = s.entity_id)`);
+  // Whether another sample stands on a reference is counted over every sample, so the few asked for are cut out after.
+  const wanted = <T extends Record<string, unknown>>(rows: T[]): T[] => (only === null ? rows : rows.filter((r) => only.has(Number(r.sample_id))));
   const programs = new Map(
     (await read(`SELECT p.code, coalesce(a.abbreviation, p.code) AS abbreviation FROM program p LEFT JOIN program_abbreviation a ON a.program_id = p.entity_id`)).map((r) => [String(r.code), String(r.abbreviation)] as const),
   );
-  const appender = await conn.createAppender(SAMPLE_HISTORY_TABLE, "main", "temp");
+  const appender = await conn.createAppender(table, "main", "temp");
   let entries = 0;
   // Entries whose time cannot be read: skipped and counted, so one bad line of the log does not stop the export.
   let unreadable = 0;
@@ -196,8 +208,8 @@ export async function loadSampleHistory(conn: DuckDBConnection, parts: SampleHis
     }
   };
   try {
-    for (const s of states) add(s, s.collector == null ? null : String(s.collector), Number(s.stands) > 1);
-    for (const s of without) add(s, null, false);
+    for (const s of wanted(states)) add(s, s.collector == null ? null : String(s.collector), Number(s.stands) > 1);
+    for (const s of wanted(without)) add(s, null, false);
   } finally {
     appender.closeSync();
   }
