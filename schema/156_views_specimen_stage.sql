@@ -5,10 +5,12 @@
 --
 -- THE STAGES. Three are counted per specimen, among specimens whose label is
 -- on paper (specimen_on_paper, schema/101), furthest first:
---   expert     the specimen has any determination with is_expert, whatever a
---              volunteer said, and a collector's own or a nomenclatural
---              adjustment included (Peter, 2026-12-06; what an expert is
---              waits on beeline-jwjf, and this reads whatever that becomes);
+--   expert     the specimen has any determination that counts as an expert's
+--              (determination_judged.counts_as_expert, schema/109: its determiner
+--              is marked as competent in the name it gives, or the source said
+--              expert where the determiner is unknown), whatever a volunteer
+--              said, and a collector's own or a nomenclatural adjustment
+--              included (Peter, 2026-12-06 and 2026-12-15, beeline-jwjf);
 --   volunteer  any other determination;
 --   printed    no determination at all.
 -- Four are counted per sample, as places with no label on paper, because a
@@ -71,12 +73,12 @@
 CREATE VIEW specimen_stage AS
 SELECT o.specimen_id,
        o.sample_id,
-       CASE WHEN EXISTS (SELECT 1 FROM determination d WHERE d.specimen_id = o.specimen_id AND d.is_expert) THEN 'expert'
+       CASE WHEN EXISTS (SELECT 1 FROM determination_judged d WHERE d.specimen_id = o.specimen_id AND d.counts_as_expert) THEN 'expert'
             WHEN EXISTS (SELECT 1 FROM determination d WHERE d.specimen_id = o.specimen_id) THEN 'volunteer'
             ELSE 'printed'
        END AS stage
 FROM specimen_on_paper o;
-COMMENT ON VIEW specimen_stage IS 'One row per specimen whose label is on paper (specimen_on_paper), with the furthest stage it is at now: expert (any determination with is_expert, a collector''s own and a nomenclatural adjustment included), else volunteer (any other determination), else printed (none). A precedence among three stages, not progress: say where the specimen is now. A specimen not on paper has no row; its place is in sample_specimen_stage (beeline-mkvh).';
+COMMENT ON VIEW specimen_stage IS 'One row per specimen whose label is on paper (specimen_on_paper), with the furthest stage it is at now: expert (any determination that counts as an expert''s, determination_judged.counts_as_expert, a collector''s own and a nomenclatural adjustment included), else volunteer (any other determination), else printed (none). A precedence among three stages, not progress: say where the specimen is now. A specimen not on paper has no row; its place is in sample_specimen_stage (beeline-mkvh).';
 
 CREATE VIEW sample_specimen_stage_part AS
 WITH request AS (

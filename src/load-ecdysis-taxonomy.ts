@@ -12,6 +12,7 @@ import {
   TAXA_FILE,
 } from "./fetch-ecdysis-taxonomy.js";
 import { createSubgenusNodes, describeFiling, fileAnimalsByEcdysis, fileSubgenera, speciesFiledUnder, type FilingResult } from "./file-animals.js";
+import { rebuildExpertCoverage } from "./expert-coverage.js";
 import { DEFAULT_DB } from "./person-change.js";
 
 /**
@@ -102,6 +103,8 @@ export async function matchAndFileAnimals(conn: DuckDBConnection): Promise<Filin
   await matchAnimalsToEcdysis(conn);
   const filing = await fileAnimalsByEcdysis(conn);
   filing.subgenera = await fileSubgenera(conn, created, before);
+  // Filing moves nodes, so the nodes an expert mark covers move with them (beeline-jwjf).
+  await rebuildExpertCoverage(conn);
   return filing;
 }
 

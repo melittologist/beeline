@@ -1,4 +1,5 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
+import { rebuildExpertCoverage } from "./expert-coverage.js";
 import { matchAndFileAnimals } from "./load-ecdysis-taxonomy.js";
 
 /**
@@ -135,6 +136,9 @@ export async function adoptEcdysisNames(conn: DuckDBConnection, names: readonly 
     );
   }
   await matchAndFileAnimals(conn);
+  // A node adopted under a marked node is covered by the mark (matchAndFileAnimals rebuilds it too; this one is kept so the
+  // rule does not depend on what that function does).
+  await rebuildExpertCoverage(conn);
 
   const adopted = (await (
     await conn.run(`

@@ -132,7 +132,7 @@ export interface PersonMailingEventTable {
   reference: string | null;
 }
 
-/** schema/181: staff marking a person as an expert determiner, or taking the mark away; the latest per person decides. */
+/** schema/109: staff marking a person as an expert determiner for a node of the tree or for every name, or taking the mark away; for each person and node the latest decides. */
 export interface PersonExpertEventTable {
   entity_id: Generated<number>;
   person_id: number;
@@ -141,13 +141,53 @@ export interface PersonExpertEventTable {
   decided_at: Generated<Date>;
   reason: string | null;
   reference: string | null;
+  /** The node the mark covers with everything filed under it; null covers every name. */
+  animal_id: number | null;
 }
 
-/** schema/181: the people who are expert determiners: those whose latest staff mark says so. */
+/** schema/109: the live expert marks, one per person and node (animal_id null for every name). */
 export interface ExpertDeterminerView {
   person_id: number;
+  animal_id: number | null;
   decided_by: string;
   decided_at: Date;
+  reason: string | null;
+  reference: string | null;
+}
+
+/** schema/109: every node each live node mark covers; kept level with expert_coverage_rule by src/expert-coverage.ts. */
+export interface ExpertCoverageTable {
+  person_id: number;
+  animal_id: number;
+}
+
+/** schema/181: the definition of expert_coverage. */
+export interface ExpertCoverageRuleView {
+  person_id: number;
+  animal_id: number;
+}
+
+/** schema/181: where expert_coverage and its definition differ. */
+export interface ExpertCoverageStaleView {
+  person_id: number;
+  animal_id: number;
+  problem: "missing" | "extra";
+}
+
+/** schema/109: the person each name belongs to, where exactly one person has it. */
+export interface DeterminerNamePersonView {
+  name_key: string;
+  person_id: number;
+}
+
+/**
+ * schema/109: a determination with both readings of "expert" and no column named is_expert, so a reader chooses:
+ * counts_as_expert (staff's marks, beeline-jwjf) or source_said_expert (determination.is_expert as stored).
+ */
+export interface DeterminationJudgedView extends Omit<DeterminationTable, "is_expert" | "entity_id"> {
+  entity_id: number;
+  source_said_expert: boolean;
+  counts_as_expert: boolean;
 }
 
 /** schema/105: the people whose labels are not mailed, from their latest decision. */
@@ -1467,6 +1507,9 @@ export interface DeterminationTable {
   notes: string | null;
 }
 
+/** schema/110: the determination each specimen is known by; counts_as_expert and source_said_expert as in determination_judged. */
+export type DeterminationOfRecordView = DeterminationJudgedView;
+
 export type DeterminedOnPrecision = "month" | "year";
 
 /** The Ecdysis identification an imported determination came from (beeline-9ut). */
@@ -2691,6 +2734,11 @@ export interface Database {
   person_mailing_instruction: PersonMailingInstructionView;
   person_expert_event: PersonExpertEventTable;
   expert_determiner: ExpertDeterminerView;
+  expert_coverage: ExpertCoverageTable;
+  expert_coverage_rule: ExpertCoverageRuleView;
+  expert_coverage_stale: ExpertCoverageStaleView;
+  determiner_name_person: DeterminerNamePersonView;
+  determination_judged: DeterminationJudgedView;
   program: ProgramTable;
   program_abbreviation: ProgramAbbreviationTable;
   program_lead: ProgramLeadTable;
@@ -2762,7 +2810,7 @@ export interface Database {
   ecdysis_upload_download_completed: EcdysisUploadDownloadCompletedTable;
   ecdysis_upload_download_specimen: EcdysisUploadDownloadSpecimenTable;
   job_step: JobStepTable;
-  determination_of_record: DeterminationTable;
+  determination_of_record: DeterminationOfRecordView;
   qc_finding: QcFindingView;
   sample_qc_finding: SampleQcFindingView;
   blocking_sample: BlockingSampleView;
