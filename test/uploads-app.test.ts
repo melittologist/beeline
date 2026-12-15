@@ -128,13 +128,13 @@ describe("uploading a file", () => {
     expect(await none.text()).toContain(en.uploads.refused.noFile);
   });
 
-  it("refuses a CSV, and tells the person to download the Excel file from Specimens and edit that", async () => {
+  it("refuses a CSV, and tells the person to download the Excel file and edit that", async () => {
     const f = await wideFixture();
     const res = await upload(f, "specimenId,locality\n1,Corvallis\n", "edited.csv");
     expect(res.status).toBe(400);
     const body = await res.text();
     expect(body).toContain(esc(en.uploads.refused.not_a_zip!));
-    expect(en.uploads.refused.not_a_zip).toMatch(/Download the Excel file from Specimens, edit that/);
+    expect(en.uploads.refused.not_a_zip).toMatch(/Download the Excel file, edit that/);
     // Under any name: a CSV called .xlsx is still not a workbook.
     expect((await upload(f, "specimenId,locality\n1,Corvallis\n", "edited.xlsx")).status).toBe(400);
     expect(await uploadCount(f)).toBe(0);
