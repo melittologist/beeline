@@ -377,7 +377,7 @@ disagreeing AS (
   const oldsPlant = `(${ownPlant} OR ${oldFiner})`;
   const plantCol = (col: string, model: string) => `CASE WHEN ${oldsPlant} THEN lo."${col}" ELSE ${model} END`;
   const rows = `
-WITH RECURSIVE ${only ? `wanted_specimen AS (${specimens}),
+WITH RECURSIVE ${only ? `wanted_specimen(entity_id) AS (${specimens}),
 wanted_sample AS (SELECT DISTINCT sample_id FROM specimen WHERE entity_id IN (SELECT entity_id FROM wanted_specimen)),
 ` : ""}up(node_id, anc_id) AS (
   SELECT entity_id, entity_id FROM animal${only ? " WHERE entity_id IN (SELECT animal_id FROM determination WHERE specimen_id IN (SELECT entity_id FROM wanted_specimen))" : ""}
@@ -633,7 +633,10 @@ rows AS (
     -- printing, and its sample's history of the fields the file shows.
     ${history === null ? 'CAST(NULL AS VARCHAR) AS "beelineModified"' : `greatest(${iso("sp.created_at")}, dm.happened_at, ${iso("sd.recorded_at")}, ${iso("pr.printed_at")}, hm.happened_at) AS "beelineModified"`},
     -- (the composite sort is computed from these columns below)
-    sp.entity_id AS sort_tiebreak
+    sp.entity_id AS sort_tiebreak,
+    -- The expert determination whose name and determiner the row shows (none: the old record's own text, or nothing). Not a column of
+    -- the file; an upload reads it to know which determination an edit is an edit of.
+    e.entity_id AS shown_determination
   FROM specimen sp
   JOIN sample s ON s.entity_id = sp.sample_id
   LEFT JOIN sample_primary_collector pc ON pc.sample_id = s.entity_id

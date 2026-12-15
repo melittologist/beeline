@@ -12,7 +12,7 @@ import { dateText, type DeterminationLine, type RecordedRow } from "./upload-det
 import { NOTE_COLUMN, type HeldItem, type ParsedUpload, type SeasonSplit, type UploadPlan } from "./upload-plan.js";
 import { writeXlsx, type XlsxWriterOptions } from "./xlsx.js";
 import { annotateWorkbook } from "./xlsx-annotate.js";
-import { csvText } from "./xlsx-reader.js";
+import { csvRecords, csvText } from "./xlsx-reader.js";
 
 /**
  * What an upload's page and its file with notes say (beeline-kgyd.7, Peter, 2026-11-18: "Karla has hundreds (at
@@ -503,26 +503,25 @@ export function csvWithNotes(original: Uint8Array, upload: ParsedUpload, notes: 
   const { text, utf8, bom } = csvText(original);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const existing = upload.header.indexOf(NOTE_COLUMN);
-  const widest = Math.max(upload.header.length, ...upload.rows.map(({ cells }) => Math.max(-1, ...cells.keys()) + 1));
-  const at = existing === -1 ? widest : existing;
-  const line = (cells: ReadonlyArray<string | undefined>, note: string) => {
+  // The records as the person wrote them: the headings with their own spacing, rows above the header and blank lines as they were.
+  const records = csvRecords(original);
+  const width = Math.max(records[upload.headerRow - 1]?.length ?? 0, ...upload.rows.map(({ cells }) => Math.max(-1, ...cells.keys()) + 1));
+  const at = existing === -1 ? width : existing;
+  const lines = records.map((cells, index) => {
+    const row = index + 1;
+    // Only the note cell is ours: a record above the header, or a blank one, is written back as it was.
+    if (row < upload.headerRow || cells.every((c) => c === "")) return cells.map(csvField).join(",");
     const out = Array.from({ length: Math.max(at + 1, cells.length) }, (_, i) => cells[i] ?? "");
-    out[at] = note;
+    out[at] = row === upload.headerRow ? NOTE_COLUMN : (notes.get(row) ?? "");
     return out.map(csvField).join(",");
-  };
-  const byRow = new Map(upload.rows.map((r) => [r.row, r]));
-  const last = Math.max(upload.headerRow, ...upload.rows.map((r) => r.row));
-  const lines: string[] = [];
-  for (let row = 1; row <= last; row++) {
-    if (row === upload.headerRow) lines.push(line(upload.header, NOTE_COLUMN));
-    else {
-      const found = byRow.get(row);
-      if (found === undefined) lines.push("");
-      else lines.push(line(Array.from({ length: Math.max(-1, ...found.cells.keys()) + 1 }, (_, i) => found.cells.get(i)?.text), notes.get(row) ?? ""));
-    }
-  }
+  });
   const body = new TextEncoder().encode(lines.join(eol) + eol);
-  return bom || !utf8 ? Uint8Array.from([0xef, 0xbb, 0xbf, ...body]) : body;
+  if (!bom && utf8) return body;
+  // The byte order mark, in front of the body without a copy through a JS array of every byte.
+  const out = new Uint8Array(3 + body.length);
+  out.set([0xef, 0xbb, 0xbf], 0);
+  out.set(body, 3);
+  return out;
 }
 
 /** Whether two readings of a file give every row the same cells, the note column aside. */

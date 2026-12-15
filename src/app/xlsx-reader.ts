@@ -310,6 +310,19 @@ export function readXlsxHere(bytes: Uint8Array, limits: Partial<ReadLimits> = {}
   }
 }
 
+/** The number of columns a spreadsheet has (XFD): a CSV row with a cell beyond it is refused. */
+const MAX_COLUMNS = 16_384;
+
+/** Every record of a CSV as written, blank ones and the rows above the header included, by position: the row number of a cell is its index plus one. */
+export function csvRecords(bytes: Uint8Array): string[][] {
+  const { text } = csvText(bytes);
+  const book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true, dense: true, FS: ",", cellFormula: false, cellHTML: false, cellStyles: false });
+  const name = book.SheetNames[0];
+  const sheet = name === undefined ? undefined : book.Sheets[name];
+  const data = sheet === undefined ? [] : ((sheet as XLSX.WorkSheet & { "!data"?: Array<Array<XLSX.CellObject | undefined> | undefined> })["!data"] ?? []);
+  return data.map((line) => Array.from(line ?? [], (cell) => (cell === undefined || cell.v === undefined || cell.v === null ? "" : String(cell.v))));
+}
+
 /**
  * A CSV, in this thread: SheetJS reads it as text and keeps every cell as written (`raw`), so `007`, `1E+15` and
  * `11/15/2026 3:00` come through as typed. It handles quoted commas and line breaks, and CRLF. The byte order mark is
@@ -319,7 +332,7 @@ export function readCsvHere(bytes: Uint8Array, limits: Partial<ReadLimits> = {})
   const { maxRows, maxCellsPerRow } = { ...DEFAULT_READ_LIMITS, ...limits };
   try {
     const { text } = csvText(bytes);
-    const book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true, dense: true, FS: ",", cellFormula: false, cellHTML: false, cellStyles: false, sheetRows: maxRows + 1 });
+    const book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true, dense: true, FS: ",", cellFormula: false, cellHTML: false, cellStyles: false });
     const name = book.SheetNames[0];
     const sheet = name === undefined ? undefined : book.Sheets[name];
     if (sheet === undefined) return { ok: true, sheet: { name: "csv", rows: [] }, otherSheets: [] };
@@ -329,6 +342,8 @@ export function readCsvHere(bytes: Uint8Array, limits: Partial<ReadLimits> = {})
       const line = data[r];
       if (line === undefined) continue;
       const cells = new Map<number, XlsxCell>();
+      // A value past the last column a spreadsheet has is no table: refused, not kept.
+      if (line.length > MAX_COLUMNS) return { ok: false, refusal: "too_wide" };
       for (let c = 0; c < line.length; c++) {
         const cell = line[c];
         if (cell === undefined || cell.v === undefined || cell.v === null) continue;

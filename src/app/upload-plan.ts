@@ -138,6 +138,9 @@ export const HOLD_REASONS = [
   // A file in old Beeline's format (LEGACY_HOLDS).
   "modified_unreadable",
   "name_columns_disagree",
+  "name_parts_without_genus",
+  "name_parts_alone",
+  "history_unreadable",
   // A volunteer's identification, which becomes a draft (src/app/upload-drafts.ts): what saveDrafts would refuse,
   // change or drop is held instead, so nothing is saved that the person did not write.
   "not_yours",
@@ -167,6 +170,9 @@ export const LEGACY_HOLDS: readonly HoldReason[] = [
   "field_number_shared",
   "modified_unreadable",
   "name_columns_disagree",
+  "name_parts_without_genus",
+  "name_parts_alone",
+  "history_unreadable",
 ];
 /** The reasons only a volunteer's drafts hold for (src/app/upload-drafts.ts), never the comparison itself. */
 export const DRAFT_HOLDS: readonly HoldReason[] = [
@@ -419,7 +425,7 @@ export const LEGACY_LAYOUT: Layout = {
   kind: "specimens",
   idColumn: "fieldNumber",
   sheetName: SHEET_NAME,
-  known: ["fieldNumber", "specimenId", ...LEGACY_READ, "beelineModified"],
+  known: ["fieldNumber", "specimenId", "sampleId", ...LEGACY_READ, "beelineModified"],
   recognise: [],
   read: LEGACY_READ,
   refuses: [],
@@ -430,6 +436,12 @@ export const LEGACY_LAYOUT: Layout = {
 
 /** The columns that say a file is in old Beeline's format: none of them is a column of the specimens or samples file. */
 const LEGACY_SIGNATURE = ["fieldNumber", "familyVolDet", "genusVolDet", "speciesVolDet"] as const;
+/**
+ * Whether a file's headings are old Beeline's format's: the volunteer columns, or, in a file with those deleted, the columns
+ * only this format has beside the field number (the time of the row's last change and a label or error column).
+ */
+const isLegacyHeadings = (headings: ReadonlySet<string>): boolean =>
+  LEGACY_SIGNATURE.every((h) => headings.has(h)) || (headings.has("fieldNumber") && headings.has("beelineModified") && (headings.has("dateLabelPrint") || headings.has("errorFlags")));
 
 // A layout cannot say a column is read that the comparison has no unit for, or that the download does not have.
 for (const [name, l] of [["specimens", SPECIMENS_LAYOUT], ["volunteer", VOLUNTEER_LAYOUT]] as const) {
@@ -506,6 +518,12 @@ export interface SpecimenDifference {
   sampleId: number;
   /** The determination the row was read from, the one of record when the file was downloaded; null for a specimen with none. */
   determinationId: number | null;
+  /**
+   * In a file in old Beeline's format only: the expert determination whose name and determiner the export showed for the row,
+   * or null where it showed the old record's own text or nothing. It is what an edit to the name or the identifier is an edit of,
+   * and it is not the determination of record, which may be a volunteer's the file never showed.
+   */
+  shownDeterminationId?: number | null;
   fieldNumber: string | null;
   cells: UnitCell[];
 }
@@ -687,7 +705,7 @@ export async function parseAnyUpload(bytes: Uint8Array, limits: Partial<ReadLimi
   if (read.ok) {
     const headings = new Set([...(read.sheet.rows[0]?.cells.values() ?? [])].map((c) => c.text.trim()));
     // Old Beeline's format is told by its own columns, whatever the file is called.
-    if (LEGACY_SIGNATURE.every((h) => headings.has(h))) return parseSheet(read, LEGACY_LAYOUT);
+    if (isLegacyHeadings(headings)) return parseSheet(read, LEGACY_LAYOUT);
     if (!headings.has("specimenId") && (headings.has("sampleId") || read.sheet.name === SAMPLES_SHEET_NAME)) return parseSheet(read, SAMPLES_LAYOUT);
   }
   return parseSheet(read, layout);
@@ -1135,7 +1153,8 @@ export async function comparePlan(
 
   // Which specimen each row names. The specimens file says so in its specimenId column; a file in old Beeline's format by
   // its field number, which the export now writes for exactly one specimen or the row is held.
-  const found = legacyFile ? await legacyRowsByFieldNumber(options.legacy!.conn, rows.map(({ cells }) => text(cells, "fieldNumber")).filter((t) => t !== ""), options.legacy!.sampleChangesPath) : null;
+  const lookup = legacyFile ? await legacyRowsByFieldNumber(options.legacy!.conn, rows.map(({ cells }) => text(cells, "fieldNumber")).filter((t) => t !== ""), options.legacy!.sampleChangesPath) : null;
+  const found = lookup?.byFieldNumber ?? null;
   const legacyAt = (cells: Map<number, XlsxCell>) => (found === null ? null : (found.get(text(cells, "fieldNumber")) ?? []));
   const idOf = rows.map(({ cells }) => {
     if (found !== null) {
@@ -1156,8 +1175,25 @@ export async function comparePlan(
     const row = exported.get(id);
     if (row !== undefined) for (const column of LEGACY_COMPARED) specimen.cells.set(column, row.values.get(column) ?? "");
   }
-  // The name each row says, from the whole name and the parts (src/app/legacy-upload.ts); a row whose two disagree is held.
-  const disagree = new Map<number, { fromParts: string; fromName: string }>();
+  // The latest time any row of the file gives: the earliest the file can have been downloaded (a lower bound, since the
+  // rows downloaded are not all changed at once), and the latest time of any determination of each specimen.
+  let latestModified = "";
+  const lastDetermination = new Map<number, string>();
+  if (legacyFile) {
+    for (const { cells } of rows) {
+      const t = text(cells, "beelineModified");
+      if (MODIFIED_FORM.test(t) && t > latestModified) latestModified = t;
+    }
+    const ids = [...exported.keys()];
+    for (let i = 0; i < ids.length; i += 500) {
+      const r = await sql<{ specimen_id: number; at: string }>`
+        SELECT specimen_id, strftime(timezone('UTC', max(recorded_at)), '%Y-%m-%dT%H:%M:%SZ') AS at
+        FROM determination WHERE specimen_id IN (${sql.join(ids.slice(i, i + 500))}) GROUP BY specimen_id`.execute(db);
+      for (const d of r.rows) lastDetermination.set(Number(d.specimen_id), d.at);
+    }
+  }
+  // The name each row says, from the whole name and the parts (src/app/legacy-upload.ts); a row whose two disagree, or whose parts say nothing a name can, is held.
+  const nameHeld = new Map<number, { reason: HoldReason; detail: string }>();
   if (found !== null) {
     rows.forEach(({ cells }, index) => {
       const specimenId = idOf[index];
@@ -1166,8 +1202,12 @@ export async function comparePlan(
       const said = new Map<string, string | null>();
       for (const c of ["scientificName", ...LEGACY_PARTS]) said.set(c, upload.columns.has(c) ? text(cells, c) : null);
       const name = legacyName(said, exportedRow.values);
-      if (name.ok) cells.set(columns.get("scientificName")!, { text: name.name, type: "text" });
-      else disagree.set(index, { fromParts: name.fromParts, fromName: name.fromName });
+      if (name.ok) {
+        // A formula stays one, so that the cell is held as a formula and not read as the text it shows (holds_formula).
+        const formula = [cell(cells, "scientificName"), ...LEGACY_PARTS.map((c) => cell(cells, c))].some((c) => c.type === "formula");
+        cells.set(columns.get("scientificName")!, { text: name.name, type: formula ? "formula" : "text" });
+      } else if (name.kind === "disagree") nameHeld.set(index, { reason: "name_columns_disagree", detail: `${name.fromParts}\n${name.fromName}` });
+      else nameHeld.set(index, { reason: name.kind === "epithet_without_genus" ? "name_parts_without_genus" : "name_parts_alone", detail: "" });
     });
   }
   const facts = await readSampleFacts(db, [...new Set([...now.values()].map((n) => n.row.sample_id))]);
@@ -1217,6 +1257,10 @@ export async function comparePlan(
       } else if (columns.has("specimenId") && text(cells, "specimenId") !== "" && text(cells, "specimenId") !== (matches[0]!.values.get("specimenId") ?? "")) {
         reason = "number_disagrees";
         detail = text(cells, "specimenId");
+      } else if (columns.has("sampleId") && text(cells, "sampleId") !== "" && text(cells, "sampleId") !== (matches[0]!.values.get("sampleId") ?? "")) {
+        // The old sample number too: a field number a spreadsheet rewrote into another specimen's is not matched by the pair.
+        reason = "number_disagrees";
+        detail = text(cells, "sampleId");
       }
     } else if (id === null) {
       reason = "no_id";
@@ -1271,11 +1315,11 @@ export async function comparePlan(
       const own = present(unit);
       const touchedCells = own.filter((c) => results.get(c)!.differs || results.get(c)!.problem !== null);
       // Both the whole name and the parts were edited, and name different taxa: the row says nothing Beeline can use.
-      const said = unit === "determination" ? disagree.get(index) : undefined;
+      const said = unit === "determination" ? nameHeld.get(index) : undefined;
       if (said !== undefined) {
         const held = ["scientificName", ...LEGACY_PARTS.filter((c) => columns.has(c))];
         hold({
-          reason: "name_columns_disagree",
+          reason: said.reason,
           row,
           specimenId,
           fieldNumber,
@@ -1285,7 +1329,7 @@ export async function comparePlan(
           column: "scientificName",
           columns: held,
           cells: [],
-          detail: `${said.fromParts}\n${said.fromName}`,
+          detail: said.detail,
         });
         continue;
       }
@@ -1300,8 +1344,14 @@ export async function comparePlan(
           const modified = text(cells, "beelineModified");
           if (!columns.has("beelineModified")) why = { reason: "column_missing", column: touchedCells[0]!, detail: "beelineModified" };
           else if (!MODIFIED_FORM.test(modified)) why = { reason: "modified_unreadable", column: touchedCells[0]!, detail: modified };
+          else if (!lookup!.historyReadable) why = { reason: "history_unreadable", column: touchedCells[0]!, detail: "" };
           else if (modified !== (exported.get(specimenId)?.values.get("beelineModified") ?? "")) {
             why = { reason: "specimen_changed_since", column: touchedCells[0]!, detail: modified };
+          } else if (latestModified !== "" && (lastDetermination.get(specimenId) ?? "") > latestModified) {
+            // beelineModified leaves out what Ecdysis identified (Peter, 2026-12-01), so a specimen it re-identified since the
+            // download has the time the file has. The latest time any row of the file gives is the earliest the file can have been
+            // downloaded: a determination recorded after it is a change the row was not edited against.
+            why = { reason: "specimen_changed_since", column: touchedCells[0]!, detail: latestModified };
           }
         } else if (!columns.has("specimenVersion")) why = { reason: "column_missing", column: touchedCells[0]!, detail: "specimenVersion" };
         else if (text(cells, "specimenVersion") !== specimen.specimenVersion) {
@@ -1331,6 +1381,7 @@ export async function comparePlan(
         specimenId,
         sampleId: sample,
         determinationId: specimen.row.determination_id ?? null,
+        ...(legacyFile ? { shownDeterminationId: exported.get(specimenId)?.shownDetermination ?? null } : {}),
         fieldNumber,
         cells: own.map((c) => ({ column: c, was: results.get(c)!.nowText, fileSays: results.get(c)!.fileText, value: results.get(c)!.value, differs: results.get(c)!.differs })),
       });

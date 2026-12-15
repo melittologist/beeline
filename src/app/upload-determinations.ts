@@ -215,7 +215,13 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   const mine = compared.differences.filter((d) => d.unit === "determination");
   const cellOf = (d: SpecimenDifference, column: string) => d.cells.find((c) => c.column === column);
   const changed = (d: SpecimenDifference, column: string) => cellOf(d, column)?.differs === true;
-  const standing = new Map((await standingOf(db, "entity_id", [...new Set(mine.flatMap((d) => (d.determinationId === null ? [] : [d.determinationId])))])).map((s) => [s.id, s]));
+  // What a row's identification is an edit of. In a file in old Beeline's format it is the expert determination the export showed
+  // (`shownDeterminationId`), never the determination of record, which may be a volunteer's the file did not show: an edit to a
+  // row that showed no determination is read from the file whole, and credited to nobody it does not name.
+  const legacy = compared.legacyFormat;
+  const shownOf = (d: SpecimenDifference): number | null => (legacy ? (d.shownDeterminationId ?? null) : d.determinationId);
+  const standing = new Map((await standingOf(db, "entity_id", [...new Set(mine.flatMap((d) => (shownOf(d) === null ? [] : [shownOf(d)!])))])).map((s) => [s.id, s]));
+  const wasOf = (d: SpecimenDifference): Standing | undefined => (shownOf(d) === null ? undefined : standing.get(shownOf(d)!));
   const specimenIds = [...new Set(mine.map((d) => d.specimenId))];
   // Every determination the specimens have: a row that says what any of them says records nothing.
   const everyDetermination = new Map<number, Standing[]>();
@@ -232,9 +238,11 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   }
 
   // Every name and determiner the file changed, looked up once.
-  const nameTexts = [...new Set(mine.filter((d) => changed(d, "scientificName")).map((d) => textOf(cellOf(d, "scientificName")?.value)))].filter((t) => t !== "");
+  // (In the old format, also those of a row that showed no determination, whose name and identifier are the file's whole.)
+  const unshown = (d: SpecimenDifference) => legacy && wasOf(d) === undefined;
+  const nameTexts = [...new Set(mine.filter((d) => changed(d, "scientificName") || unshown(d)).map((d) => textOf(cellOf(d, "scientificName")?.value)))].filter((t) => t !== "");
   const nodes = await nodesNamed(db, [...new Set(nameTexts.flatMap(nameCandidates))]);
-  const byName = [...new Set(mine.filter((d) => changed(d, "identifiedBy")).map((d) => textOf(cellOf(d, "identifiedBy")?.value)))].filter((t) => t !== "");
+  const byName = [...new Set(mine.filter((d) => changed(d, "identifiedBy") || unshown(d)).map((d) => textOf(cellOf(d, "identifiedBy")?.value)))].filter((t) => t !== "");
   const people = await peopleNamed(db, byName);
   const nodeNames = new Map<number, string>();
   const namesOf = async (ids: number[]) => {
@@ -268,16 +276,19 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   };
 
   const wanted: number[] = [];
+  // Rows of the old format whose name, identifier, sex and caste turn out to be what the export showed: not changes.
+  const resolvedSame: SpecimenDifference[] = [];
   for (const d of mine) {
-    const was = d.determinationId === null ? undefined : standing.get(d.determinationId);
+    const was = wasOf(d);
     // The determination of record read now is the one the comparison read: otherwise the row was made against a determination that has been superseded.
     if ((record.get(d.specimenId) ?? null) !== d.determinationId) {
       hold(d, "determination_changed_since", "scientificName", "");
       continue;
     }
     const nameCell = cellOf(d, "scientificName");
-    const nameChanged = changed(d, "scientificName");
-    const byChanged = changed(d, "identifiedBy");
+    // In the old format an edit is a change to what the cell resolves to, not to its text: a taxon renamed, or a name written another way, since the download is no edit.
+    let nameChanged = changed(d, "scientificName");
+    let byChanged = changed(d, "identifiedBy");
     let animalId: number;
     if (was !== undefined && !nameChanged) animalId = was.animalId;
     else {
@@ -293,6 +304,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
         continue;
       }
       animalId = [...seen.keys()][0]!;
+      if (legacy && was !== undefined && animalId === was.animalId) nameChanged = false;
     }
     let determinerId: number | null;
     let determinerName: string | null;
@@ -317,6 +329,11 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       }
       determinerId = found[0]!.id;
       determinerName = found[0]!.name;
+      if (legacy && was !== undefined && was.determinerId === determinerId) byChanged = false;
+    }
+    if (legacy && was !== undefined && !nameChanged && !byChanged && !changed(d, "sex") && !changed(d, "caste")) {
+      resolvedSame.push(d);
+      continue;
     }
     // A column the file lacks keeps what the standing determination says; one it has, blank, says blank.
     const keep = (column: string, now: string | null): string | null => {
@@ -325,27 +342,25 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     };
     const sex = keep("sex", was?.sex ?? null);
     // In old Beeline's format a qualifier is written inside the name ("Lasioglossum nr. tenax"), so a new name has none of the earlier one's.
-    const qualifier = compared.legacyFormat && nameChanged ? null : keep("identificationQualifier", was?.qualifier ?? null);
+    const qualifier = legacy && nameChanged ? null : keep("identificationQualifier", was?.qualifier ?? null);
     // With the caste column, the file's cell. Without it, the standing caste is carried over only while the bee is the same name and sex.
     const caste = cellOf(d, "caste") !== undefined ? textOf(cellOf(d, "caste")!.value) || null : was !== undefined && !nameChanged && !changed(d, "sex") ? was.caste : null;
     const dateCell = cellOf(d, "dateIdentified");
     let determinedOn: string | null;
     let precision: "month" | "year" | null;
-    if (dateCell === undefined || (!dateCell.differs && was !== undefined)) {
+    if (legacy) {
+      // A change made in the old format's file carries no date, whatever it changed: the format has no date identified to give, and the
+      // earlier determination's date on a new determination would record an identification that never happened on that day (beeline-e9pl).
+      determinedOn = null;
+      precision = null;
+    } else if (dateCell === undefined || (!dateCell.differs && was !== undefined)) {
       determinedOn = was?.determinedOn ?? null;
       precision = was?.precision ?? null;
       // The old date on a new name or a new identifier would record an identification that never happened on that day,
       // whether the file left the date as it was or has no dateIdentified column at all.
       if (determinedOn !== null && (nameChanged || byChanged)) {
-        // Old Beeline's format has no date identified to give, so the person is not asked for one: the new
-        // determination is recorded with none, and never with the earlier determination's date (beeline-e9pl).
-        if (compared.legacyFormat) {
-          determinedOn = null;
-          precision = null;
-        } else {
-          hold(d, "date_unsaid", "dateIdentified", determinedOn);
-          continue;
-        }
+        hold(d, "date_unsaid", "dateIdentified", determinedOn);
+        continue;
       }
     } else {
       const when = dateCell.value;
@@ -387,6 +402,12 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
 
   // A row that says what any determination of the specimen already says (a determiner written as an alias of the person Beeline names, say) is the same as Beeline has.
   const counts = structuredClone(compared.counts);
+  for (const d of resolvedSame) {
+    dropped.add(d);
+    const season = settled.has(d.sampleId) ? "settled" : "active";
+    counts.withDifferences[season]--;
+    counts.unchanged[season]++;
+  }
   const kept = lines.filter((l) => {
     const same = (everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l));
     if (same) {

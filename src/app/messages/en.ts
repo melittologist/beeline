@@ -3325,6 +3325,11 @@ export const en = {
           "the beelineModified cell isn't a time written as the download wrote it, such as 2026-11-15T03:00:00Z, which your spreadsheet may have rewritten. Put back the one from your download.",
         name_columns_disagree:
           "the name columns say {parts} and scientificName says {name}, which are different names. Change one so they agree, or put one back as it was.",
+        name_parts_without_genus: "the name columns give an epithet with no genus. Fill in the genus, or edit scientificName instead.",
+        name_parts_alone:
+          "a name is made of the genus and the epithet, so changing only the subgenus or the family doesn't change it. Edit scientificName instead.",
+        history_unreadable:
+          "Beeline couldn't read the history of this sample's changes just now, so it can't tell whether this bee changed since the file was downloaded. Try the upload again in a few minutes.",
         specimen_changed_since:
           "this bee changed in Beeline after the file was downloaded, so this row's change wasn't used. Make it again on Identify specimens, or in a new download.",
         sample_changed_since:

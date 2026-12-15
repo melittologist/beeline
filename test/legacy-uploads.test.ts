@@ -146,7 +146,7 @@ describe("the identification, from the whole name or the parts", () => {
     const file = (set: Record<string, string>) => new Map<string, string | null>([["scientificName", now.get("scientificName")!], ["family", "Apidae"], ["genus", "Bombus"], ["subgenus", null], ["specificEpithet", "mixtus"], ...Object.entries(set)]);
     expect(legacyName(file({ scientificName: "bombus  mixtus", specificEpithet: "mixtus " }), now)).toEqual({ ok: true, name: "bombus  mixtus" });
     expect(legacyName(file({}), now)).toEqual({ ok: true, name: "Bombus (Pyrobombus) mixtus" });
-    expect(legacyName(file({ scientificName: "Bombus vosnesenskii", specificEpithet: "bifarius" }), now)).toEqual({ ok: false, fromParts: "Bombus bifarius", fromName: "Bombus vosnesenskii" });
+    expect(legacyName(file({ scientificName: "Bombus vosnesenskii", specificEpithet: "bifarius" }), now)).toEqual({ ok: false, kind: "disagree", fromParts: "Bombus bifarius", fromName: "Bombus vosnesenskii" });
   });
 
   it("reads identifiedBy, sex, caste and occurrenceRemarks as the specimens file does, and never the volunteer columns", async () => {
