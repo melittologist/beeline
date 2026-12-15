@@ -12,7 +12,8 @@ import {
   DRAFT_HOLDS,
   LEGACY_HOLDS,
   MAX_FILE_BYTES,
-  MAX_ROWS,
+  MAX_SPECIMENS_ROWS,
+  MAX_SAMPLES_ROWS,
   SPECIMENS_LAYOUT,
   UNIT_COLUMNS,
   comparePlan,
@@ -126,8 +127,8 @@ describe("refusing a whole file", () => {
   it("refuses a file with too many rows, and takes one at the limit", async () => {
     const f = await sharedUploadFixture();
     const rows = (n: number) => [["specimenId"], ...Array.from({ length: n }, (_, i) => [String(i + 1)])];
-    expect(await refusal(f, buildWorkbook(rows(MAX_ROWS + 1)))).toBe("too_many_rows");
-    expect(await refusal(f, buildWorkbook(rows(MAX_ROWS)))).toBeNull();
+    expect(await refusal(f, buildWorkbook(rows(MAX_SPECIMENS_ROWS + 1)))).toBe("too_many_rows");
+    expect(await refusal(f, buildWorkbook(rows(MAX_SPECIMENS_ROWS)))).toBeNull();
   });
 
   it("refuses a file with a column twice, and says which", async () => {

@@ -120,7 +120,7 @@ describe("the samples download", () => {
     expect(page).toContain(en.listings.csv.editSamples);
     expect(page).toContain("/samples.xlsx?");
     expect(page).toContain(`href="/samples/upload"`);
-    expect(en.listings.csv.editSamplesNote).toContain("20,000");
+    expect(en.listings.csv.editSamplesNote).toContain("100,000");
     const volunteer = await uploadFixture("volunteer");
     expect(await (await volunteer.app.request("/samples?scope=all")).text()).not.toContain(en.listings.csv.editSamples);
   });

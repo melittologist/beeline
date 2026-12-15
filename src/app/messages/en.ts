@@ -1203,7 +1203,7 @@ export const en = {
         "The specimens these filters select, with a column for a volunteer identification of each.",
       editSamples: "Excel file, for editing",
       editSamplesNote:
-        "One row for each sample, to edit when and how it was collected, who collected it, how many specimens it has, and where, or to add new trap samples. The file holds what these filters select, at most 20,000 samples, so filter first. Every cell is kept as text, so Excel leaves it as it is. Upload it back with the Upload button: applying the file makes the new trap samples, and makes the kinds of change to existing samples that are ticked on the upload page.",
+        "One row for each sample, to edit when and how it was collected, who collected it, how many specimens it has, and where, or to add new trap samples. The file holds what these filters select, at most 100,000 samples, so filter first. Every cell is kept as text, so Excel leaves it as it is. Upload it back with the Upload button: applying the file makes the new trap samples, and makes the kinds of change to existing samples that are ticked on the upload page.",
       editSamplesCut: (total: number, max: number) =>
         `These filters select ${total.toLocaleString("en-US")} samples, and the file holds only the first ${max.toLocaleString("en-US")} in this page's order. Filter further to get the rest.`,
       /** The button beside the download, to the page that reads an edited file back. */
@@ -3052,7 +3052,7 @@ export const en = {
       fileHint:
         "The Excel file or the CSV file for editing specimens from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD. A CSV file comes back as a CSV file, with a note on each row. A file may have only the rows you changed.",
       fileHintSamples:
-        "The Excel file or the CSV file for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its sampleId and sampleVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD. A CSV file comes back as a CSV file, with a note on each row. A file may have only the rows you changed.",
+        "The Excel file or the CSV file for editing samples from Samples, up to 20 MB and 100,000 rows. Leave its sampleId and sampleVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD. A CSV file comes back as a CSV file, with a note on each row. A file may have only the rows you changed.",
       fileHintVolunteer:
         "The Excel file or the CSV file from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them.",
       referenceLabel: "Request behind the file (optional)",
@@ -3085,7 +3085,6 @@ export const en = {
         "Beeline could not read this spreadsheet. Download the Excel file again, make the edit in the new file, and save it as an Excel workbook (.xlsx).",
       no_specimen_id_column:
         "This file has no specimenId column, so Beeline cannot tell which specimen each row is about. Download the Excel file again and edit the new file, leaving that column in.",
-      too_many_rows: "That file has more than 20,000 rows, so Beeline did not read it. Split it into smaller files.",
       took_too_long:
         "Beeline took too long to read that file, so it stopped. Download the Excel file again and edit that, or upload fewer rows.",
       too_wide: "A row of that file has far more cells than the download has columns, so Beeline did not read it. Download the Excel file again and edit that.",
@@ -3104,6 +3103,8 @@ export const en = {
     } as Record<string, string>,
     /** The description of the copy kept in the Drive folder of received files, which anyone browsing the folder reads. */
     keptDescription: (id: number, login: string) => `Uploaded to Beeline by ${login} as upload ${id}, on the Upload page.`,
+    /** The most rows a file may have depends on its kind: 20,000 for a specimens file, 100,000 for a samples file. */
+    refusedTooManyRows: (max: number) => `That file has more than ${max.toLocaleString("en-US")} rows, so Beeline did not read it. Split it into smaller files.`,
     refusedRepeatedColumn: (column: string) =>
       `The column ${column} is in this file more than once, so Beeline cannot tell which one to read. Delete the extra one and upload the file again.`,
     refusedNoSuchSheet: (tabs: string) =>
