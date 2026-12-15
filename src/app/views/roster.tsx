@@ -26,6 +26,7 @@ import { orcidUrl } from "../../orcid.js";
 import type { Child } from "hono/jsx";
 import type { KeyListing } from "../api-keys.js";
 import type { PersonRegistration } from "../registrations.js";
+import type { ExpertStanding } from "../../expert-determiners.js";
 import { KeysTable } from "./keys.js";
 import {
   Absent,
@@ -600,6 +601,41 @@ function LabelsCard({
 }
 
 /**
+ * Whether the person is an expert determiner, and why (beeline-kgyd.16). One button, which says the opposite of
+ * what is so; the earlier marks are listed under it.
+ */
+function ExpertCard({ m, expert, action }: { m: Messages; expert: ExpertStanding; action: string }) {
+  const p = m.people;
+  const on = expert.decidedAt === null ? "" : m.format.date(expert.decidedAt);
+  const by = expert.decidedBy ?? "";
+  const now = expert.basis === "marked" ? (expert.isExpert ? p.expertNowMarked(by, on) : p.expertNowUnmarked(by, on)) : expert.basis === "determinations" ? p.expertNowHistory : p.expertNowNone;
+  return (
+    <Card>
+      <h2>{p.expertHeading}</h2>
+      <Meta block>{p.expertHint}</Meta>
+      <p id="expert-now">{now}</p>
+      <form method="post" action={`${action}/expert`} class="form-column">
+        <input type="hidden" name="expert" value={expert.isExpert ? "no" : "yes"} />
+        <TextField id="expert_reason" name="reason" label={p.expertReason} />
+        <p class="row">
+          <Button>{expert.isExpert ? p.expertUnmark : p.expertMark}</Button>
+        </p>
+      </form>
+      {expert.marks.length > 0 && (
+        <>
+          <h3>{p.expertMarksHeading}</h3>
+          <ul id="expert-marks">
+            {expert.marks.map((x) => (
+              <li>{p.expertMarkLine(x.isExpert, x.decidedBy, m.format.date(x.decidedAt), x.reason)}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/**
  * Which registration in Ideal Logic is this person's: the registrant's name
  * and Ideal Logic's id, never an address, which Beeline does not hold.
  */
@@ -686,6 +722,7 @@ export function PersonPage({
   keys,
   mailing = null,
   registration,
+  expert,
   now,
   notice,
   problem,
@@ -704,6 +741,8 @@ export function PersonPage({
   mailing?: MailingNow | null;
   /** Which Ideal Logic registration is theirs (beeline-w8ab.2). */
   registration: PersonRegistration;
+  /** Whether they are an expert determiner, and why (beeline-kgyd.16). */
+  expert: ExpertStanding;
   now: Date;
   notice?: string;
   problem?: string;
@@ -871,6 +910,8 @@ export function PersonPage({
       </Card>
 
       <LabelsCard m={m} person={person} mailing={mailing} action={action} />
+
+      <ExpertCard m={m} expert={expert} action={action} />
 
       {/* Beside membership, which it is easily mistaken for and is not:
           where somebody belongs, against whose work they take up

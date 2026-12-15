@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
+import { expertsAmong } from "../expert-determiners.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
 /**
@@ -75,7 +76,7 @@ export interface DeterminationLine {
   caste: string | null;
   determinerId: number | null;
   determinerName: string | null;
-  /** Expert if and only if the determiner already has an expert determination in the store (Peter, 2026-12-14); never read from the file. */
+  /** Expert if and only if the determiner is an expert determiner (schema/181; Peter, 2026-12-14); never read from the file. */
   isExpert: boolean;
   determinedOn: string | null;
   precision: "month" | "year" | null;
@@ -189,17 +190,6 @@ async function nodesNamed(db: Kysely<Database>, names: readonly string[]): Promi
       SELECT entity_id AS id, scientific_name AS name FROM animal
       WHERE scientific_name IN (${sql.join(names.slice(i, i + CHUNK))}) AND rank NOT IN (${sql.join(SCAFFOLDING)})`.execute(db);
     for (const n of r.rows) (out.get(n.name) ?? out.set(n.name, []).get(n.name)!).push({ id: Number(n.id), name: n.name });
-  }
-  return out;
-}
-
-/** The people, among these, who already have a determination marked expert. */
-async function expertsAmong(db: Kysely<Database>, ids: readonly number[]): Promise<Set<number>> {
-  const out = new Set<number>();
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const r = await sql<{ id: number }>`
-      SELECT DISTINCT determiner_id AS id FROM determination WHERE is_expert AND determiner_id IN (${sql.join(ids.slice(i, i + CHUNK))})`.execute(db);
-    for (const d of r.rows) out.add(Number(d.id));
   }
   return out;
 }
@@ -375,7 +365,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   }
   await namesOf([...new Set(wanted)]);
   for (const l of lines) l.name = nodeNames.get(l.animalId) ?? l.verbatim;
-  // Expert, if and only if the determiner already has an expert determination (Peter, 2026-12-14).
+  // Expert, if and only if the determiner is an expert determiner (src/expert-determiners.ts; Peter, 2026-12-14).
   const experts = await expertsAmong(db, [...new Set(lines.flatMap((l) => (l.determinerId === null ? [] : [l.determinerId])))]);
   for (const l of lines) l.isExpert = l.determinerId !== null && experts.has(l.determinerId);
 

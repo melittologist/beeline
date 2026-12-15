@@ -11,7 +11,7 @@ import { UPLOAD_TODAY, edited, matrixOf, uploadFixture, type UploadFixture } fro
  * A staff member's specimens file records its changed determinations as new determinations (beeline-kgyd.14). The
  * fixture (test/upload-fixture.ts): UP-1 holds a1 (an expert's determination by Dee Determiner, who is a name and not a
  * person), a2 (none) and a3 (a volunteer's); UP-2, a settled season, holds b1 (a volunteer's). Sam Staff is the staff
- * member signed in, and a person. A determiner is an expert if and only if they already have an expert determination (Peter, 2026-12-14).
+ * member signed in, and a person. A determiner is an expert if and only if expert_determiner says so (Peter, 2026-12-14; test/expert-determiners.test.ts).
  */
 const describe = describeInOrder.concurrent;
 

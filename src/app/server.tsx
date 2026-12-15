@@ -181,6 +181,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
+import { decideExpert, expertStanding } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
 import { loadDashboard } from "./dashboard.js";
@@ -4336,6 +4337,7 @@ export function createApp({
               .executeTakeFirst()) ?? null
           }
           registration={await registrationOf(db, person.person_id)}
+          expert={await expertStanding(db, person.person_id)}
           now={new Date()}
           notice={notice}
           problem={problem}
@@ -4886,6 +4888,24 @@ export function createApp({
           ? m.people.labelsSavedMail
           : m.people.labelsSavedKeep,
     );
+  });
+
+  // Whether the person is an expert determiner (beeline-kgyd.16). Admin only, and refused while viewing as somebody
+  // else; a cross-origin POST is stopped earlier, by the CSRF check every write passes.
+  app.post("/people/:id/expert", async (c) => {
+    if (c.get("acting").impersonating) return c.text(c.get("m").errors.readOnlyImpersonating, 403);
+    if (!c.get("admin")) return c.text("Admins only.", 403);
+    const m = c.get("m");
+    const person = await personFromUrl(c);
+    if (person === null) return errorResponse(c, "notFound", { message: m.people.notFound });
+    const form = await c.req.formData();
+    const choice = text(form, "expert");
+    if (choice !== "yes" && choice !== "no") return showPerson(c, undefined, m.people.expertBadChoice);
+    const decided = await oneDecisionAtATime(() =>
+      decideExpert(db, { personId: person.person_id, isExpert: choice === "yes", decidedBy: c.get("session").login, reason: text(form, "reason") }),
+    );
+    if (!decided.ok) return errorResponse(c, "notFound", { message: m.people.notFound });
+    return showPerson(c, decided.outcome === "unchanged" ? m.people.expertUnchanged : choice === "yes" ? m.people.expertSavedYes : m.people.expertSavedNo);
   });
 
   app.post("/people/:id/membership", (c) => decide(c, (form) => [["home_atlas", text(form, "home_atlas")]]));

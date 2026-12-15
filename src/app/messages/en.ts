@@ -4149,6 +4149,23 @@ export const en = {
     labelsSavedMail: "Saved. Their labels will be mailed.",
     labelsSavedKeep: "Saved. Their labels will be kept in the lab.",
     labelsUnchanged: "Nothing changed: that is already so.",
+    /** Whether the person is an expert determiner (beeline-kgyd.16, Peter, 2026-12-14); staff only. */
+    expertHeading: "Expert determiner",
+    expertHint: "Determinations from a staff upload are recorded as expert when the person who made them is one.",
+    expertNowMarked: (by: string, on: string) => `An expert determiner. Marked by ${by} on ${on}.`,
+    expertNowUnmarked: (by: string, on: string) => `Not an expert determiner. Marked as not by ${by} on ${on}.`,
+    expertNowHistory: "An expert determiner, because they have expert determinations.",
+    expertNowNone: "Not an expert determiner.",
+    expertMark: "Mark as an expert determiner",
+    expertUnmark: "Take the mark away",
+    expertReason: "Reason",
+    expertMarksHeading: "Earlier marks",
+    expertMarkLine: (isExpert: boolean, by: string, on: string, reason: string | null) =>
+      `${isExpert ? "Marked as an expert" : "Marked as not an expert"} by ${by} on ${on}${reason === null ? "" : `: ${reason}`}`,
+    expertSavedYes: "Saved. They are an expert determiner.",
+    expertSavedNo: "Saved. They are not an expert determiner.",
+    expertUnchanged: "Nothing changed: that is already so.",
+    expertBadChoice: "Choose either marking them as an expert determiner or taking the mark away.",
     labelsBadChoice: "Choose either mailing them or keeping them in the lab.",
     /** No row: nobody has answered. Distinct from having answered "no atlas". */
     membershipUnrecorded: "Not recorded",

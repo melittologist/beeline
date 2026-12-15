@@ -132,6 +132,24 @@ export interface PersonMailingEventTable {
   reference: string | null;
 }
 
+/** schema/181: staff marking a person as an expert determiner, or taking the mark away; the latest per person decides. */
+export interface PersonExpertEventTable {
+  entity_id: Generated<number>;
+  person_id: number;
+  is_expert: boolean;
+  decided_by: string;
+  decided_at: Generated<Date>;
+  reason: string | null;
+}
+
+/** schema/181: the people who are expert determiners, from their latest mark or else their determinations. */
+export interface ExpertDeterminerView {
+  person_id: number;
+  basis: "marked" | "determinations";
+  decided_by: string | null;
+  decided_at: Date | null;
+}
+
 /** schema/105: the people whose labels are not mailed, from their latest decision. */
 export interface PersonMailingInstructionView {
   person_id: number;
@@ -2671,6 +2689,8 @@ export interface Database {
   person_registration: PersonRegistrationView;
   person_mailing_event: PersonMailingEventTable;
   person_mailing_instruction: PersonMailingInstructionView;
+  person_expert_event: PersonExpertEventTable;
+  expert_determiner: ExpertDeterminerView;
   program: ProgramTable;
   program_abbreviation: ProgramAbbreviationTable;
   program_lead: ProgramLeadTable;
