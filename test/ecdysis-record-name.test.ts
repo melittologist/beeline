@@ -8,7 +8,7 @@ import { createKysely } from "../src/db.js";
 import { identificationBatches } from "../src/app/your-bees.js";
 import { identificationsOf } from "../src/app/dwc-archive.js";
 import { loadEcdysis } from "../src/load-ecdysis.js";
-import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
+import { createMemoryDb, insertCleanSample, rows, markStoredExperts } from "./helpers.js";
 
 /**
  * The name Ecdysis shows on a specimen's record is the name Beeline holds
@@ -511,6 +511,7 @@ describe("a qualifier or remarks change", () => {
       `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_id, recorded_at)
        SELECT ${a}, entity_id, true, 'in_app', 'Osmia lignaria', ${ada}, TIMESTAMPTZ '2026-11-21 00:00:00Z' FROM animal WHERE scientific_name = 'Osmia lignaria'`,
     );
+    await markStoredExperts(conn);
     expect(await load(await flat([tristella("cf. tristella")], "2026-11-21 10:00:00"), "2026-11-22T10:00:00Z")).toMatchObject({ loaded: 0, fromRecord: 0 });
     expect(await shown(a)).toBe("Osmia lignaria");
   });
@@ -524,7 +525,7 @@ describe("a record never displaces a later expert determination made outside Ecd
     conn.run(
       `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_id, recorded_at)
        SELECT ${a}, entity_id, true, 'in_app', 'Osmia lignaria', ${ada}, TIMESTAMPTZ '${at}' FROM animal WHERE scientific_name = 'Osmia lignaria'`,
-    );
+    ).then(() => markStoredExperts(conn));
   const ofRecord = () => rows(conn, `SELECT r.channel, an.scientific_name FROM determination_of_record r JOIN animal an ON an.entity_id = r.animal_id WHERE r.specimen_id = ${a}`);
   const fates = () => rows(conn, `SELECT record_id, fate FROM ecd_fate ORDER BY record_id`);
 
@@ -552,6 +553,7 @@ describe("a record never displaces a later expert determination made outside Ecd
       `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_id, recorded_at)
        SELECT ${a}, entity_id, true, 'in_app', 'Andrena sladeni', ${ada}, TIMESTAMPTZ '2026-11-23 00:00:00Z' FROM animal WHERE scientific_name = 'Andrena sladeni'`,
     );
+    await markStoredExperts(conn);
     expect(await load(changed, "2026-11-23T20:00:00Z")).toMatchObject({ held: 0, fromRecord: 1 });
     expect(await ofRecord()).toEqual([["ecdysis_import", "Andrena sladeni"]]);
     // And a later change in Ecdysis is followed.

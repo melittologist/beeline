@@ -545,7 +545,7 @@ describe("the upload archive", () => {
     expect(symbiotaKey("  Pérez   Cruz ")).toBe("perez cruz");
     expect(symbiotaKey("PEREZ\tCRUZ")).toBe("perez cruz");
     const d = (id: number, determiner: string, current: boolean) =>
-      ({ specimen_id: 1, determination_id: id, scientific_name: "Bombus mixtus", authorship: null, rank: "species", qualifier: null, verbatim_identification: null, determiner, determiner_orcid: null, determined_on: null, determined_on_precision: null, sex: null, caste: null, is_expert: true, of_record: current }) as never;
+      ({ specimen_id: 1, determination_id: id, scientific_name: "Bombus mixtus", authorship: null, rank: "species", qualifier: null, verbatim_identification: null, determiner, determiner_orcid: null, determined_on: null, determined_on_precision: null, sex: null, caste: null, counts_as_expert: true, of_record: current }) as never;
     const merged = uploadIdentificationRows([d(1, "José Pérez", false), d(2, "Jose  PEREZ", true), d(3, "José Perez Other", false)]);
     expect(merged.map((r) => [r[4], r[6], r[7]])).toEqual([["Jose  PEREZ", 1, 2], ["José Perez Other", 0, 3]]);
   });

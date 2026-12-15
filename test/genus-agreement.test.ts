@@ -15,7 +15,7 @@ import {
   type ListingQuery,
 } from "../src/app/listings.js";
 import { readXlsxHere } from "../src/app/xlsx-reader.js";
-import { SETTLED_SEASON, createMemoryDb, insertCleanSample, rows, scratchPaths } from "./helpers.js";
+import { SETTLED_SEASON, createMemoryDb, insertCleanSample, rows, scratchPaths, markStoredExperts } from "./helpers.js";
 
 /**
  * Whether the expert's genus is the volunteer's (beeline-d0tl): the rule in `genusAgreement` (src/app/listings.ts),
@@ -102,6 +102,7 @@ async function setup() {
          VALUES (${spId}, ${await animal(d.animal)}, ${by === null ? "NULL" : people[by]}, ${by === null ? "'Somebody'" : "NULL"}, ${d.expert},
                  '${d.channel ?? (d.expert ? "ecdysis_import" : "in_app")}', ${BASE} + INTERVAL '${d.at} minutes', 'x') RETURNING entity_id`,
       )) as [[number]];
+      await markStoredExperts(conn);
       if (d.adjustment === true) {
         await conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, nomenclatural_adjustment) VALUES ('rec-${detId}', ${detId}, true)`);
         if (d.alsoPlain === true) {
@@ -291,6 +292,7 @@ async function listingWorld() {
       );
     }
   }
+  await markStoredExperts(w.conn);
   const query = (over: Partial<ListingQuery>): ListingQuery => ({ ...EMPTY_QUERY, scope: ALL, ...over });
   const samples = async (over: Partial<ListingQuery>) => (await listSamples(w.db, query(over), w.people.Staff!, STAFF_READER)).rows.map((r) => r.sample_number).sort();
   const specimens = async (over: Partial<ListingQuery>) => (await listSpecimens(w.db, query(over), w.people.Staff!, STAFF_READER)).rows.map((r) => r.sample_number).sort();

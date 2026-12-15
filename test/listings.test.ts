@@ -48,7 +48,7 @@ import { writeProgramArchives } from "../src/app/program-archives.js";
 import { refreshPlantCommonNames } from "../src/plant-common-names.js";
 import { GENUS_ORDINAL, SPECIES_ORDINAL, rankBand } from "../src/app/listings.js";
 import { oregonToday } from "../src/oregon-today.js";
-import { createMemoryDb, insertCleanSample, CURRENT_SEASON, rows, scratchPaths, setMethodText } from "./helpers.js";
+import { createMemoryDb, insertCleanSample, CURRENT_SEASON, rows, scratchPaths, setMethodText, markStoredExperts } from "./helpers.js";
 
 /** A sample's number on /samples: plain text in the cell after the button's, with its source on a line below (beeline-8jj2.2). */
 const SAMPLE_CELL_A_TO_C = /<td class="align-code">(?:<span[^>]*>)?([A-C]-\d)</g;
@@ -198,6 +198,7 @@ async function listingApp(
      FROM specimen sp, animal an
      WHERE sp.field_number = 'OBA00001' AND an.scientific_name = 'Bombus vosnesenskii'`,
   );
+  await markStoredExperts(conn);
   await conn.run(
     `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_name)
      SELECT sp.entity_id, an.entity_id, false, 'legacy_import', 'A Volunteer'

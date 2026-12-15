@@ -6,7 +6,7 @@ import { ALL, EMPTY_QUERY, STAFF_READER, listSamples } from "../src/app/listings
 import { createKysely } from "../src/db.js";
 import type { Kysely } from "kysely";
 import type { Database } from "../src/model.js";
-import { createMemoryDb, insertCleanSample, rows, SETTLED_SEASON } from "./helpers.js";
+import { createMemoryDb, insertCleanSample, rows, SETTLED_SEASON, markStoredExperts } from "./helpers.js";
 
 // The stage views (beeline-mkvh): where each specimen is now, counted once.
 // The clock is print-run.test.ts's, fixed in 2026 so field numbers start at 26000001.
@@ -46,11 +46,13 @@ async function imported(sampleId: number, numbers: number[]): Promise<number[]> 
   return ids;
 }
 
-const determine = (specimenId: number, expert: boolean, name: string | null = "Ada Ash") =>
-  conn.run(
+const determine = async (specimenId: number, expert: boolean, name: string | null = "Ada Ash") => {
+  await conn.run(
     `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_name)
      SELECT ${specimenId}, entity_id, ${expert}, 'worksheet_import', 'Bombus', ${name === null ? "NULL" : `'${name}'`} FROM animal WHERE scientific_name = 'Bombus'`,
   );
+  await markStoredExperts(conn);
+};
 
 const STAGES = ["expert", "volunteer", "printed", "ready", "awaiting_place", "held_back", "never_printed"] as const;
 type Stages = Record<(typeof STAGES)[number], number>;
@@ -180,7 +182,9 @@ describe("the stages of a specimen on paper", () => {
     const specimens = (await rows(conn, `SELECT specimen_id FROM printed_label WHERE print_run_id = ${run!.printRunId}`)) as [number][];
     expect(specimens).toHaveLength(2);
     await determine(specimens[0]![0], true);
-    await determine(specimens[1]![0], false);
+    // A different person, so that Ada Ash's mark does not make this determination an expert's too.
+    await conn.run(`INSERT INTO person (display_name) VALUES ('Vera Volunteer')`);
+    await determine(specimens[1]![0], false, "Vera Volunteer");
     expect(await rows(conn, `SELECT * FROM specimen_stage WHERE sample_id = ${id}`)).toEqual([]);
     expect(await stages(id)).toEqual({ ready: 2 });
     await invariant(id);

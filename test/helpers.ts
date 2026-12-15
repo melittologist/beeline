@@ -368,3 +368,20 @@ export async function writeOldSnapshot(
   const head = origin === null ? header : `store,${csvCell(origin.identity)},${origin.highestId},colliding_by_id\n${`sample_id,${header}`}`;
   await writeFile(path, `${head}\n${rows}`);
 }
+
+/**
+ * Staff marks, for every name, each person a stored-expert determination names as its determiner, by id or by the name
+ * only they have (beeline-jwjf). A fixture written before determinations counted as an expert's by staff's marks says
+ * "expert" in the determination, and this gives that its old meaning. Call it after the determinations are inserted, and
+ * again after more are.
+ */
+export async function markStoredExperts(conn: DuckDBConnection): Promise<void> {
+  await conn.run(
+    `INSERT INTO person_expert_event (person_id, is_expert, decided_by)
+     SELECT DISTINCT p.entity_id, true, 'test'
+     FROM determination d
+     JOIN person p ON p.entity_id = d.determiner_id
+                   OR (d.determiner_id IS NULL AND lower(trim(p.display_name)) = lower(trim(d.determiner_name)))
+     WHERE d.is_expert AND p.entity_id NOT IN (SELECT person_id FROM expert_determiner WHERE animal_id IS NULL)`,
+  );
+}

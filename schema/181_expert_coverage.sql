@@ -2,7 +2,7 @@
 -- here because they walk animal_tree (schema/117), which is created after the views that read the table.
 
 -- Every node each live node mark covers, by the tree as it stands: the marked node, then every node filed under it
--- (animal_tree.filed_under_id, never animal.parent_id). The depth stops the walk at 32, as animal_anchor does.
+-- (animal_tree.filed_under_id, the tree as it is filed now). The depth stops the walk at 32, as animal_anchor does.
 CREATE VIEW expert_coverage_rule AS
 WITH RECURSIVE below(person_id, animal_id, depth) AS (
   SELECT person_id, animal_id, 1 FROM expert_determiner WHERE animal_id IS NOT NULL

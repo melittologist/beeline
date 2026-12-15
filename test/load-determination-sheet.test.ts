@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
 import { HELD_COLUMNS, loadDeterminationSheet } from "../src/load-determination-sheet.js";
 import type { ReceivedFile } from "../src/received-files.js";
-import { CURRENT_SEASON, createMemoryDb, currentSeasonDate, insertCleanSample, rows } from "./helpers.js";
+import { CURRENT_SEASON, createMemoryDb, currentSeasonDate, insertCleanSample, rows, markStoredExperts } from "./helpers.js";
 
 /**
  * An expert's own sheet of determinations onto specimens (beeline-t8zv). The
@@ -197,6 +197,7 @@ describe("loading an expert's sheet", () => {
        SELECT entity_id, ${sisymbrii}, 'female', ${jackson}, 'A.S.Jackson', true, 'legacy_import', TIMESTAMPTZ '2026-01-01 00:00:00+00'
        FROM specimen WHERE field_number IN ('26000001', '26000002')`,
     );
+    await markStoredExperts(conn);
     await received([
       row("26000001", { identifiedBy: "A.S.Jackson" }),
       row("26000002", { family: "Andrenidae", genus: "Andrena", specificEpithet: undefined }),
@@ -206,6 +207,8 @@ describe("loading an expert's sheet", () => {
     expect(result.supersededExpert).toEqual([
       { fieldNumber: "26000002", was: "Lasioglossum sisymbrii", wasBy: "A.S.Jackson", now: "Andrena", nowBy: "S.Burrows" },
     ]);
+    // The sheet's expert (S.Burrows, a person the load made) is marked, as staff mark a taxonomist, so what was recorded counts.
+    await markStoredExperts(conn);
     const ofRecord = await rows(
       conn,
       `SELECT sp.field_number, d.animal_id FROM determination_of_record d JOIN specimen sp ON sp.entity_id = d.specimen_id ORDER BY 1`,
@@ -255,6 +258,8 @@ describe("loading an expert's sheet", () => {
     // The first sheet, undated, as Idaho's of 9 November was.
     await received([row("26000001"), row("26000002")]);
     expect((await load()).recorded).toBe(2);
+    // The sheet's expert is marked, as staff mark taxonomists, so what the sheet recorded counts as an expert's.
+    await markStoredExperts(conn);
     // One specimen's determination of record came with a date of its own.
     await conn.run(`
       UPDATE determination SET determined_on = DATE '${CURRENT_SEASON}-09-01'
