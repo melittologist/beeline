@@ -109,7 +109,7 @@ export async function entrySeasons(db: Kysely<Database>, personId: number, deter
     SELECT ss.season,
            CAST(count(*) AS INTEGER) AS specimens,
            CAST(count(*) FILTER (WHERE NOT EXISTS (
-               SELECT 1 FROM determination d WHERE d.specimen_id = sp.entity_id AND NOT d.is_expert)
+               SELECT 1 FROM determination_by_source d WHERE d.specimen_id = sp.entity_id AND NOT d.source_said_expert)
              AND NOT EXISTS (
                SELECT 1 FROM determination_draft dd
                WHERE dd.specimen_id = sp.entity_id AND dd.determiner_id = ${determinerId} AND (dd.animal_id IS NOT NULL OR dd.ecdysis_tid IS NOT NULL))) AS INTEGER) AS unnamed
@@ -165,9 +165,10 @@ async function loadRows(
     WITH vol AS (
       SELECT specimen_id, animal_id, sex, caste, determined_on, channel FROM (
         SELECT d.*, row_number() OVER (PARTITION BY d.specimen_id ORDER BY d.recorded_at DESC, d.entity_id DESC) AS rn
-        FROM determination d
+        FROM determination_by_source d
         JOIN specimen sp ON sp.entity_id = d.specimen_id
-        WHERE NOT d.is_expert AND sp.sample_id IN ${reach(personId)}
+        -- A volunteer's own entry, by what its source said, not by whether staff have marked its determiner since (beeline-jwjf).
+        WHERE NOT d.source_said_expert AND sp.sample_id IN ${reach(personId)}
       ) ranked WHERE rn = 1
     )
     SELECT sp.entity_id AS id, sp.field_number, sp.specimen_number,

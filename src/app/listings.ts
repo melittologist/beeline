@@ -442,7 +442,7 @@ export const SORTS: { [K in SortKey]: SortDef } = {
     kind: "date",
     grains: ["specimen"],
     needs: ["determination"],
-    order: (dir) => sql`CASE WHEN d.is_expert THEN d.recorded_at END ${dirSql(dir)} ${NULLS_LAST}`,
+    order: (dir) => sql`CASE WHEN d.counts_as_expert THEN d.recorded_at END ${dirSql(dir)} ${NULLS_LAST}`,
   },
 };
 /** Newest first is the default for dates; everything else reads A–Z or smallest first. */
@@ -1214,7 +1214,8 @@ export interface SpecimenRow {
   caste: string | null;
   /** The determination of record's own id; null for a specimen nobody has determined. */
   determination_id: number | null;
-  is_expert: boolean | null;
+  /** Whether the determination of record counts as an expert's (determination_judged.counts_as_expert); null for a specimen nobody has determined. */
+  counts_as_expert: boolean | null;
   determiner: string | null;
   /** The ORCID iD crediting the determiner, bare; null for one with none or known only by name. */
   determiner_orcid: string | null;
@@ -2355,8 +2356,8 @@ export async function nameLocalityChoices(db: Kysely<Database>, rows: Array<Pick
 }
 
 /**
- * Each specimen's newest volunteer determination and newest expert determination (`is_expert` false and true),
- * newest by `recorded_at` and then by `entity_id`, the order schema/110 ranks the name of record in. Read by the
+ * Each specimen's newest volunteer determination and newest expert determination (`counts_as_expert` false and true,
+ * determination_judged, schema/109), newest by `recorded_at` and then by `entity_id`, the order schema/110 ranks the name of record in. Read by the
  * page's specimen ids and not as columns of the listing's statements, which the download, the API and the upload
  * also run (beeline-wpqm.7). The determiner is named as the Determination column always named it: the person's
  * display name, else the name as written. A specimen with neither has no entry.
@@ -2364,12 +2365,12 @@ export async function nameLocalityChoices(db: Kysely<Database>, rows: Array<Pick
 export async function nameDeterminations(db: Kysely<Database>, specimenIds: readonly number[]): Promise<Map<number, ListedDeterminations>> {
   const found = new Map<number, ListedDeterminations>();
   if (specimenIds.length === 0) return found;
-  const read = await sql<ListedDetermination & { specimen_id: number; is_expert: boolean }>`
-    SELECT d.specimen_id, d.is_expert, an.rank, an.scientific_name, d.qualifier,
+  const read = await sql<ListedDetermination & { specimen_id: number; counts_as_expert: boolean }>`
+    SELECT d.specimen_id, d.counts_as_expert, an.rank, an.scientific_name, d.qualifier,
            coalesce(p.display_name, d.determiner_name) AS determiner, d.determined_on, d.determined_on_precision
     FROM (
-      SELECT x.*, row_number() OVER (PARTITION BY x.specimen_id, x.is_expert ORDER BY x.recorded_at DESC, x.entity_id DESC) AS rn
-      FROM determination x WHERE x.specimen_id IN (${sql.join(specimenIds)})
+      SELECT x.*, row_number() OVER (PARTITION BY x.specimen_id, x.counts_as_expert ORDER BY x.recorded_at DESC, x.entity_id DESC) AS rn
+      FROM determination_judged x WHERE x.specimen_id IN (${sql.join(specimenIds)})
     ) d
     JOIN animal an ON an.entity_id = d.animal_id
     LEFT JOIN person p ON p.entity_id = d.determiner_id
@@ -2377,8 +2378,8 @@ export async function nameDeterminations(db: Kysely<Database>, specimenIds: read
   for (const r of read.rows) {
     const id = Number(r.specimen_id);
     const entry = found.get(id) ?? { volunteer: null, expert: null };
-    const { specimen_id: _s, is_expert, ...det } = r;
-    entry[is_expert ? "expert" : "volunteer"] = det;
+    const { specimen_id: _s, counts_as_expert, ...det } = r;
+    entry[counts_as_expert ? "expert" : "volunteer"] = det;
     found.set(id, entry);
   }
   return found;
@@ -2390,7 +2391,7 @@ export async function nameDeterminations(db: Kysely<Database>, specimenIds: read
  * specimen that has a value. It is computed inside the listing's statement and only while the genus filter is in use,
  * as `sp.entity_id IN (SELECT specimen_id FROM (...) WHERE agreement = ?)`: no table keeps it.
  *
- * THE RULE. A specimen's expert name is its newest expert determination (`is_expert`) by `recorded_at` then
+ * THE RULE. A specimen's expert name is its newest determination that counts as an expert's (`counts_as_expert`, determination_judged) by `recorded_at` then
  * `entity_id` that is not a nomenclatural adjustment (an `ecdysis_identification` row flagged so: Symbiota renaming
  * the record, as Your bees skips it). Its volunteer name is its newest volunteer determination by the same order,
  * not counting one entered in the new Beeline (`channel = 'in_app'`) and recorded after the FIRST expert
@@ -2426,14 +2427,14 @@ export function genusAgreement(): RawBuilder<unknown> {
       SELECT x.specimen_id, min(x.recorded_at) AS first_at,
              arg_max(struct_pack(recorded_at := x.recorded_at, animal_id := x.animal_id, determiner_id := x.determiner_id),
                      struct_pack(r := x.recorded_at, i := x.entity_id)) AS expert
-      FROM determination x
-      WHERE x.is_expert AND x.entity_id NOT IN (SELECT i.determination_id FROM ecdysis_identification i WHERE i.nomenclatural_adjustment)
+      FROM determination_judged x
+      WHERE x.counts_as_expert AND x.entity_id NOT IN (SELECT i.determination_id FROM ecdysis_identification i WHERE i.nomenclatural_adjustment)
       GROUP BY x.specimen_id
     ),
     volunteer AS (
       SELECT v.specimen_id, arg_max(struct_pack(animal_id := v.animal_id), struct_pack(r := v.recorded_at, i := v.entity_id)) AS name
-      FROM determination v JOIN newest n ON n.specimen_id = v.specimen_id
-      WHERE NOT v.is_expert AND NOT (v.channel = 'in_app' AND v.recorded_at > n.first_at)
+      FROM determination_judged v JOIN newest n ON n.specimen_id = v.specimen_id
+      WHERE NOT v.counts_as_expert AND NOT (v.channel = 'in_app' AND v.recorded_at > n.first_at)
       GROUP BY v.specimen_id
     )
     SELECT n.specimen_id,
@@ -3074,7 +3075,7 @@ export async function listSpecimens(
         "d.sex",
         "d.caste",
         "d.entity_id as determination_id",
-        "d.is_expert",
+        "d.counts_as_expert",
         "d.determined_on",
         "d.determined_on_precision",
         located(hidden, sql<number | null>`loc.latitude`).as("latitude"),
@@ -3932,7 +3933,7 @@ export const specimenCsvRow = (r: SpecimenRow, page: Page<SpecimenRow>): unknown
   r.location_source,
   r.geoprivacy,
   r.taxon_geoprivacy,
-  r.is_expert === null ? null : String(r.is_expert),
+  r.counts_as_expert === null ? null : String(r.counts_as_expert),
   r.host_inat_taxon_id,
   r.host_current_name,
   r.host_family,

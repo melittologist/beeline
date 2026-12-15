@@ -323,7 +323,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       UPDATE ds_candidate c SET outcome = 'already_recorded'
       WHERE c.outcome IS NULL AND EXISTS (
         SELECT 1 FROM determination_of_record d
-        WHERE d.specimen_id = c.specimen_id AND d.is_expert AND d.animal_id = c.animal_id AND d.qualifier IS NULL
+        WHERE d.specimen_id = c.specimen_id AND d.counts_as_expert AND d.animal_id = c.animal_id AND d.qualifier IS NULL
           AND (c.sex IS NULL OR d.sex IS NOT DISTINCT FROM c.sex)
           AND (d.determiner_id IS NOT DISTINCT FROM c.determiner_id))`);
     await conn.run(`UPDATE ds_candidate SET outcome = 'recorded' WHERE outcome IS NULL`);
@@ -333,7 +333,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
         conn,
         `SELECT c.field_number, wa.scientific_name, d.determiner_name, c.verbatim, c.identified_by
          FROM ds_candidate c
-         JOIN determination_of_record d ON d.specimen_id = c.specimen_id AND d.is_expert
+         JOIN determination_of_record d ON d.specimen_id = c.specimen_id AND d.counts_as_expert
          JOIN animal wa ON wa.entity_id = d.animal_id
          WHERE c.outcome = 'recorded' ORDER BY c.row_number`,
       )

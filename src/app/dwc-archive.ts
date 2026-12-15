@@ -218,7 +218,8 @@ export interface IdentificationRow {
   determined_on_precision: "month" | "year" | null;
   sex: string | null;
   caste: string | null;
-  is_expert: boolean;
+  /** Whether it counts as an expert's (determination_judged); written as the archive's identifiedByExpert. */
+  counts_as_expert: boolean;
   of_record: boolean;
 }
 
@@ -263,7 +264,7 @@ export const IDENTIFICATION_OWN_COLUMNS = ["identifiedByExpert"] as const;
 export async function identificationsOf(db: Kysely<Database>, specimenIds: number[]): Promise<IdentificationRow[]> {
   if (specimenIds.length === 0) return [];
   const rows = await db
-    .selectFrom("determination as d")
+    .selectFrom("determination_judged as d")
     .innerJoin("animal as an", "an.entity_id", "d.animal_id")
     .leftJoin("person as p", "p.entity_id", "d.determiner_id")
     .leftJoin("person_orcid_of_record as po", "po.person_id", "d.determiner_id")
@@ -283,7 +284,7 @@ export async function identificationsOf(db: Kysely<Database>, specimenIds: numbe
       "d.determined_on_precision",
       "d.sex",
       "d.caste",
-      "d.is_expert",
+      "d.counts_as_expert",
       eb("dor.entity_id", "is not", null).as("of_record"),
     ])
     .orderBy("d.specimen_id")
@@ -294,7 +295,7 @@ export async function identificationsOf(db: Kysely<Database>, specimenIds: numbe
     ...r,
     specimen_id: Number(r.specimen_id),
     determination_id: Number(r.determination_id),
-    is_expert: Boolean(r.is_expert),
+    counts_as_expert: Boolean(r.counts_as_expert),
     of_record: Boolean(r.of_record),
   })) as IdentificationRow[];
 }
@@ -341,7 +342,7 @@ const identificationRow = (r: IdentificationRow): unknown[] => [
   r.of_record ? 1 : 0,
   r.sex,
   r.caste,
-  String(r.is_expert),
+  String(r.counts_as_expert),
 ];
 
 /** One cell: empty for nothing, and no tab or line break to end it early. */

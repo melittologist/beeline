@@ -32,8 +32,9 @@ export type SetMailingResult =
   | { ok: false; refusal: "invalid"; problem: string };
 
 export type SetExpertResult =
-  | { ok: true; outcome: "saved" | "unchanged"; person_id: number; display_name: string; expert: boolean }
-  | { ok: false; refusal: "not_found" };
+  | { ok: true; outcome: "saved" | "unchanged"; person_id: number; display_name: string; expert: boolean; taxon: { rank: string; name: string } | null }
+  | { ok: false; refusal: "not_found" }
+  | { ok: false; refusal: "invalid"; problem: string };
 
 export interface PeopleDeps {
   /**
@@ -41,7 +42,15 @@ export interface PeopleDeps {
    * (src/expert-determiners.ts), as the card on the person's page does, in the
    * same queue of one decision at a time. The handle is found inside the turn.
    */
-  setExpert(input: { handle: string; expert: boolean; reason: string; reference: string | null; author: string }): Promise<SetExpertResult>;
+  setExpert(input: {
+    handle: string;
+    expert: boolean;
+    /** The taxon the mark covers by its rank and name, or null for every name. */
+    taxon: { rank: string; name: string } | null;
+    reason: string;
+    reference: string | null;
+    author: string;
+  }): Promise<SetExpertResult>;
   /** The people who are expert determiners now, by name. */
   listExperts(): Promise<ExpertListing[]>;
   /**
@@ -91,9 +100,14 @@ export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | und
     let expert: boolean;
     let reason: string;
     let reference: string | undefined;
+    let taxon: { rank: string; name: string } | null = null;
     try {
-      const body = check(parseObject(await c.req.text()), { expert: "boolean", reason: "string", reference: "string" }, ["expert"]);
+      const body = check(parseObject(await c.req.text()), { expert: "boolean", taxon: "string", taxon_rank: "string", reason: "string", reference: "string" }, ["expert"]);
       expert = body.expert as boolean;
+      const name = typeof body.taxon === "string" ? body.taxon.trim() : "";
+      const rank = typeof body.taxon_rank === "string" ? body.taxon_rank.trim() : "";
+      if ((name === "") !== (rank === "")) throw new BadBody('"taxon" and "taxon_rank" go together: send both, or neither for every name.');
+      if (name !== "") taxon = { rank, name };
       reason = typeof body.reason === "string" ? body.reason.trim() : "";
       if (reason.length > EXPERT_REASON_MAX) throw new BadBody(`"reason" may be at most ${EXPERT_REASON_MAX} characters.`);
       reference = referenceOf(body);
@@ -106,7 +120,7 @@ export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | und
     }
     let result: SetExpertResult;
     try {
-      result = await people.setExpert({ handle: c.req.param("id"), expert, reason, reference: reference ?? null, author: c.get("key").login });
+      result = await people.setExpert({ handle: c.req.param("id"), expert, taxon, reason, reference: reference ?? null, author: c.get("key").login });
     } catch (err) {
       if (isWriteConflict(err)) {
         c.set("outcome", "busy");
@@ -114,15 +128,19 @@ export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | und
       }
       throw err;
     }
+    if (!result.ok && result.refusal === "invalid") {
+      c.set("outcome", "invalid_request");
+      return apiError(c, 400, "invalid_request", result.problem);
+    }
     if (!result.ok) {
       c.set("outcome", "not_found");
       return apiError(c, 404, "not found", "No such person.");
     }
     c.set("outcome", result.outcome);
-    return c.json({ person_id: result.person_id, display_name: result.display_name, outcome: result.outcome, expert: result.expert });
+    return c.json({ person_id: result.person_id, display_name: result.display_name, outcome: result.outcome, expert: result.expert, taxon: result.taxon });
   });
 
-  // Who is an expert determiner now: a few dozen people at most.
+  // The live marks now: a few dozen at most.
   api.get("/experts", async (c) => {
     if (!c.get("staff")) {
       c.set("outcome", "forbidden");

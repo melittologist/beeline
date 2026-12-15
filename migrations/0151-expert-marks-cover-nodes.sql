@@ -60,6 +60,31 @@ COMMENT ON VIEW determiner_name_person IS 'The person each name belongs to, wher
 COMMENT ON COLUMN determiner_name_person.name_key IS 'The person''s display_name, trimmed and in lower case.';
 COMMENT ON COLUMN determiner_name_person.person_id IS 'The one person with that name.';
 
+-- Every determination with what its source said about expertise, and nothing judged (beeline-jwjf): determination with
+-- is_expert under the name source_said_expert, so no view has a column named is_expert. For the readers that mean "the
+-- collector's own entry", which is by what the source said (a volunteer's entry stays one when staff mark its
+-- determiner), and cheap to read, since nothing here depends on the marks or the tree.
+CREATE VIEW determination_by_source AS
+SELECT entity_id, specimen_id, animal_id, qualifier, verbatim_identification, sex, caste, determiner_id, determiner_name,
+       is_expert AS source_said_expert, channel, determined_on, determined_on_precision, recorded_at, notes
+FROM determination;
+COMMENT ON VIEW determination_by_source IS 'Every determination, as determination, with is_expert under the name source_said_expert: what the source or channel said (an Ecdysis identification, an expert''s sheet, the old Beeline''s expert field, a staff upload by a determiner marked at the time), which is not whether the determiner is competent in the name (determination_judged.counts_as_expert). For a reader that means a volunteer''s own entry. Nothing is judged here, so it is as cheap to read as determination.';
+COMMENT ON COLUMN determination_by_source.entity_id IS 'The determination, determination.entity_id.';
+COMMENT ON COLUMN determination_by_source.specimen_id IS 'As determination.specimen_id.';
+COMMENT ON COLUMN determination_by_source.animal_id IS 'As determination.animal_id.';
+COMMENT ON COLUMN determination_by_source.qualifier IS 'As determination.qualifier.';
+COMMENT ON COLUMN determination_by_source.verbatim_identification IS 'As determination.verbatim_identification.';
+COMMENT ON COLUMN determination_by_source.sex IS 'As determination.sex.';
+COMMENT ON COLUMN determination_by_source.caste IS 'As determination.caste.';
+COMMENT ON COLUMN determination_by_source.determiner_id IS 'As determination.determiner_id.';
+COMMENT ON COLUMN determination_by_source.determiner_name IS 'As determination.determiner_name.';
+COMMENT ON COLUMN determination_by_source.determined_on IS 'As determination.determined_on.';
+COMMENT ON COLUMN determination_by_source.determined_on_precision IS 'As determination.determined_on_precision.';
+COMMENT ON COLUMN determination_by_source.recorded_at IS 'As determination.recorded_at.';
+COMMENT ON COLUMN determination_by_source.notes IS 'As determination.notes.';
+COMMENT ON COLUMN determination_by_source.channel IS 'As determination.channel.';
+COMMENT ON COLUMN determination_by_source.source_said_expert IS 'As determination.is_expert, what the source or channel said.';
+
 -- Every determination, with whether it counts as an expert's (Peter, 2026-12-15, beeline-jwjf). THE RULE:
 --   - Its determiner is a known person, by determiner_id or, where that is NULL, by a name only one person has
 --     (determiner_name_person): it counts when one of that person's live marks covers the node the determination names,
@@ -75,16 +100,16 @@ COMMENT ON COLUMN determiner_name_person.person_id IS 'The one person with that 
 CREATE VIEW determination_judged AS
 WITH named AS (
   SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier, d.verbatim_identification, d.sex, d.caste, d.determiner_id,
-         d.determiner_name, d.is_expert, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
+         d.determiner_name, d.source_said_expert, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
          coalesce(d.determiner_id, np.person_id) AS judged_id
-  FROM determination d
+  FROM determination_by_source d
   LEFT JOIN determiner_name_person np ON d.determiner_id IS NULL AND np.name_key = lower(trim(d.determiner_name))
 ),
 direct AS (
   SELECT n.*,
          coalesce(ei.is_adjustment, false) AS is_adjustment,
          ei.occurrence_id,
-         CASE WHEN n.judged_id IS NULL THEN n.is_expert
+         CASE WHEN n.judged_id IS NULL THEN n.source_said_expert
               ELSE u.person_id IS NOT NULL OR c.person_id IS NOT NULL END AS direct_counts
   FROM named n
   LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = n.judged_id
@@ -102,7 +127,7 @@ run AS (
 )
 SELECT r.entity_id, r.specimen_id, r.animal_id, r.qualifier, r.verbatim_identification, r.sex, r.caste, r.determiner_id,
        r.determiner_name, r.channel, r.determined_on, r.determined_on_precision, r.recorded_at, r.notes,
-       r.is_expert AS source_said_expert,
+       r.source_said_expert,
        CASE WHEN r.is_adjustment
             THEN first_value(r.direct_counts) OVER (
                    PARTITION BY r.specimen_id, r.channel, coalesce(r.occurrence_id, ''), r.run_no ORDER BY r.recorded_at, r.entity_id)
@@ -157,7 +182,7 @@ FROM (
   FROM determination_judged j
 ) ranked
 WHERE rn = 1;
-COMMENT ON VIEW determination_of_record IS 'The determination each specimen is known by, one row per specimen: first one that counts as an expert''s (determination_judged.counts_as_expert) or that Ecdysis recorded and called expert, then one the source called expert, then the latest recorded, then the highest id. For a specimen Ecdysis holds, its current identification stays the record whoever made it. counts_as_expert and source_said_expert are as in determination_judged; no column is named is_expert.';
+COMMENT ON VIEW determination_of_record IS 'The determination each specimen is known by, one row per specimen: first one that counts as an expert''s (determination_judged.counts_as_expert) or that Ecdysis recorded and called expert, then one the source called expert, then the latest recorded, then the highest id. For a specimen Ecdysis holds, its current identification stays the record whoever made it. counts_as_expert and source_said_expert are as in determination_judged.';
 
 -- What experts have said each specimen is, as a story rather than as rows
 -- (beeline-xegx): one row for each stretch of a specimen's expert

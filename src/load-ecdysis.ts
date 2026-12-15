@@ -727,7 +727,7 @@ export async function loadEcdysis(conn: DuckDBConnection, opts: LoadEcdysisOptio
        -- name Beeline holds, though Ecdysis shows none (beeline-c8ou).
        SELECT timed.*,
               insertable AND (EXISTS (SELECT 1 FROM determination_of_record r
-                                      WHERE r.specimen_id = timed.specimen_id AND r.is_expert
+                                      WHERE r.specimen_id = timed.specimen_id AND r.counts_as_expert
                                         AND r.channel IN ('in_app', 'worksheet_import') AND r.recorded_at < timed.recorded_at)
                               OR (entered_at IS NULL AND EXISTS (SELECT 1 FROM ecd_candidate c WHERE c.kind = 'record' AND c.occ_id = timed.occ_id AND c.placeholder))) AS takes_over
        FROM timed`,
@@ -790,8 +790,8 @@ export async function loadEcdysis(conn: DuckDBConnection, opts: LoadEcdysisOptio
               -- An expert determination made outside Ecdysis (in Beeline, or on
               -- a worksheet) recorded after the newest Ecdysis event: the
               -- determination of record, which no record displaces.
-              EXISTS (SELECT 1 FROM determination x
-                      WHERE x.specimen_id = events.specimen_id AND x.is_expert
+              EXISTS (SELECT 1 FROM determination_judged x
+                      WHERE x.specimen_id = events.specimen_id AND x.counts_as_expert
                         AND x.channel IN ('in_app', 'worksheet_import') AND x.recorded_at > events.recorded_at) AS later_outside
        FROM events
        QUALIFY row_number() OVER (PARTITION BY specimen_id ORDER BY recorded_at DESC, entity_id IS NULL DESC, entity_id DESC) = 1`,
@@ -804,7 +804,7 @@ export async function loadEcdysis(conn: DuckDBConnection, opts: LoadEcdysisOptio
                 -- With no Ecdysis event yet, any expert determination made in
                 -- Beeline or on a worksheet comes first.
                 CASE WHEN n.specimen_id IS NULL
-                     THEN EXISTS (SELECT 1 FROM determination x WHERE x.specimen_id = c.specimen_id AND x.is_expert
+                     THEN EXISTS (SELECT 1 FROM determination_judged x WHERE x.specimen_id = c.specimen_id AND x.counts_as_expert
                                     AND x.channel IN ('in_app', 'worksheet_import'))
                      ELSE n.later_outside END AS later_outside,
                 coalesce(n.entity_id IS NOT NULL AND n.animal_id = c.animal_id

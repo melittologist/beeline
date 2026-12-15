@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
-import { expertsAmong } from "../expert-determiners.js";
+import { expertFor, expertKey } from "../expert-determiners.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
 /**
@@ -76,7 +76,10 @@ export interface DeterminationLine {
   caste: string | null;
   determinerId: number | null;
   determinerName: string | null;
-  /** Expert if and only if the determiner is an expert determiner (schema/181; Peter, 2026-12-14); never read from the file. */
+  /**
+   * Expert if and only if the determiner is a known person whom staff have marked for the name the line gives (schema/109;
+   * Peter, 2026-12-14, 2026-12-15); false for a determiner Beeline cannot resolve. Never read from the file.
+   */
   isExpert: boolean;
   determinedOn: string | null;
   precision: "month" | "year" | null;
@@ -133,10 +136,10 @@ async function standingOf(db: Kysely<Database>, where: "entity_id" | "specimen_i
   for (let i = 0; i < ids.length; i += CHUNK) {
     const r = await sql<{
       id: number; specimen_id: number; animal_id: number; qualifier: string | null; sex: string | null; caste: string | null; determiner_id: number | null;
-      determiner_name: string | null; is_expert: boolean; determined_on: Date | string | null; precision: "month" | "year" | null;
-    }>`SELECT entity_id AS id, specimen_id, animal_id, qualifier, sex, caste, determiner_id, determiner_name, is_expert, determined_on,
+      determiner_name: string | null; source_said_expert: boolean; determined_on: Date | string | null; precision: "month" | "year" | null;
+    }>`SELECT entity_id AS id, specimen_id, animal_id, qualifier, sex, caste, determiner_id, determiner_name, source_said_expert, determined_on,
               determined_on_precision AS precision
-       FROM determination WHERE ${sql.ref(where)} IN (${sql.join(ids.slice(i, i + CHUNK))})`.execute(db);
+       FROM determination_by_source WHERE ${sql.ref(where)} IN (${sql.join(ids.slice(i, i + CHUNK))})`.execute(db);
     for (const d of r.rows) {
       out.push({
         id: Number(d.id),
@@ -147,7 +150,7 @@ async function standingOf(db: Kysely<Database>, where: "entity_id" | "specimen_i
         caste: d.caste,
         determinerId: d.determiner_id === null ? null : Number(d.determiner_id),
         determinerName: d.determiner_name,
-        isExpert: d.is_expert === true,
+        isExpert: d.source_said_expert === true,
         determinedOn: day(d.determined_on),
         precision: d.precision,
       });
@@ -404,9 +407,9 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   }
   await namesOf([...new Set(wanted)]);
   for (const l of lines) l.name = nodeNames.get(l.animalId) ?? l.verbatim;
-  // Expert, if and only if the determiner is an expert determiner (src/expert-determiners.ts; Peter, 2026-12-14).
-  const experts = await expertsAmong(db, [...new Set(lines.flatMap((l) => (l.determinerId === null ? [] : [l.determinerId])))]);
-  for (const l of lines) l.isExpert = l.determinerId !== null && experts.has(l.determinerId);
+  // Expert, if and only if the determiner is marked for the name given (src/expert-determiners.ts; Peter, 2026-12-14 and 2026-12-15).
+  const experts = await expertFor(db, lines.flatMap((l) => (l.determinerId === null ? [] : [[l.determinerId, l.animalId] as const])));
+  for (const l of lines) l.isExpert = l.determinerId !== null && experts.has(expertKey(l.determinerId, l.animalId));
 
   // A row that says what any determination of the specimen already says (a determiner written as an alias of the person Beeline names, say) is the same as Beeline has.
   const counts = structuredClone(compared.counts);
@@ -475,11 +478,11 @@ export const provenanceId = (uploadId: number) => `upload:${uploadId}`;
  * Records each line as a new determination and its provenance, in the caller's transaction. Returns false, writing
  * nothing, when a specimen's determination of record is not the one the plan was worked out against: something was
  * recorded on it since the page was shown, when a specimen already has a determination saying what a line would record,
- * or when a determiner's expert status is no longer what the plan used (staff marked or unmarked them since).
+ * or when a determiner's marks no longer give what the plan used for the name a line gives (staff marked or unmarked them since).
  */
 export async function recordDeterminations(trx: Transaction<Database>, lines: readonly DeterminationLine[], rec: Recording): Promise<boolean> {
-  const experts = await expertsAmong(trx as unknown as Kysely<Database>, [...new Set(lines.flatMap((l) => (l.determinerId === null ? [] : [l.determinerId])))]);
-  if (lines.some((l) => (l.determinerId !== null && experts.has(l.determinerId)) !== l.isExpert)) return false;
+  const experts = await expertFor(trx, lines.flatMap((l) => (l.determinerId === null ? [] : [[l.determinerId, l.animalId] as const])));
+  if (lines.some((l) => (l.determinerId !== null && experts.has(expertKey(l.determinerId, l.animalId))) !== l.isExpert)) return false;
   const now = await recordOf(trx, lines.map((l) => l.specimenId));
   if (lines.some((l) => (now.get(l.specimenId) ?? null) !== l.standingId)) return false;
   // Another upload may have recorded the same thing without changing the record (a non-expert row under an expert one).
@@ -512,11 +515,11 @@ export interface RecordedRow {
 }
 export async function recordedRows(db: Kysely<Database>, uploadId: number): Promise<Map<number, RecordedRow>> {
   const r = await sql<{ row_number: number; name: string; by: string | null; expert: boolean; on: Date | string | null; precision: "month" | "year" | null; settled: boolean }>`
-    SELECT w.row_number, a.scientific_name AS name, coalesce(p.display_name, d.determiner_name) AS by, d.is_expert AS expert,
+    SELECT w.row_number, a.scientific_name AS name, coalesce(p.display_name, d.determiner_name) AS by, d.counts_as_expert AS expert,
            d.determined_on AS "on", d.determined_on_precision AS precision,
            EXISTS (SELECT 1 FROM specimen s JOIN settled_sample ss ON ss.sample_id = s.sample_id WHERE s.entity_id = d.specimen_id) AS settled
     FROM worksheet_determination w
-    JOIN determination d ON d.entity_id = w.determination_id
+    JOIN determination_judged d ON d.entity_id = w.determination_id
     JOIN animal a ON a.entity_id = d.animal_id
     LEFT JOIN person p ON p.entity_id = d.determiner_id
     WHERE w.file_id = ${provenanceId(uploadId)}`.execute(db);

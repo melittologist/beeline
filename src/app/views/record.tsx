@@ -1328,7 +1328,7 @@ function SampleSpecimens({
                     {/* An undetermined specimen has nobody here; the dash, since
                         the determination cell already spells it out. */}
                     <OrAbsent value={row.determiner} label={m.absence.none} />
-                    {row.is_expert === true && (
+                    {row.counts_as_expert === true && (
                       <>
                         {" "}
                         <Chip>{c.expert}</Chip>
@@ -1616,7 +1616,7 @@ export function Determinations({ m, events, admin = false }: { m: Messages; even
             cell: (e) => (
               <>
                 {e.determiner ?? <Meta>{d.determinerUnknown}</Meta>}
-                {e.is_expert && (
+                {e.counts_as_expert && (
                   <>
                     {" "}
                     <Chip>{d.expert}</Chip>
@@ -1878,7 +1878,7 @@ export function SpecimenPage({
         <Determinations m={m} events={events} admin={admin} />
         {/* Only the person whose specimen it is can name it on that screen,
             so staff browsing someone else's are not pointed there. */}
-        {sample.mine && !events.some((e) => !e.is_expert) && (
+        {sample.mine && !events.some((e) => !e.source_said_expert) && (
           <Meta block>
             {c.identifyPrompt} <a href={determineHref("sample", null)}>{c.identifyLink}</a>
           </Meta>

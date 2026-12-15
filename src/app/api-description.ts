@@ -373,17 +373,23 @@ const ENDPOINTS: Endpoint[] = [
     method: "POST",
     route: "/people/:id/expert",
     summary:
-      "Mark a person as an expert determiner, or take the mark away, as the card on their page does. The id is the person's id or their iNaturalist login. A determination in a staff upload is recorded as expert only when its determiner is marked; a person nobody has marked is not one. Saying what is already so records nothing.",
+      "Mark a person as an expert determiner for a taxon, or for every name, or take that mark away, as the card on their page does. A mark for a taxon covers that taxon and every taxon filed under it; the taxon is named by its rank and exact scientific name, as the listings'' taxon filter does, and may be a species or a genus, family or any higher rank, not a subfamily, tribe, subtribe or subgenus. Without a taxon the mark covers every name, and `expert: false` without one takes that mark away, leaving any mark for a taxon. A determination counts as an expert''s when its determiner has a mark that covers the name it gives. The id is the person's id or their iNaturalist login. Saying what is already so records nothing.",
     needs: "staff key",
-    body: { expert: "true to mark the person, false to take the mark away", reason: "string of at most 200 characters, optional", reference: REFERENCE },
-    answers: "{ person_id, display_name, outcome, expert } where outcome is saved or unchanged",
+    body: {
+      expert: "true to mark the person, false to take the mark away",
+      taxon: "optional scientific name of the taxon the mark covers, sent with taxon_rank; leave both out for every name",
+      taxon_rank: "optional rank of that taxon, such as genus; sent with taxon",
+      reason: "string of at most 200 characters, optional",
+      reference: REFERENCE,
+    },
+    answers: "{ person_id, display_name, outcome, expert, taxon } where outcome is saved or unchanged and taxon is { rank, name } or null for every name",
   },
   {
     method: "GET",
     route: "/experts",
-    summary: "The people who are expert determiners now, by name, with who marked them and when, the reason and the reference given.",
+    summary: "The live expert marks now, by person and then taxon (every name first), each with who made it and when, the reason and the reference given.",
     needs: "staff key",
-    answers: "{ experts: [{ person_id, display_name, decided_by, decided_at, reason, reference }] }",
+    answers: "{ experts: [{ person_id, display_name, taxon, decided_by, decided_at, reason, reference }] } where taxon is { rank, name } or null for every name",
   },
   {
     method: "POST",

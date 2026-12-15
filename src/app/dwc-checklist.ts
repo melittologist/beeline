@@ -75,7 +75,7 @@ async function checklistIn(db: Kysely<Database>, scope: string): Promise<Checkli
   const counted = await sql<{ entity_id: number; specimens: number | bigint; by_experts: number | bigint; first_year: number; last_year: number }>`
     WITH RECURSIVE recorded AS (
       SELECT d.animal_id, count(*) AS specimens,
-             sum(CASE WHEN d.is_expert THEN 1 ELSE 0 END) AS by_experts,
+             sum(CASE WHEN d.counts_as_expert THEN 1 ELSE 0 END) AS by_experts,
              min(extract(year FROM s.date_start)) AS first_year,
              max(extract(year FROM s.date_start)) AS last_year
       FROM determination_of_record d

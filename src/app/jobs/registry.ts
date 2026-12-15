@@ -30,6 +30,7 @@ import { recordSampleChanges, type SampleLogPaths } from "../../sample-change.js
 import { promoteObservations } from "../../promote-observations.js";
 import { checkObservationFields, checkObservationLocalities, checkObservationPlaces } from "../../refresh-observation-fields.js";
 import { checkSampleMethods } from "../../check-sample-methods.js";
+import { checkExpertCoverage } from "../../expert-coverage.js";
 import { fetchObservationsById, pruneSightings, syncINat, type FetchByIdOptions } from "../../sync-inat.js";
 import { refreshSpecimenObservationMatches } from "../../refresh-specimen-observations.js";
 import { listSpecimenNumberFields, syncSpecimenField, type SyncSpecimenFieldOptions } from "../../sync-specimen-observations.js";
@@ -792,6 +793,15 @@ export async function pipelineTail(
   } catch (err) {
     if (ctx.signal?.aborted) throw err;
     staleMethods = err instanceof Error ? err : new Error(String(err));
+  }
+  // The nodes staff's expert marks cover (beeline-jwjf): a writer of the tree that forgot to rebuild the table leaves it out
+  // of step, which this repairs and reports. Never fails the run: the table is derived, and rebuilding it is the repair.
+  try {
+    const repaired = await ctx.step("check expert coverage", () => checkExpertCoverage(ctx.conn));
+    if (repaired !== null) parts.push(repaired);
+  } catch (err) {
+    if (ctx.signal?.aborted) throw err;
+    parts.push(`expert coverage not checked (${err instanceof Error ? err.message : String(err)})`);
   }
   const stale = [staleFields, stalePlaces, staleLocalities, staleMethods].filter((e): e is Error => e !== null).map((e) => e.message).join("; ");
   // A refused snapshot (beeline-hrw) fails the run — after every store step

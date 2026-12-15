@@ -180,6 +180,12 @@ export interface DeterminerNamePersonView {
   person_id: number;
 }
 
+/** schema/109: determination with is_expert under the name source_said_expert and nothing judged. */
+export interface DeterminationBySourceView extends Omit<DeterminationTable, "is_expert" | "entity_id"> {
+  entity_id: number;
+  source_said_expert: boolean;
+}
+
 /**
  * schema/109: a determination with both readings of "expert" and no column named is_expert, so a reader chooses:
  * counts_as_expert (staff's marks, beeline-jwjf) or source_said_expert (determination.is_expert as stored).
@@ -2738,6 +2744,7 @@ export interface Database {
   expert_coverage_rule: ExpertCoverageRuleView;
   expert_coverage_stale: ExpertCoverageStaleView;
   determiner_name_person: DeterminerNamePersonView;
+  determination_by_source: DeterminationBySourceView;
   determination_judged: DeterminationJudgedView;
   program: ProgramTable;
   program_abbreviation: ProgramAbbreviationTable;

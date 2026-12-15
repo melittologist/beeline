@@ -68,9 +68,11 @@ export async function ownIdentifications(
         SELECT specimen_id, animal_id, NULL AS ecdysis_tid, name, rank, authorship, sex, caste, false AS draft FROM (
           SELECT d.specimen_id, d.animal_id, a.scientific_name AS name, a.rank, a.authorship, d.sex, d.caste,
                  row_number() OVER (PARTITION BY d.specimen_id ORDER BY d.recorded_at DESC, d.entity_id DESC) AS rn
-          FROM determination d
+          FROM determination_by_source d
           JOIN animal a ON a.entity_id = d.animal_id
-          WHERE d.determiner_id = ${determinerId} AND NOT d.is_expert AND d.specimen_id IN (${list})
+          -- The collector's own entry: what the source said was a volunteer's, whether or not staff have marked them as an
+          -- expert since, so a marked person still sees their own identifications here (beeline-jwjf).
+          WHERE d.determiner_id = ${determinerId} AND NOT d.source_said_expert AND d.specimen_id IN (${list})
         ) ranked WHERE rn = 1
       )
       SELECT * FROM drafted
@@ -110,7 +112,7 @@ export function withOwnIdentification(row: SpecimenRow, own: OwnIdentification |
     sex: own?.sex ?? null,
     caste: own?.caste ?? null,
     determination_id: null,
-    is_expert: null,
+    counts_as_expert: null,
     determiner: null,
     determiner_orcid: null,
     determined_on: null,
