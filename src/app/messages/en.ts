@@ -2995,7 +2995,7 @@ export const en = {
       heading: "Upload a file",
       fileLabel: "Excel or CSV file",
       fileHint:
-        "The Excel file or the CSV file for editing specimens from Specimens, or for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns (sampleId and sampleVersion in the samples file) as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD. A CSV file comes back as a CSV file, with a note on each row.",
+        "The Excel file or the CSV file for editing specimens from Specimens, or for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns (sampleId and sampleVersion in the samples file) as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD. A CSV file comes back as a CSV file, with a note on each row. A file may hold only the rows you changed.",
       fileHintVolunteer:
         "The Excel file or the CSV file from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them.",
       referenceLabel: "Request behind the file (optional)",
