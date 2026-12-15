@@ -312,6 +312,23 @@ describe("a staff member's determinations", () => {
     expect((await written(f)).map((r) => [r[0], r[2]])).toEqual([[String(f.ids.a2), "Lincoln Best"]]);
   });
 
+  it("matches a determiner ignoring capitals, full stops and spacing, and holds two people whose names differ only in capitals", async () => {
+    const f = await uploadFixture();
+    await person(f, "Lincoln Best");
+    await person(f, "Mae Twin");
+    await person(f, "mae twin");
+    const bytes = edited(await f.file(), [
+      { id: f.ids.a1, set: { scientificName: "Bombus", identifiedBy: "lincoln best", dateIdentified: IN("08") } },
+      { id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "LR  Best", dateIdentified: IN("08") } },
+      { id: f.ids.a3, set: { scientificName: "Bombus", identifiedBy: "  Lincoln   Best ", dateIdentified: IN("08") } },
+      { id: f.ids.b1, set: { identifiedBy: "Mae Twin" } },
+    ]);
+    const { href, digest } = await preview(f, bytes);
+    expect((await notesOf(f, href)).get(String(f.ids.b1))).toContain(n.reason.determiner_ambiguous!.replace("{name}", "Mae Twin"));
+    await record(f, href, digest!);
+    expect((await written(f)).map((r) => r[2])).toEqual(["Lincoln Best", "Lincoln Best", "Lincoln Best"]);
+  });
+
   it("does not record a boolean cell where a person's name belongs", async () => {
     const f = await uploadFixture();
     const bytes = edited(await f.file(), [{ id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: { boolean: true } } }]);
