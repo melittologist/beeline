@@ -192,9 +192,10 @@ describe("a staff member's determinations", () => {
     expect(await written(f)).toHaveLength(1);
   });
 
-  it("decides the expert flag by the determiner's history, never by the file", async () => {
+  it("decides the expert flag by the staff mark on the determiner, never by the file", async () => {
     const f = await uploadFixture();
-    await person(f, "Ed Expert", true);
+    const ed = await person(f, "Ed Expert");
+    await f.conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (${ed}, true, 'staffer')`);
     await person(f, "Pat Plain");
     const bytes = edited(await f.file(), [
       { id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "Ed Expert", dateIdentified: IN("08") } },

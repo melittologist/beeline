@@ -4,14 +4,16 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { IMPERSONATING_COOKIE } from "../src/app/acting.js";
 import { en } from "../src/app/messages/en.js";
+import { determinationPlan, recordDeterminations } from "../src/app/upload-determinations.js";
+import { planUpload } from "../src/app/upload-plan.js";
 import { decideExpert, expertsAmong, expertStanding } from "../src/expert-determiners.js";
 import { migrate, MIGRATIONS_DIR } from "../src/migrate.js";
 import { CURRENT_SEASON, createMemoryDb, rows } from "./helpers.js";
-import { edited, uploadFixture, type UploadFixture } from "./upload-fixture.js";
+import { UPLOAD_TODAY, edited, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 
 /**
- * Who is an expert determiner (beeline-kgyd.16, Peter, 2026-12-14): the latest mark staff made decides, and with no
- * mark a person is one if they already have an expert determination. Everyone is invented.
+ * Who is an expert determiner (beeline-kgyd.16, Peter, 2026-12-14): only the latest mark staff made decides; a person
+ * with no mark is not one, whatever determinations they have. Everyone is invented.
  */
 
 const ORIGIN = "http://localhost:3054";
@@ -34,39 +36,46 @@ async function person(f: UploadFixture, name: string, history = false): Promise<
 const isExpert = async (f: UploadFixture, id: number) => (await expertsAmong(f.db, [id])).has(id);
 const marks = (f: UploadFixture) => rows(f.conn, `SELECT person_id, is_expert, decided_by, reason FROM person_expert_event ORDER BY entity_id`);
 
-describe("the rule: the latest mark decides, and with none, expert determinations do", () => {
-  it("makes a person with an expert determination and no mark an expert, and one without not", async () => {
+describe("the rule: only the latest staff mark decides", () => {
+  it("makes nobody an expert without a mark, even with expert determinations", async () => {
     const f = await uploadFixture();
     const old = await person(f, "Ed Expert", true);
     const plain = await person(f, "Pat Plain");
-    expect(await isExpert(f, old)).toBe(true);
+    expect(await isExpert(f, old)).toBe(false);
     expect(await isExpert(f, plain)).toBe(false);
-    expect((await expertStanding(f.db, old)).basis).toBe("determinations");
-    expect((await expertStanding(f.db, plain)).basis).toBe("none");
+    expect((await expertStanding(f.db, old)).basis).toBe("none");
+    expect((await expertStanding(f.db, old)).isExpert).toBe(false);
   });
 
-  it("makes a person marked true an expert without a history, and one marked false not an expert with one", async () => {
+  it("makes a person marked true an expert, with or without a history, and one marked false not one", async () => {
     const f = await uploadFixture();
     const newcomer = await person(f, "Nia Newcomer");
     const old = await person(f, "Ed Expert", true);
     expect(await decideExpert(f.db, { personId: newcomer, isExpert: true, decidedBy: "staffer", reason: "Joel's word" })).toEqual({ ok: true, outcome: "saved", was: false });
+    expect(await decideExpert(f.db, { personId: old, isExpert: true, decidedBy: "staffer" })).toEqual({ ok: true, outcome: "saved", was: false });
     expect(await decideExpert(f.db, { personId: old, isExpert: false, decidedBy: "staffer" })).toEqual({ ok: true, outcome: "saved", was: true });
     expect(await isExpert(f, newcomer)).toBe(true);
     expect(await isExpert(f, old)).toBe(false);
-    expect(await marks(f)).toEqual([[newcomer, true, "staffer", "Joel's word"], [old, false, "staffer", null]]);
+    expect(await marks(f)).toEqual([[newcomer, true, "staffer", "Joel's word"], [old, true, "staffer", null], [old, false, "staffer", null]]);
     const standing = await expertStanding(f.db, newcomer);
     expect([standing.isExpert, standing.basis, standing.decidedBy]).toEqual([true, "marked", "staffer"]);
   });
 
-  it("lets the latest mark win, keeps every earlier one, and records nothing for what is already so", async () => {
+  it("lets the latest mark win in both directions, keeps every mark, and records nothing for a repeat", async () => {
     const f = await uploadFixture();
-    const old = await person(f, "Ed Expert", true);
-    await decideExpert(f.db, { personId: old, isExpert: false, decidedBy: "staffer" });
-    expect(await decideExpert(f.db, { personId: old, isExpert: false, decidedBy: "staffer" })).toEqual({ ok: true, outcome: "unchanged", was: false });
-    await decideExpert(f.db, { personId: old, isExpert: true, decidedBy: "staffer" });
-    expect(await isExpert(f, old)).toBe(true);
-    expect((await marks(f)).map((r) => r[1])).toEqual([false, true]);
-    expect((await expertStanding(f.db, old)).marks.map((x) => x.isExpert)).toEqual([true, false]);
+    const id = await person(f, "Nia Newcomer");
+    // No marks: saying "not an expert" repeats what is so and records nothing; saying "expert" always records.
+    expect(await decideExpert(f.db, { personId: id, isExpert: false, decidedBy: "staffer" })).toEqual({ ok: true, outcome: "unchanged", was: false });
+    expect(await marks(f)).toEqual([]);
+    await decideExpert(f.db, { personId: id, isExpert: true, decidedBy: "staffer" });
+    expect(await decideExpert(f.db, { personId: id, isExpert: true, decidedBy: "staffer" })).toEqual({ ok: true, outcome: "unchanged", was: true });
+    await decideExpert(f.db, { personId: id, isExpert: false, decidedBy: "staffer" });
+    expect(await isExpert(f, id)).toBe(false);
+    expect(await decideExpert(f.db, { personId: id, isExpert: false, decidedBy: "staffer" })).toEqual({ ok: true, outcome: "unchanged", was: false });
+    await decideExpert(f.db, { personId: id, isExpert: true, decidedBy: "staffer" });
+    expect(await isExpert(f, id)).toBe(true);
+    expect((await marks(f)).map((r) => r[1])).toEqual([true, false, true]);
+    expect((await expertStanding(f.db, id)).marks.map((x) => x.isExpert)).toEqual([true, false, true]);
     expect(await decideExpert(f.db, { personId: 999999, isExpert: true, decidedBy: "staffer" })).toEqual({ ok: false, refusal: "unknown_person" });
   });
 });
@@ -75,14 +84,13 @@ describe("a staff upload", () => {
   const IN = (month: string) => `${CURRENT_SEASON}-${month}`;
   const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-  it("records a determination by a newly marked person as expert, and by an unmarked one with history as not", async () => {
+  it("records a determination by a marked person as expert, and by an unmarked one with expert determinations as not", async () => {
     const f = await uploadFixture();
     await person(f, "Nia Newcomer");
     await person(f, "Ed Expert", true);
     const nia = (await rows(f.conn, `SELECT entity_id FROM person WHERE display_name = 'Nia Newcomer'`))[0]![0] as number;
     const ed = (await rows(f.conn, `SELECT entity_id FROM person WHERE display_name = 'Ed Expert'`))[0]![0] as number;
     await decideExpert(f.db, { personId: nia, isExpert: true, decidedBy: "staffer" });
-    await decideExpert(f.db, { personId: ed, isExpert: false, decidedBy: "staffer" });
     const bytes = edited(await f.file(), [
       { id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "Nia Newcomer", dateIdentified: IN("08") } },
       { id: f.ids.a3, set: { scientificName: "Bombus", identifiedBy: "Ed Expert", dateIdentified: IN("08") } },
@@ -103,6 +111,77 @@ describe("a staff upload", () => {
       ["Ed Expert", false],
     ]);
   });
+
+  async function upload(f: UploadFixture, bytes: Uint8Array) {
+    const body = new FormData();
+    body.set("file", new File([bytes as BlobPart], "determinations.xlsx", { type: XLSX }));
+    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+    expect(res.status).toBe(303);
+    const href = res.headers.get("location")!;
+    const html = await (await f.app.request(href)).text();
+    return { href, html, digest: /name="digest" value="([0-9a-f]+)"/.exec(html)?.[1] ?? null };
+  }
+  const recordVia = (f: UploadFixture, href: string, digest: string) => {
+    const apply = new FormData();
+    apply.set("digest", digest);
+    return f.app.request(`${href}/apply-determinations`, { method: "POST", headers: { origin: ORIGIN }, body: apply });
+  };
+  const written = (f: UploadFixture) => rows(f.conn, `SELECT determiner_name, is_expert FROM determination WHERE channel = 'worksheet_import' ORDER BY entity_id`);
+
+  it("records a person with expert determinations but no mark as not expert", async () => {
+    const f = await uploadFixture();
+    await person(f, "Ed Expert", true);
+    const { href, html, digest } = await upload(f, edited(await f.file(), [{ id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "Ed Expert", dateIdentified: IN("08") } }]));
+    expect(html).toContain(en.uploads.page.determinationsBy(1, "Ed Expert", false));
+    expect((await recordVia(f, href, digest!)).status).toBe(303);
+    expect(await written(f)).toEqual([["Ed Expert", false]]);
+  });
+
+  it("does not record a row again once the person is marked, because it matches their earlier non-expert determination", async () => {
+    const f = await uploadFixture();
+    const nia = await person(f, "Nia Newcomer");
+    // a1's determination of record is an expert's, so the non-expert row never becomes the record and the file keeps differing from it.
+    const bytes = edited(await f.file(), [{ id: f.ids.a1, set: { sex: "male", identifiedBy: "Nia Newcomer", dateIdentified: IN("08") } }]);
+    const first = await upload(f, bytes);
+    expect(first.digest).not.toBeNull();
+    expect((await recordVia(f, first.href, first.digest!)).status).toBe(303);
+    expect(await written(f)).toEqual([["Nia Newcomer", false]]);
+    await decideExpert(f.db, { personId: nia, isExpert: true, decidedBy: "staffer" });
+    const again = await upload(f, bytes);
+    expect(again.digest).toBeNull();
+    expect(await written(f)).toEqual([["Nia Newcomer", false]]);
+  });
+
+  it("records nothing when the person's mark changed after the plan was worked out", async () => {
+    const f = await uploadFixture();
+    const nia = await person(f, "Nia Newcomer");
+    await decideExpert(f.db, { personId: nia, isExpert: true, decidedBy: "staffer" });
+    const bytes = edited(await f.file(), [{ id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "Nia Newcomer", dateIdentified: IN("08") } }]);
+    const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    const plan = await determinationPlan(f.db, parsed.plan);
+    expect(plan.lines.map((l) => l.isExpert)).toEqual([true]);
+    await decideExpert(f.db, { personId: nia, isExpert: false, decidedBy: "staffer" });
+    const rec = { uploadId: 1, fileName: "x.xlsx", uploadedAt: new Date(), sheet: "specimens", now: new Date() };
+    expect(await f.db.transaction().execute((trx) => recordDeterminations(trx, plan.lines, rec))).toBe(false);
+    expect(await written(f)).toEqual([]);
+  });
+
+  it("shows the preview again, and records nothing, when a mark changes between the preview and Record", async () => {
+    const f = await uploadFixture();
+    const nia = await person(f, "Nia Newcomer");
+    await decideExpert(f.db, { personId: nia, isExpert: true, decidedBy: "staffer" });
+    const bytes = edited(await f.file(), [{ id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "Nia Newcomer", dateIdentified: IN("08") } }]);
+    const { href, digest, html } = await upload(f, bytes);
+    expect(html).toContain(en.uploads.page.determinationsBy(1, "Nia Newcomer", true));
+    await decideExpert(f.db, { personId: nia, isExpert: false, decidedBy: "staffer" });
+    const res = await recordVia(f, href, digest!);
+    expect(res.status).toBe(200);
+    const again = await res.text();
+    expect(again).toContain(en.uploads.page.determinationsBy(1, "Nia Newcomer", false));
+    expect(/name="digest" value="([0-9a-f]+)"/.exec(again)![1]).not.toBe(digest);
+    expect(await written(f)).toEqual([]);
+  });
 });
 
 describe("the Expert determiner card on a person's page", () => {
@@ -118,22 +197,25 @@ describe("the Expert determiner card on a person's page", () => {
     const old = await person(f, "Ed Expert", true);
     const newcomer = await person(f, "Nia Newcomer");
     const at = (id: number) => `/people/${id}`;
-    expect(await (await f.app.request(at(old))).text()).toContain(p.expertNowHistory);
+    expect(await (await f.app.request(at(old))).text()).toContain(p.expertNowNone);
     expect(await (await f.app.request(at(newcomer))).text()).toContain(p.expertNowNone);
 
     const saved = await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "yes", reason: "Joel vouches" });
     expect(saved.status).toBe(200);
     expect(await saved.text()).toContain(p.expertSavedYes);
     const body = await (await f.app.request(at(newcomer))).text();
-    expect(body).toContain("An expert determiner. Marked by staffer on");
+    expect(body).toContain("An expert determiner. Marked so by staffer on");
+    expect(body).toContain(p.expertUnmark);
     expect(body).toContain("Joel vouches");
     expect(body).toContain(p.expertUnmark);
     expect(await marks(f)).toEqual([[newcomer, true, "staffer", "Joel vouches"]]);
 
     expect(await (await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "yes" })).text()).toContain(p.expertUnchanged);
-    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "no" })).text()).toContain(p.expertSavedNo);
-    expect(await (await f.app.request(at(old))).text()).toContain("Not an expert determiner. Marked as not by staffer on");
-    expect(await isExpert(f, old)).toBe(false);
+    expect(await (await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "no" })).text()).toContain(p.expertSavedNo);
+    expect(await (await f.app.request(at(newcomer))).text()).toContain("Not an expert determiner. Marked so by staffer on");
+    expect(await isExpert(f, newcomer)).toBe(false);
+    // A person nobody has marked: saying "not an expert" changes nothing.
+    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "no" })).text()).toContain(p.expertUnchanged);
     expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "maybe" })).text()).toContain(p.expertBadChoice);
     expect((await post(f, "staffer", `/people/999999/expert`, { expert: "yes" })).status).toBe(404);
   });
@@ -173,6 +255,6 @@ describe("migration 0149: the expert marks", () => {
     expect(await describeBoth()).toEqual(built);
     await conn.run(`INSERT INTO person (entity_id, display_name) VALUES (1, 'Nia Newcomer')`);
     await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (1, true, 'staffer')`);
-    expect(await rows(conn, `SELECT person_id, basis, decided_by FROM expert_determiner`)).toEqual([[1, "marked", "staffer"]]);
+    expect(await rows(conn, `SELECT person_id, decided_by FROM expert_determiner`)).toEqual([[1, "staffer"]]);
   });
 });

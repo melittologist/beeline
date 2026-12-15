@@ -26,7 +26,7 @@ import { orcidUrl } from "../../orcid.js";
 import type { Child } from "hono/jsx";
 import type { KeyListing } from "../api-keys.js";
 import type { PersonRegistration } from "../registrations.js";
-import type { ExpertStanding } from "../../expert-determiners.js";
+import { EXPERT_REASON_MAX, type ExpertStanding } from "../../expert-determiners.js";
 import { KeysTable } from "./keys.js";
 import {
   Absent,
@@ -602,13 +602,13 @@ function LabelsCard({
 
 /**
  * Whether the person is an expert determiner, and why (beeline-kgyd.16). One button, which says the opposite of
- * what is so; the earlier marks are listed under it.
+ * what is so (mark, or mark as not); the earlier marks are listed under it.
  */
 function ExpertCard({ m, expert, action }: { m: Messages; expert: ExpertStanding; action: string }) {
   const p = m.people;
   const on = expert.decidedAt === null ? "" : m.format.date(expert.decidedAt);
   const by = expert.decidedBy ?? "";
-  const now = expert.basis === "marked" ? (expert.isExpert ? p.expertNowMarked(by, on) : p.expertNowUnmarked(by, on)) : expert.basis === "determinations" ? p.expertNowHistory : p.expertNowNone;
+  const now = expert.basis === "marked" ? (expert.isExpert ? p.expertNowMarked(by, on) : p.expertNowUnmarked(by, on)) : p.expertNowNone;
   return (
     <Card>
       <h2>{p.expertHeading}</h2>
@@ -616,7 +616,7 @@ function ExpertCard({ m, expert, action }: { m: Messages; expert: ExpertStanding
       <p id="expert-now">{now}</p>
       <form method="post" action={`${action}/expert`} class="form-column">
         <input type="hidden" name="expert" value={expert.isExpert ? "no" : "yes"} />
-        <TextField id="expert_reason" name="reason" label={p.expertReason} />
+        <TextField id="expert_reason" name="reason" label={p.expertReason} hint={p.expertReasonHint} maxLength={EXPERT_REASON_MAX} />
         <p class="row">
           <Button>{expert.isExpert ? p.expertUnmark : p.expertMark}</Button>
         </p>

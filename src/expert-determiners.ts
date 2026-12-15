@@ -3,11 +3,14 @@ import type { Database } from "./model.js";
 
 /**
  * Who is an expert determiner (beeline-kgyd.16; the table is schema/181). The one definition (Peter, 2026-12-14) is the
- * view `expert_determiner`: a person is one if their latest mark says so, and with no mark, if they already have a
- * determination with is_expert. A staff upload records a determination as expert when its determiner is in that view.
+ * view `expert_determiner`: a person is one only if their latest mark says so. Nobody else is, whatever determinations they
+ * have (volunteers hold expert ones from the old system and Ecdysis). A staff upload records a determination as expert when its determiner is in that view.
  */
 
 const CHUNK = 500;
+
+/** The longest reason kept; the person's page stops typing there and the server cuts anything longer. */
+export const EXPERT_REASON_MAX = 200;
 
 /** The people, among these, who are expert determiners. */
 export async function expertsAmong(db: Kysely<Database>, ids: readonly number[]): Promise<Set<number>> {
@@ -23,8 +26,8 @@ export async function expertsAmong(db: Kysely<Database>, ids: readonly number[])
 /** What the person's page says: whether they are an expert determiner, and why. */
 export interface ExpertStanding {
   isExpert: boolean;
-  /** marked: the latest mark says so (or says they are not). determinations: no mark, and the answer is from their determinations. */
-  basis: "marked" | "determinations" | "none";
+  /** marked: the latest mark says so (or says they are not). none: nobody has marked them, so they are not one. */
+  basis: "marked" | "none";
   decidedBy: string | null;
   decidedAt: Date | null;
   /** Every mark, newest first. */
@@ -38,11 +41,11 @@ export async function expertStanding(db: Kysely<Database>, personId: number): Pr
     .where("person_id", "=", personId)
     .orderBy("entity_id", "desc")
     .execute();
-  const isExpert = (await expertsAmong(db, [personId])).has(personId);
   const latest = marks[0];
+  const isExpert = latest?.is_expert === true;
   return {
     isExpert,
-    basis: latest !== undefined ? "marked" : isExpert ? "determinations" : "none",
+    basis: latest !== undefined ? "marked" : "none",
     decidedBy: latest?.decided_by ?? null,
     decidedAt: latest?.decided_at ?? null,
     marks: marks.map((x) => ({ isExpert: x.is_expert, decidedBy: x.decided_by, decidedAt: x.decided_at, reason: x.reason })),
@@ -64,7 +67,7 @@ export async function decideExpert(
     if (person === undefined) return { ok: false, refusal: "unknown_person" } as const;
     const was = (await expertsAmong(trx, [input.personId])).has(input.personId);
     if (was === input.isExpert) return { ok: true, outcome: "unchanged", was } as const;
-    const reason = input.reason?.trim();
+    const reason = input.reason?.trim().slice(0, EXPERT_REASON_MAX);
     await trx
       .insertInto("person_expert_event")
       .values({ person_id: input.personId, is_expert: input.isExpert, decided_by: input.decidedBy, reason: reason === undefined || reason === "" ? null : reason })
