@@ -256,21 +256,22 @@ describe("the Expert determiner card on a person's page", () => {
 
 /** Drops what migrations 0149 to 0151 make, so a test can run them in order on a store built from the schema. */
 async function dropExpertObjects(conn: Awaited<ReturnType<typeof createMemoryDb>>["conn"]) {
-  for (const view of ["expert_coverage_stale", "expert_coverage_rule", "determination_judged", "determination_by_source", "determiner_name_person", "expert_determiner"]) {
+  for (const view of ["expert_coverage_stale", "expert_coverage_rule", "determination_judged", "determination_by_source", "expert_determiner"]) {
     await conn.run(`DROP VIEW ${view}`);
   }
   await conn.run("DROP TABLE expert_coverage");
+  await conn.run("DROP TABLE determiner_alias");
   await conn.run("ALTER TABLE ecdysis_identification DROP COLUMN renames_determination_id");
   await conn.run("DROP TABLE person_expert_event");
 }
 
 describe("migrations 0149 to 0151: the expert marks", () => {
   const describeAll = async (conn: Awaited<ReturnType<typeof createMemoryDb>>["conn"]) => ({
-    columns: await rows(conn, `SELECT table_name, column_name, data_type, is_nullable, comment FROM duckdb_columns() WHERE table_name IN ('person_expert_event', 'expert_coverage') ORDER BY table_name, column_index`),
-    comments: await rows(conn, `SELECT table_name, comment FROM duckdb_tables() WHERE table_name IN ('person_expert_event', 'expert_coverage') ORDER BY table_name`),
+    columns: await rows(conn, `SELECT table_name, column_name, data_type, is_nullable, comment FROM duckdb_columns() WHERE table_name IN ('person_expert_event', 'expert_coverage', 'determiner_alias') ORDER BY table_name, column_index`),
+    comments: await rows(conn, `SELECT table_name, comment FROM duckdb_tables() WHERE table_name IN ('person_expert_event', 'expert_coverage', 'determiner_alias') ORDER BY table_name`),
     views: await rows(
       conn,
-      `SELECT view_name, comment FROM duckdb_views() WHERE view_name IN ('expert_determiner', 'determination_judged', 'determination_by_source', 'determiner_name_person', 'expert_coverage_rule', 'expert_coverage_stale', 'determination_of_record', 'expert_identification', 'specimen_stage') ORDER BY view_name`,
+      `SELECT view_name, comment FROM duckdb_views() WHERE view_name IN ('expert_determiner', 'determination_judged', 'determination_by_source', 'expert_coverage_rule', 'expert_coverage_stale', 'determination_of_record', 'expert_identification', 'specimen_stage') ORDER BY view_name`,
     ),
   });
   const copyAll = async (names: string[]) => {

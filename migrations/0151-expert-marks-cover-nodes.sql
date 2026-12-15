@@ -64,18 +64,23 @@ COMMENT ON COLUMN expert_determiner.decided_at IS 'When, in UTC.';
 COMMENT ON COLUMN expert_determiner.reason IS 'Why, or NULL.';
 COMMENT ON COLUMN expert_determiner.reference IS 'The request behind the mark, or NULL.';
 
--- People whose name is the same as a determiner's name when case and the space around it are ignored, where exactly one
--- person has it. The Ecdysis loader gives a determination a determiner_id only where a name is in the alias file
--- (ingest/determiner-aliases.csv); 350 expert determinations on production's backup of 2026-12-15 name a person by the
--- name Beeline holds for them and no alias (Peter, 2026-12-15: judge them as that person).
-CREATE VIEW determiner_name_person AS
-SELECT lower(trim(display_name)) AS name_key, min(entity_id) AS person_id
-FROM person
-GROUP BY lower(trim(display_name))
-HAVING count(*) = 1;
-COMMENT ON VIEW determiner_name_person IS 'The person each name belongs to, where exactly one person has it once case and the space around it are ignored. name_key is lower(trim(display_name)). determination_judged judges a determination whose determiner_id is NULL as the person its determiner_name belongs to here.';
-COMMENT ON COLUMN determiner_name_person.name_key IS 'The person''s display_name, trimmed and in lower case.';
-COMMENT ON COLUMN determiner_name_person.person_id IS 'The one person with that name.';
+-- The names a determiner is written under, curated in ingest/determiner-aliases.csv and kept in the store by
+-- src/determiner-aliases.ts (loaded on db:build, db:reseed, every boot and in the nightly check, as the plant list is).
+-- determination_judged reads a determination with no determiner_id as the person its name belongs to through this table and
+-- nothing else, so a person created or renamed later never changes whose determination it is. Five names on production
+-- (350 expert Ecdysis determinations, 2026-12-15) were loaded before the person existed in Beeline: they are in the file
+-- so they are judged as that person (Peter, 2026-12-15). The loaders' own resolution of a name at load time is unchanged.
+CREATE TABLE determiner_alias (
+  alias_key TEXT PRIMARY KEY,
+  alias     TEXT NOT NULL,
+  person    TEXT NOT NULL,
+  person_id INTEGER
+);
+COMMENT ON TABLE determiner_alias IS 'The names a determiner is written under, one row for each name once case and the space around it are ignored, copied from ingest/determiner-aliases.csv by src/determiner-aliases.ts. determination_judged judges a determination whose determiner_id is NULL as the person its determiner_name has here. Not an entity (ADR 0002): a copy of a curated file, level with it after every load.';
+COMMENT ON COLUMN determiner_alias.alias_key IS 'The name, trimmed and in lower case: what a determination''s determiner_name is matched against.';
+COMMENT ON COLUMN determiner_alias.alias IS 'The name as the file spells it.';
+COMMENT ON COLUMN determiner_alias.person IS 'The display name of the person it belongs to, as the file gives it.';
+COMMENT ON COLUMN determiner_alias.person_id IS 'That person (person.entity_id) when exactly one person has the display name, else NULL, and then the name judges nothing. Resolved at each load.';
 
 -- Every determination with what its source said about expertise, and nothing judged (beeline-jwjf): determination with
 -- is_expert under the name source_said_expert, so no view has a column named is_expert. For the readers that mean "the
@@ -103,8 +108,8 @@ COMMENT ON COLUMN determination_by_source.channel IS 'As determination.channel.'
 COMMENT ON COLUMN determination_by_source.source_said_expert IS 'As determination.is_expert, what the source or channel said.';
 
 -- Every determination, with whether it counts as an expert's (Peter, 2026-12-15, beeline-jwjf). THE RULE:
---   - Its determiner is a known person, by determiner_id or, where that is NULL, by a name only one person has
---     (determiner_name_person): it counts when one of that person's live marks covers the node the determination names,
+--   - Its determiner is a known person, by determiner_id or, where that is NULL, by a name in the curated alias table
+--     (determiner_alias): it counts when one of that person's live marks covers the node the determination names,
 --     or the person is marked for every name. A person's identification of a bee they collected counts like any other.
 --   - Its determiner is unknown: what the source said decides (source_said_expert), as it always did.
 --   - It is Symbiota's taxonomy update renaming a record (ecdysis_identification.nomenclatural_adjustment), which names
@@ -136,13 +141,13 @@ FROM (
     FROM (SELECT determination_id, min(renames_determination_id) AS renames_id
           FROM ecdysis_identification WHERE renames_determination_id IS NOT NULL GROUP BY determination_id) l
     JOIN determination_by_source t ON t.entity_id = l.renames_id
-    LEFT JOIN determiner_name_person nt ON t.determiner_id IS NULL AND nt.name_key = lower(trim(t.determiner_name))
+    LEFT JOIN determiner_alias nt ON t.determiner_id IS NULL AND nt.alias_key = lower(trim(t.determiner_name))
   ) r ON r.determination_id = d.entity_id
-  LEFT JOIN determiner_name_person nd ON d.determiner_id IS NULL AND nd.name_key = lower(trim(d.determiner_name))
+  LEFT JOIN determiner_alias nd ON d.determiner_id IS NULL AND nd.alias_key = lower(trim(d.determiner_name))
 ) s
 LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = s.subject_person_id
 LEFT JOIN expert_coverage c ON c.person_id = s.subject_person_id AND c.animal_id = s.subject_animal_id;
-COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name only one person has) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did. source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
+COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name in the alias table, determiner_alias) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did. source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
 COMMENT ON COLUMN determination_judged.entity_id IS 'The determination, determination.entity_id.';
 COMMENT ON COLUMN determination_judged.specimen_id IS 'As determination.specimen_id.';
 COMMENT ON COLUMN determination_judged.animal_id IS 'As determination.animal_id.';
@@ -150,7 +155,7 @@ COMMENT ON COLUMN determination_judged.qualifier IS 'As determination.qualifier.
 COMMENT ON COLUMN determination_judged.verbatim_identification IS 'As determination.verbatim_identification.';
 COMMENT ON COLUMN determination_judged.sex IS 'As determination.sex.';
 COMMENT ON COLUMN determination_judged.caste IS 'As determination.caste.';
-COMMENT ON COLUMN determination_judged.determiner_id IS 'As determination.determiner_id: NULL where Beeline did not link a person, even where a name only one person has makes it judge the determination as theirs.';
+COMMENT ON COLUMN determination_judged.determiner_id IS 'As determination.determiner_id: NULL where Beeline did not link a person, even where a name in determiner_alias makes it judge the determination as theirs.';
 COMMENT ON COLUMN determination_judged.determiner_name IS 'As determination.determiner_name.';
 COMMENT ON COLUMN determination_judged.channel IS 'As determination.channel.';
 COMMENT ON COLUMN determination_judged.determined_on IS 'As determination.determined_on.';

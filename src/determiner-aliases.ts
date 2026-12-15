@@ -1,0 +1,73 @@
+import { fileURLToPath } from "node:url";
+import type { DuckDBConnection } from "@duckdb/node-api";
+
+const sqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+/**
+ * The names a determiner is written under, kept in the store (beeline-jwjf, Peter, 2026-12-15). `ingest/determiner-aliases.csv`
+ * is the curated list, as for the Ecdysis loader and legacy promotion, which read it at load time. The store keeps it as
+ * well, in `determiner_alias`, because determination_judged reads a determination with no `determiner_id` as the person
+ * its name belongs to, through that table and nothing else. Loaded as the plant list is: on `db:build`, on `db:reseed`,
+ * at every boot (a deploy is what changes the file), and by the nightly check, which also catches a person created
+ * after the alias was written.
+ */
+export const DETERMINER_ALIASES_PATH = fileURLToPath(new URL("../ingest/determiner-aliases.csv", import.meta.url));
+
+/** Brings `determiner_alias` level with the CSV, resolving each person by exactly one display name. Returns how many rows changed. */
+export async function loadDeterminerAliases(conn: DuckDBConnection, path: string = DETERMINER_ALIASES_PATH): Promise<number> {
+  // One row for each name once case and surrounding space are ignored; a name given two people resolves to nobody.
+  const source = `
+    SELECT a.alias_key, min(a.alias) AS alias, min(a.person) AS person,
+           CASE WHEN count(DISTINCT a.person) = 1
+                 AND (SELECT count(*) FROM person p WHERE p.display_name = min(a.person)) = 1
+                THEN (SELECT min(p.entity_id) FROM person p WHERE p.display_name = min(a.person)) END AS person_id
+    FROM (SELECT lower(trim(alias)) AS alias_key, trim(alias) AS alias, trim(person) AS person
+          FROM read_csv(${sqlString(path)}, header = true, all_varchar = true)
+          WHERE trim(coalesce(alias, '')) <> '' AND trim(coalesce(person, '')) <> '') a
+    GROUP BY a.alias_key`;
+  const before = Number(((await (await conn.run("SELECT count(*) FROM determiner_alias")).getRows()) as [[bigint]])[0][0]);
+  await conn.run(`
+    MERGE INTO determiner_alias t USING (${source}) s ON t.alias_key = s.alias_key
+    WHEN MATCHED AND (t.alias IS DISTINCT FROM s.alias OR t.person IS DISTINCT FROM s.person OR t.person_id IS DISTINCT FROM s.person_id)
+      THEN UPDATE SET alias = s.alias, person = s.person, person_id = s.person_id
+    WHEN NOT MATCHED THEN INSERT (alias_key, alias, person, person_id) VALUES (s.alias_key, s.alias, s.person, s.person_id)
+    WHEN NOT MATCHED BY SOURCE THEN DELETE`);
+  return before;
+}
+
+/**
+ * Names on expert determinations with no determiner_id that belong to exactly one person (display name, case and space
+ * ignored) and are not in the alias table, so a future case is seen and added to the CSV. Reports only.
+ */
+export async function unaliasedDeterminerNames(conn: DuckDBConnection): Promise<string[]> {
+  const r = await conn.run(`
+    SELECT DISTINCT trim(d.determiner_name)
+    FROM determination_by_source d
+    WHERE d.source_said_expert AND d.determiner_id IS NULL AND d.determiner_name IS NOT NULL
+      AND (SELECT count(*) FROM person p WHERE lower(trim(p.display_name)) = lower(trim(d.determiner_name))) = 1
+      AND NOT EXISTS (SELECT 1 FROM determiner_alias a WHERE a.alias_key = lower(trim(d.determiner_name)))
+    ORDER BY 1`);
+  return ((await r.getRows()) as Array<[string]>).map((x) => String(x[0]));
+}
+
+/** The nightly's closing check: refreshes the table, and returns a message naming any unaliased names, or null. */
+export async function checkDeterminerNames(conn: DuckDBConnection): Promise<string | null> {
+  await loadDeterminerAliases(conn);
+  const names = await unaliasedDeterminerNames(conn);
+  if (names.length === 0) return null;
+  return `expert determinations name people without an alias, so they are judged on the source's word: ${names.join(", ")} (add them to ingest/determiner-aliases.csv)`;
+}
+
+/** At boot: a list that cannot be read costs the judgement of those names, not the service, so it is reported and the boot goes on. */
+export async function loadDeterminerAliasesAtBoot(connect: () => Promise<DuckDBConnection>, report: (err: unknown) => void = () => {}): Promise<void> {
+  try {
+    const conn = await connect();
+    try {
+      await loadDeterminerAliases(conn);
+    } finally {
+      conn.closeSync();
+    }
+  } catch (err) {
+    report(err);
+  }
+}

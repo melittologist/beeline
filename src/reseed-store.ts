@@ -4,6 +4,7 @@ import { rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { applySchema } from "./schema.js";
 import { rebuildExpertCoverage } from "./expert-coverage.js";
+import { loadDeterminerAliases } from "./determiner-aliases.js";
 import { loadPlantList } from "./load-plant-list.js";
 import { rebuildEcdysisAdoptable } from "./load-ecdysis-taxonomy.js";
 import { refreshPlantCommonNames } from "./plant-common-names.js";
@@ -363,6 +364,7 @@ export async function reseedStore(sourcePath: string, targetPath: string): Promi
     const carried = await carryStaging(conn, sourcePath);
     // The cache and the lookups arrived after the list was loaded.
     await refreshPlantCommonNames(conn);
+    await loadDeterminerAliases(conn);
     await rebuildExpertCoverage(conn);
     return carried;
   } finally {

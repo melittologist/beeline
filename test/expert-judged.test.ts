@@ -1,9 +1,11 @@
-import { readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { createKysely } from "../src/db.js";
+import { loadDeterminerAliases, unaliasedDeterminerNames } from "../src/determiner-aliases.js";
 import { checkExpertCoverage, rebuildExpertCoverage } from "../src/expert-coverage.js";
 import { applyExpertMarks, decideExpert, expertFor, expertKey } from "../src/expert-determiners.js";
 import { LINK_ADJUSTMENTS_SQL } from "../src/load-ecdysis.js";
@@ -179,22 +181,51 @@ describe("a determination whose determiner is unknown or unlinked", () => {
     expect(await t.counts(await t.determine(s, t.ids.bombus, { expert: false }))).toBe(false);
   });
 
-  it("is a person's by a name only they have, ignoring case and the space around it, and is judged by their marks", async () => {
+  /** A curated alias file with these lines, loaded into the store as the app does. */
+  const aliases = async (t: Awaited<ReturnType<typeof store>>, lines: string[]) => {
+    const dir = await mkdtemp(join(tmpdir(), "aliases-"));
+    const path = join(dir, "determiner-aliases.csv");
+    await writeFile(path, ["alias,person", ...lines].join("\n") + "\n");
+    await loadDeterminerAliases(t.conn, path);
+  };
+
+  it("is a person's only by a name in the alias table, ignoring case and the space around it, and is judged by their marks", async () => {
     const t = await store();
     const ed = await t.person("Ed Expert");
     const s = await t.specimen();
     const d = await t.determine(s, t.ids.impatiens, { name: " ed EXPERT ", expert: true, channel: "ecdysis_import" });
-    expect(await t.counts(d)).toBe(false);
+    // Not in the table: a person with the same display name changes nothing, the source's word stands.
     await t.mark(ed, t.ids.apis);
+    expect(await t.counts(d)).toBe(true);
+    await aliases(t, ["Ed Expert,Ed Expert"]);
     expect(await t.counts(d)).toBe(false);
     await t.mark(ed, t.ids.bombus);
     expect(await t.counts(d)).toBe(true);
-    // Two people with one name: Beeline cannot say which, so the source's word stands.
-    await t.person("ed expert");
-    expect(await t.counts(d)).toBe(true);
     await t.mark(ed, t.ids.bombus, false);
-    expect(await t.counts(d)).toBe(true);
+    expect(await t.counts(d)).toBe(false);
     expect(await t.counts(await t.determine(s, t.ids.impatiens, { name: "Ed Expert", expert: false }))).toBe(false);
+    // A second person with the display name leaves the alias resolving to nobody, once the table is loaded again.
+    await t.person("Ed Expert");
+    await aliases(t, ["Ed Expert,Ed Expert"]);
+    expect(await rows(t.conn, "SELECT person_id FROM determiner_alias")).toEqual([[null]]);
+    expect(await t.counts(d)).toBe(true);
+  });
+
+  it("is loaded level with its file, and a later check lists a name that belongs to one person and is not in it", async () => {
+    const t = await store();
+    await t.person("Ed Expert");
+    await t.person("Una Unlisted");
+    const s = await t.specimen();
+    await t.determine(s, t.ids.impatiens, { name: "Ed Expert", expert: true, channel: "ecdysis_import" });
+    await t.determine(s, t.ids.impatiens, { name: "una unlisted ", expert: true, channel: "ecdysis_import" });
+    await t.determine(s, t.ids.impatiens, { name: "Nobody Known", expert: true, channel: "ecdysis_import" });
+    await t.determine(s, t.ids.impatiens, { name: "Una Unlisted", expert: false });
+    await aliases(t, ["Ed Expert,Ed Expert", "E. Expert,Ed Expert"]);
+    expect(await rows(t.conn, "SELECT alias_key, person_id IS NOT NULL FROM determiner_alias ORDER BY 1")).toEqual([["e. expert", true], ["ed expert", true]]);
+    expect(await unaliasedDeterminerNames(t.conn)).toEqual(["una unlisted"]);
+    // The file loses a line: the table follows it.
+    await aliases(t, ["Ed Expert,Ed Expert"]);
+    expect(await rows(t.conn, "SELECT count(*) FROM determiner_alias")).toEqual([[1n]]);
   });
 
   it("never edits a determination to do it", async () => {
@@ -202,6 +233,7 @@ describe("a determination whose determiner is unknown or unlinked", () => {
     const ed = await t.person("Ed Expert");
     const d = await t.determine(await t.specimen(), t.ids.impatiens, { name: "Ed Expert", expert: true, channel: "ecdysis_import" });
     await t.mark(ed, t.ids.bombus);
+    await loadDeterminerAliases(t.conn);
     expect(await rows(t.conn, `SELECT determiner_id, is_expert FROM determination WHERE entity_id = ${d}`)).toEqual([[null, true]]);
   });
 });

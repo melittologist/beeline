@@ -174,10 +174,12 @@ export interface ExpertCoverageStaleView {
   problem: "missing" | "extra";
 }
 
-/** schema/109: the person each name belongs to, where exactly one person has it. */
-export interface DeterminerNamePersonView {
-  name_key: string;
-  person_id: number;
+/** schema/109: the names a determiner is written under, copied from ingest/determiner-aliases.csv (src/determiner-aliases.ts). */
+export interface DeterminerAliasTable {
+  alias_key: string;
+  alias: string;
+  person: string;
+  person_id: number | null;
 }
 
 /** schema/109: determination with is_expert under the name source_said_expert and nothing judged. */
@@ -2745,7 +2747,7 @@ export interface Database {
   expert_coverage: ExpertCoverageTable;
   expert_coverage_rule: ExpertCoverageRuleView;
   expert_coverage_stale: ExpertCoverageStaleView;
-  determiner_name_person: DeterminerNamePersonView;
+  determiner_alias: DeterminerAliasTable;
   determination_by_source: DeterminationBySourceView;
   determination_judged: DeterminationJudgedView;
   program: ProgramTable;

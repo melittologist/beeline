@@ -31,6 +31,7 @@ import { promoteObservations } from "../../promote-observations.js";
 import { checkObservationFields, checkObservationLocalities, checkObservationPlaces } from "../../refresh-observation-fields.js";
 import { checkSampleMethods } from "../../check-sample-methods.js";
 import { checkExpertCoverage } from "../../expert-coverage.js";
+import { checkDeterminerNames } from "../../determiner-aliases.js";
 import { fetchObservationsById, pruneSightings, syncINat, type FetchByIdOptions } from "../../sync-inat.js";
 import { refreshSpecimenObservationMatches } from "../../refresh-specimen-observations.js";
 import { listSpecimenNumberFields, syncSpecimenField, type SyncSpecimenFieldOptions } from "../../sync-specimen-observations.js";
@@ -797,7 +798,18 @@ export async function pipelineTail(
   // The nodes staff's expert marks cover (beeline-jwjf): a writer of the tree that forgot to rebuild the table leaves it out
   // of step, which this repairs and reports. Never fails the run: the table is derived, and rebuilding it is the repair.
   try {
-    const repaired = await ctx.step("check expert coverage", () => checkExpertCoverage(ctx.conn));
+    const repaired = await ctx.step("check expert coverage", async () => {
+      const messages = [await checkExpertCoverage(ctx.conn)];
+      // The same closing step: the alias table is made level with its file, and names that belong to one person yet are
+      // not in it are listed, so a future case is seen. Reports only.
+      try {
+        messages.push(await checkDeterminerNames(ctx.conn));
+      } catch (err) {
+        messages.push(`determiner names not checked (${err instanceof Error ? err.message : String(err)})`);
+      }
+      const said = messages.filter((m): m is string => m !== null);
+      return said.length === 0 ? null : said.join("; ");
+    });
     if (repaired !== null) parts.push(repaired);
   } catch (err) {
     if (ctx.signal?.aborted) throw err;
