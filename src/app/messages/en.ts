@@ -3029,7 +3029,7 @@ export const en = {
       ],
       legacyHeading: "A file in old Beeline's format",
       legacyIntro:
-        "Staff can also upload the file from the old Beeline's Data tab, or the file of every occurrence, after editing it, as an Excel file or a CSV file. Beeline finds each row by fieldNumber, not by specimenId, and leaves out a row that changed in Beeline since you downloaded it.",
+        "Staff can also upload a file in the old Beeline's format, from a program's Data tab or the file of every occurrence, after editing it, as an Excel file or a CSV file. Beeline finds each row by fieldNumber, not by specimenId, and leaves out a row that changed in Beeline since you downloaded it.",
       legacy: [
         {
           columns: "scientificName, or family, genus, subgenus and specificEpithet, with identifiedBy, sex and caste",
