@@ -4159,7 +4159,7 @@ export const en = {
     expertMark: "Mark as an expert determiner",
     expertUnmark: "Take the mark away",
     expertReason: "Reason",
-    expertMarksHeading: "Earlier marks",
+    expertMarksHeading: "Every mark, newest first",
     expertMarkLine: (isExpert: boolean, by: string, on: string, reason: string | null) =>
       `${isExpert ? "Marked as an expert" : "Marked as not an expert"} by ${by} on ${on}${reason === null ? "" : `: ${reason}`}`,
     expertSavedYes: "Saved. They are an expert determiner.",
