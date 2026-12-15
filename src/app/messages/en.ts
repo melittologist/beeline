@@ -3008,7 +3008,7 @@ export const en = {
           text: "Sets the point. It is not ticked at first, because a point set here replaces iNaturalist's for good.",
         },
         { kind: "area", columns: "countryCode, stateProvince, county", text: "Sets the country, state and county. They follow the point when the point changes." },
-        { kind: "place", columns: "locality", text: "Sets the locality. Blank, it follows iNaturalist's again." },
+        { kind: "place", columns: "locality", text: "Sets the locality. Left blank, a sample linked to an observation takes iNaturalist's locality again." },
       ] as ReadonlyArray<{ kind: string; columns: string; text: string }>,
       samplesChoose: "Beeline shows what differs from what it has, and you tick which kinds of change to apply.",
       samplesNever: [
@@ -3064,21 +3064,21 @@ export const en = {
     colRows: "Rows",
     refused: {
       noFile: "Choose a file to upload.",
-      too_large: "That file is larger than 20 MB, so Beeline did not read it. Download fewer specimens and edit that.",
+      too_large: "That file is larger than 20 MB, so Beeline did not read it. Download fewer rows and edit that.",
       too_large_unpacked:
-        "That file needs far more memory to open than its size suggests, so Beeline did not read it. Download the Excel file from Specimens again and edit that.",
+        "That file needs far more memory to open than its size suggests, so Beeline did not read it. Download the Excel file again and edit that.",
       not_a_zip:
-        "Beeline reads only the Excel file from Specimens, and this is not an Excel file. Download the Excel file from Specimens, edit that, and upload it. A CSV file, or an older .xls file, is not read.",
+        "Beeline reads only the Excel files it gives you to download, and this is not an Excel file. Download the Excel file, edit that, and upload it. A CSV file, or an older .xls file, is not read.",
       not_a_workbook:
-        "This file is not a spreadsheet Beeline can read. Download the Excel file from Specimens, edit that, and upload it.",
+        "This file is not a spreadsheet Beeline can read. Download the Excel file, edit that, and upload it.",
       unreadable:
-        "Beeline could not read this spreadsheet. Download the Excel file from Specimens again, make the edit in the new file, and save it as an Excel workbook (.xlsx).",
+        "Beeline could not read this spreadsheet. Download the Excel file again, make the edit in the new file, and save it as an Excel workbook (.xlsx).",
       no_specimen_id_column:
-        "This file has no specimenId column, so Beeline cannot tell which specimen each row is about. Download the Excel file from Specimens again and edit the new file, leaving that column in.",
+        "This file has no specimenId column, so Beeline cannot tell which specimen each row is about. Download the Excel file again and edit the new file, leaving that column in.",
       too_many_rows: "That file has more than 20,000 rows, so Beeline did not read it. Split it into smaller files.",
       took_too_long:
-        "Beeline took too long to read that file, so it stopped. Download the Excel file from Specimens again and edit that, or upload fewer rows.",
-      too_wide: "A row of that file has far more cells than the download has columns, so Beeline did not read it. Download the Excel file from Specimens again and edit that.",
+        "Beeline took too long to read that file, so it stopped. Download the Excel file again and edit that, or upload fewer rows.",
+      too_wide: "A row of that file has far more cells than the download has columns, so Beeline did not read it. Download the Excel file again and edit that.",
       protected_file:
         "This file is protected, with a password or a sensitivity label, or it is an older .xls file, so Beeline cannot read it. Save an unprotected copy as an Excel workbook (.xlsx) and upload that.",
       no_rows: "That file has a row of column names and nothing after it.",
