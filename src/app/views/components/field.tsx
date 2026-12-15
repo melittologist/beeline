@@ -46,6 +46,7 @@ export function TextField({
   base,
   list,
   required,
+  maxLength,
 }: {
   id: string;
   name: string;
@@ -58,11 +59,13 @@ export function TextField({
   list?: string;
   /** The browser refuses a blank value before the form is sent; the server's check stays. */
   required?: boolean;
+  /** The longest text the browser lets a person type. */
+  maxLength?: number;
 }) {
   return (
     <Field id={id} label={label} hint={hint}>
       {base !== undefined && <input type="hidden" name={`base:${name}`} value={base ?? ""} />}
-      <input id={id} name={name} type="text" value={value ?? ""} placeholder={placeholder} list={list} required={required} />
+      <input id={id} name={name} type="text" value={value ?? ""} placeholder={placeholder} list={list} required={required} maxlength={maxLength} />
     </Field>
   );
 }

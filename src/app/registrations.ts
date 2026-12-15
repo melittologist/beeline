@@ -34,7 +34,8 @@ export interface UndecidedCollector {
   atlas_abbreviation: string | null;
   /** Samples they are the primary collector of. */
   samples: number;
-  last_sample: Date;
+  /** The date of the latest sample they are among the collectors of, primary or not; null if no sample has a date. */
+  last_collected: Date | null;
   /** Samples of theirs with labels still to be printed. */
   waiting: number;
   /** Labels of theirs in a run that has not been mailed (and is not canceled). */
@@ -58,6 +59,70 @@ export interface RegistrationsListing {
   registrants: UnplacedRegistrant[];
 }
 
+/**
+ * What the collectors table is showing: the "Belongs to" filter and the one
+ * order it offers, all in the address so a view can be linked. `belongs` is
+ * `atlas:<abbreviation>`, `program` or `none` (not recorded); null shows
+ * everyone. Without a `sort` the table keeps the order of the work.
+ */
+export interface RegistrationsQuery {
+  belongs: string | null;
+  sort: "last" | null;
+  dir: "asc" | "desc";
+}
+
+export const NO_REGISTRATIONS_QUERY: RegistrationsQuery = { belongs: null, sort: null, dir: "desc" };
+
+export function parseRegistrationsQuery(params: URLSearchParams): RegistrationsQuery {
+  const belongs = params.get("belongs");
+  const known = belongs !== null && (belongs === "program" || belongs === "none" || /^atlas:.+/.test(belongs));
+  const sort = params.get("sort") === "last" ? "last" : null;
+  return { belongs: known ? belongs : null, sort, dir: params.get("dir") === "asc" ? "asc" : "desc" };
+}
+
+export function registrationsParams(query: RegistrationsQuery, overrides: Partial<RegistrationsQuery> = {}): URLSearchParams {
+  const q = { ...query, ...overrides };
+  const out = new URLSearchParams();
+  if (q.belongs !== null) out.set("belongs", q.belongs);
+  if (q.sort !== null) {
+    out.set("sort", q.sort);
+    out.set("dir", q.dir);
+  }
+  return out;
+}
+
+export function registrationsHref(query: RegistrationsQuery, overrides: Partial<RegistrationsQuery> = {}): string {
+  const qs = registrationsParams(query, overrides).toString();
+  return qs === "" ? "/registrations" : `/registrations?${qs}`;
+}
+
+/** The value of the "Belongs to" filter that picks out this collector's row. */
+export function belongsKey(c: Pick<UndecidedCollector, "membership" | "atlas_abbreviation">): string {
+  return c.membership === null ? "none" : c.membership === "program" ? "program" : `atlas:${c.atlas_abbreviation ?? ""}`;
+}
+
+/** The abbreviations the filter offers: those of the collectors given, in order. */
+export function belongsAtlases(collectors: readonly UndecidedCollector[]): string[] {
+  const seen = new Set<string>();
+  for (const c of collectors) if (c.membership === "atlas" && c.atlas_abbreviation !== null) seen.add(c.atlas_abbreviation);
+  return [...seen].sort((a, b) => a.localeCompare(b));
+}
+
+/** The collectors the query shows, in the order it asks for (a stable sort, so the work order breaks ties). */
+export function applyRegistrationsQuery(collectors: UndecidedCollector[], query: RegistrationsQuery): UndecidedCollector[] {
+  const kept = query.belongs === null ? collectors : collectors.filter((c) => belongsKey(c) === query.belongs);
+  if (query.sort === null) return kept;
+  const sign = query.dir === "asc" ? 1 : -1;
+  // A person with no dated sample goes last in either direction.
+  const at = (c: UndecidedCollector) => (c.last_collected === null ? null : new Date(c.last_collected).getTime());
+  return [...kept].sort((a, b) => {
+    const x = at(a);
+    const y = at(b);
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+    return sign * (x - y);
+  });
+}
+
 const foldLogin = (s: string) => s.trim().toLowerCase();
 const atlasList = (s: string | null): string[] => (s === null ? [] : s.split(";").filter((x) => x !== ""));
 
@@ -65,7 +130,7 @@ const atlasList = (s: string | null): string[] => (s === null ? [] : s.split(";"
  * Every person with a sample as primary collector and no decision at all
  * about their registration, most pressing first: labels waiting to be
  * printed, then labels in a run that has not been mailed, then the rest by
- * their latest sample.
+ * the latest sample they collected on.
  */
 async function undecidedCollectors(db: Kysely<Database>) {
   const found = await sql<{
@@ -76,14 +141,13 @@ async function undecidedCollectors(db: Kysely<Database>) {
     membership: "atlas" | "program" | null;
     atlas_abbreviation: string | null;
     samples: number | bigint;
-    last_sample: Date;
+    last_collected: Date | null;
     waiting: number | bigint;
     in_unmailed_run: number | bigint;
   }>`
     WITH mine AS (
-      SELECT pc.person_id, pc.sample_id, s.date_start
+      SELECT pc.person_id, pc.sample_id
       FROM sample_primary_collector pc
-      JOIN sample s ON s.entity_id = pc.sample_id
       WHERE NOT EXISTS (SELECT 1 FROM person_registration_event e WHERE e.person_id = pc.person_id)
     ),
     unmailed AS (
@@ -94,10 +158,17 @@ async function undecidedCollectors(db: Kysely<Database>) {
       WHERE st.state IN ('prepared', 'approved', 'printed')
       GROUP BY sp.sample_id
     ),
+    -- Any sample they are among the collectors of, not only the ones they are primary on.
+    last_collected AS (
+      SELECT sc.person_id, max(s.date_start) AS last_collected
+      FROM sample_collector sc
+      JOIN sample s ON s.entity_id = sc.sample_id
+      WHERE sc.person_id IN (SELECT person_id FROM mine)
+      GROUP BY sc.person_id
+    ),
     totals AS (
       SELECT m.person_id,
              count(*) AS samples,
-             max(m.date_start) AS last_sample,
              count(pp.sample_id) AS waiting,
              coalesce(sum(u.labels), 0) AS in_unmailed_run
       FROM mine m
@@ -108,14 +179,15 @@ async function undecidedCollectors(db: Kysely<Database>) {
     SELECT p.entity_id AS person_id, p.display_name, p.family_name, a.login,
            CASE WHEN pm.person_id IS NULL THEN NULL WHEN atl.code = 'MM' THEN 'program' ELSE 'atlas' END AS membership,
            CASE WHEN atl.code <> 'MM' THEN coalesce(atlab.abbreviation, atl.code) END AS atlas_abbreviation,
-           t.samples, t.last_sample, t.waiting, t.in_unmailed_run
+           t.samples, lc.last_collected, t.waiting, t.in_unmailed_run
     FROM totals t
     JOIN person p ON p.entity_id = t.person_id
+    LEFT JOIN last_collected lc ON lc.person_id = t.person_id
     LEFT JOIN inat_account a ON a.person_id = p.entity_id
     LEFT JOIN person_membership pm ON pm.person_id = p.entity_id
     LEFT JOIN program atl ON atl.entity_id = pm.program_id
     LEFT JOIN program_abbreviation atlab ON atlab.program_id = atl.entity_id
-    ORDER BY (t.waiting > 0) DESC, (t.in_unmailed_run > 0) DESC, t.last_sample DESC, p.display_name, p.entity_id`.execute(db);
+    ORDER BY (t.waiting > 0) DESC, (t.in_unmailed_run > 0) DESC, lc.last_collected DESC NULLS LAST, p.display_name, p.entity_id`.execute(db);
   return found.rows;
 }
 
@@ -191,7 +263,7 @@ export async function listRegistrations(db: Kysely<Database>): Promise<Registrat
       membership: p.membership,
       atlas_abbreviation: p.atlas_abbreviation,
       samples: Number(p.samples),
-      last_sample: p.last_sample,
+      last_collected: p.last_collected,
       waiting: Number(p.waiting),
       in_unmailed_run: Number(p.in_unmailed_run),
       suggestions,

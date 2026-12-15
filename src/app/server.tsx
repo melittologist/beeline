@@ -145,7 +145,7 @@ import {
 import { PersonPage, Roster } from "./views/roster.js";
 import { ObserverPage, UnclaimedPage } from "./views/unclaimed.js";
 import { RegistrationsPage } from "./views/registrations.js";
-import { listRegistrations, registrationOf } from "./registrations.js";
+import { listRegistrations, parseRegistrationsQuery, registrationOf, registrationsParams, type RegistrationsQuery } from "./registrations.js";
 import { AddPersonPage } from "./views/add-person.js";
 import { accountStanding, inatProfiles, parseInatAccount, turnedAway, type InatProfile, type InatProfiles } from "./add-person.js";
 import { bindablePeople, listUnclaimed, mintNow, observerDetail, type ObserverDetail } from "./unclaimed.js";
@@ -181,6 +181,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
+import { decideExpert, expertStanding } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
 import { loadDashboard } from "./dashboard.js";
@@ -4353,6 +4354,7 @@ export function createApp({
               .executeTakeFirst()) ?? null
           }
           registration={await registrationOf(db, person.person_id)}
+          expert={await expertStanding(db, person.person_id)}
           now={new Date()}
           notice={notice}
           problem={problem}
@@ -4905,6 +4907,26 @@ export function createApp({
     );
   });
 
+  // Whether the person is an expert determiner (beeline-kgyd.16). Admin only, and refused while viewing as somebody
+  // else; a cross-origin POST is stopped earlier, by the CSRF check every write passes.
+  app.post("/people/:id/expert", async (c) => {
+    if (c.get("acting").impersonating) return c.text(c.get("m").errors.readOnlyImpersonating, 403);
+    if (!c.get("admin")) return c.text("Admins only.", 403);
+    const m = c.get("m");
+    const form = await c.req.formData();
+    const choice = text(form, "expert");
+    if (choice !== "yes" && choice !== "no") return showPerson(c, undefined, m.people.expertBadChoice);
+    // The URL's person is found inside the turn, as decideInTurn does: a decision waiting ahead of this one may move a
+    // login to another person, and the mark must go to whoever the URL names when it is written.
+    const decided = await oneDecisionAtATime(async () => {
+      const person = await personFromUrl(c);
+      if (person === null) return { ok: false as const };
+      return decideExpert(db, { personId: person.person_id, isExpert: choice === "yes", decidedBy: c.get("session").login, reason: text(form, "reason") });
+    });
+    if (!decided.ok) return errorResponse(c, "notFound", { message: m.people.notFound });
+    return showPerson(c, decided.outcome === "unchanged" ? m.people.expertUnchanged : choice === "yes" ? m.people.expertSavedYes : m.people.expertSavedNo);
+  });
+
   app.post("/people/:id/membership", (c) => decide(c, (form) => [["home_atlas", text(form, "home_atlas")]]));
 
   app.post("/people/:id/admin", (c) => decide(c, (form) => [["admin", text(form, "admin")]]));
@@ -4977,13 +4999,17 @@ export function createApp({
   // linked to. Admin-gated, and refused outright while impersonating, as
   // every staff write is. Nothing on these pages is an address or an email
   // address; Beeline holds neither.
-  const showRegistrations = async (c: Context<AppEnv>, opts: { notice?: string; problem?: string } = {}) => {
+  const showRegistrations = async (
+    c: Context<AppEnv>,
+    opts: { notice?: string; problem?: string; query?: RegistrationsQuery } = {},
+  ) => {
     const m = c.get("m");
+    const query = opts.query ?? parseRegistrationsQuery(new URL(c.req.url).searchParams);
     return c.html(
       await page(
         c,
         m.registrations.title,
-        <RegistrationsPage m={m} listing={await listRegistrations(db)} notice={opts.notice} problem={opts.problem} />,
+        <RegistrationsPage m={m} listing={await listRegistrations(db)} notice={opts.notice} problem={opts.problem} query={query} />,
       ),
       opts.problem === undefined ? 200 : 422,
     );
@@ -5039,8 +5065,10 @@ export function createApp({
     const form = await c.req.formData();
     const fromPerson = form.get("return") === "person";
     const typed = String(form.get("ideal_logic_id") ?? "").trim();
+    // The filter and order the page had, handed back so the view survives the decision.
+    const view = parseRegistrationsQuery(new URLSearchParams(String(form.get("view") ?? "")));
     const refuse = (why: string) =>
-      fromPerson ? showPerson(c, undefined, why) : showRegistrations(c, { problem: why });
+      fromPerson ? showPerson(c, undefined, why) : showRegistrations(c, { problem: why, query: view });
     if (kind === "link" && typed === "") return refuse(r.refused.blankId);
     const decided = await oneDecisionAtATime(() =>
       decideRegistration(db, {
@@ -5071,7 +5099,8 @@ export function createApp({
       );
     }
     const savedId = outcome === "linked" ? `&id=${encodeURIComponent(typed)}` : "";
-    return c.redirect(`/registrations?saved=${outcome}&for=${personId}${savedId}#collectors`);
+    const rest = registrationsParams(view).toString();
+    return c.redirect(`/registrations?saved=${outcome}&for=${personId}${savedId}${rest === "" ? "" : `&${rest}`}#collectors`);
   };
   app.post("/registrations/:id/link", decideFromScreen("link"));
   app.post("/registrations/:id/none", decideFromScreen("none"));

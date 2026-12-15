@@ -11,7 +11,7 @@ import { UPLOAD_TODAY, edited, matrixOf, uploadFixture, type UploadFixture } fro
  * A staff member's specimens file records its changed determinations as new determinations (beeline-kgyd.14). The
  * fixture (test/upload-fixture.ts): UP-1 holds a1 (an expert's determination by Dee Determiner, who is a name and not a
  * person), a2 (none) and a3 (a volunteer's); UP-2, a settled season, holds b1 (a volunteer's). Sam Staff is the staff
- * member signed in, and a person. A determiner is an expert if and only if they already have an expert determination (Peter, 2026-12-14).
+ * member signed in, and a person. A determiner is an expert if and only if expert_determiner says so (Peter, 2026-12-14; test/expert-determiners.test.ts).
  */
 const describe = describeInOrder.concurrent;
 
@@ -192,9 +192,10 @@ describe("a staff member's determinations", () => {
     expect(await written(f)).toHaveLength(1);
   });
 
-  it("decides the expert flag by the determiner's history, never by the file", async () => {
+  it("decides the expert flag by the staff mark on the determiner, never by the file", async () => {
     const f = await uploadFixture();
-    await person(f, "Ed Expert", true);
+    const ed = await person(f, "Ed Expert");
+    await f.conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (${ed}, true, 'staffer')`);
     await person(f, "Pat Plain");
     const bytes = edited(await f.file(), [
       { id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "Ed Expert", dateIdentified: IN("08") } },
@@ -325,6 +326,23 @@ describe("a staff member's determinations", () => {
     expect((await notesOf(f, href)).get(String(f.ids.a3))).toContain(n.reason.determiner_ambiguous!.replace("{name}", "Twin Name"));
     await record(f, href, digest!);
     expect((await written(f)).map((r) => [r[0], r[2]])).toEqual([[String(f.ids.a2), "Lincoln Best"]]);
+  });
+
+  it("matches a determiner ignoring capitals, full stops and spacing, and holds two people whose names differ only in capitals", async () => {
+    const f = await uploadFixture();
+    await person(f, "Lincoln Best");
+    await person(f, "Mae Twin");
+    await person(f, "mae twin");
+    const bytes = edited(await f.file(), [
+      { id: f.ids.a1, set: { scientificName: "Bombus", identifiedBy: "lincoln best", dateIdentified: IN("08") } },
+      { id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "LR  Best", dateIdentified: IN("08") } },
+      { id: f.ids.a3, set: { scientificName: "Bombus", identifiedBy: "  Lincoln   Best ", dateIdentified: IN("08") } },
+      { id: f.ids.b1, set: { identifiedBy: "Mae Twin" } },
+    ]);
+    const { href, digest } = await preview(f, bytes);
+    expect((await notesOf(f, href)).get(String(f.ids.b1))).toContain(n.reason.determiner_ambiguous!.replace("{name}", "Mae Twin"));
+    await record(f, href, digest!);
+    expect((await written(f)).map((r) => r[2])).toEqual(["Lincoln Best", "Lincoln Best", "Lincoln Best"]);
   });
 
   it("does not record a boolean cell where a person's name belongs", async () => {
