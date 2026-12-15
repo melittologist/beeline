@@ -257,7 +257,7 @@ describe("who may open a program's old Beeline files", () => {
     expect(page).toContain('href="/exports/changes"');
     expect(page).toContain('href="/exports/held-back"');
     // The menu offers Uploads now; the page itself does not.
-    expect(page.slice(page.indexOf("<main>"))).not.toContain('href="/uploads"');
+    expect(page.slice(page.indexOf("<main>"))).not.toContain('href="/specimens/upload"');
   });
 });
 

@@ -23,7 +23,7 @@ const n = en.uploads.notes;
 const upload = (f: UploadFixture, file: Uint8Array, cookie?: string) => {
   const body = new FormData();
   body.set("file", new File([file as BlobPart], "determinations.xlsx", { type: XLSX }));
-  return f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN, ...(cookie === undefined ? {} : { cookie }) }, body });
+  return f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN, ...(cookie === undefined ? {} : { cookie }) }, body });
 };
 
 async function preview(f: UploadFixture, bytes: Uint8Array) {

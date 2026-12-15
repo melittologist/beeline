@@ -11,7 +11,8 @@ CREATE TABLE person_expert_event (
   is_expert  BOOLEAN NOT NULL,
   decided_by TEXT NOT NULL,
   decided_at TIMESTAMP NOT NULL DEFAULT current_timestamp,
-  reason     TEXT
+  reason     TEXT,
+  reference  TEXT
 );
 COMMENT ON TABLE person_expert_event IS 'Each time staff marked a person as an expert determiner (is_expert true) or took the mark away (false). Append-only: nothing is updated or deleted, and the latest row for a person decides, which expert_determiner reads. A person with no row is not an expert determiner.';
 COMMENT ON COLUMN person_expert_event.entity_id IS 'Drawn from the one sequence, so a later decision has a higher id: the order decisions are read in, since two made in one transaction share a decided_at.';
@@ -20,6 +21,7 @@ COMMENT ON COLUMN person_expert_event.is_expert IS 'true: staff say this person 
 COMMENT ON COLUMN person_expert_event.decided_by IS 'The iNaturalist login of the member of staff who decided.';
 COMMENT ON COLUMN person_expert_event.decided_at IS 'When, in UTC.';
 COMMENT ON COLUMN person_expert_event.reason IS 'Why, in the staff member''s words, or NULL where none was given.';
+COMMENT ON COLUMN person_expert_event.reference IS 'The request behind the mark, as the person who made it gave it (an email message id, an issue link), or NULL where none was given. Only the API takes one; the person''s page passes none.';
 
 -- Who is an expert determiner (Peter, 2026-12-14): only staff marks decide, and the latest mark wins. A person with no
 -- mark is not one, whatever determinations they have: volunteers hold expert determinations from the old system and

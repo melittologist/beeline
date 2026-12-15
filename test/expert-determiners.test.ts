@@ -97,7 +97,7 @@ describe("a staff upload", () => {
     ]);
     const body = new FormData();
     body.set("file", new File([bytes as BlobPart], "determinations.xlsx", { type: XLSX }));
-    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+    const res = await f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body });
     expect(res.status).toBe(303);
     const href = res.headers.get("location")!;
     const html = await (await f.app.request(href)).text();
@@ -115,7 +115,7 @@ describe("a staff upload", () => {
   async function upload(f: UploadFixture, bytes: Uint8Array) {
     const body = new FormData();
     body.set("file", new File([bytes as BlobPart], "determinations.xlsx", { type: XLSX }));
-    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+    const res = await f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body });
     expect(res.status).toBe(303);
     const href = res.headers.get("location")!;
     const html = await (await f.app.request(href)).text();
@@ -246,15 +246,39 @@ describe("migration 0149: the expert marks", () => {
       view: await rows(conn, `SELECT comment FROM duckdb_views() WHERE view_name = 'expert_determiner'`),
     });
     const built = await describeBoth();
-    expect(built.columns).toHaveLength(6);
+    expect(built.columns).toHaveLength(7);
     await conn.run("DROP VIEW expert_determiner");
     await conn.run("DROP TABLE person_expert_event");
     const dir = await mkdtemp(join(tmpdir(), "migration-0149-"));
-    await copyFile(join(MIGRATIONS_DIR, "0149-person-expert-event.sql"), join(dir, "9999-under-test.sql"));
-    expect(await migrate(conn, { dir })).toEqual(["9999-under-test.sql"]);
+    await copyFile(join(MIGRATIONS_DIR, "0149-person-expert-event.sql"), join(dir, "9998-under-test.sql"));
+    await copyFile(join(MIGRATIONS_DIR, "0150-person-expert-event-reference.sql"), join(dir, "9999-under-test.sql"));
+    expect(await migrate(conn, { dir })).toEqual(["9998-under-test.sql", "9999-under-test.sql"]);
     expect(await describeBoth()).toEqual(built);
     await conn.run(`INSERT INTO person (entity_id, display_name) VALUES (1, 'Nia Newcomer')`);
     await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (1, true, 'staffer')`);
     expect(await rows(conn, `SELECT person_id, decided_by FROM expert_determiner`)).toEqual([[1, "staffer"]]);
+  });
+});
+
+describe("migration 0150: the expert marks gain a reference", () => {
+  it("adds the column to a store that has the table as 0149 made it, keeping its rows", async () => {
+    const { conn } = await createMemoryDb();
+    const describeColumns = () =>
+      rows(conn, `SELECT column_name, data_type, is_nullable, comment FROM duckdb_columns() WHERE table_name = 'person_expert_event' ORDER BY column_index`);
+    const built = await describeColumns();
+    await conn.run("DROP VIEW expert_determiner");
+    await conn.run("DROP TABLE person_expert_event");
+    const dir0149 = await mkdtemp(join(tmpdir(), "migration-0150-a-"));
+    await copyFile(join(MIGRATIONS_DIR, "0149-person-expert-event.sql"), join(dir0149, "9998-under-test.sql"));
+    await migrate(conn, { dir: dir0149 });
+    expect(await describeColumns()).toHaveLength(6);
+    await conn.run(`INSERT INTO person (entity_id, display_name) VALUES (1, 'Nia Newcomer')`);
+    await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (1, true, 'staffer')`);
+    const dir = await mkdtemp(join(tmpdir(), "migration-0150-b-"));
+    await copyFile(join(MIGRATIONS_DIR, "0150-person-expert-event-reference.sql"), join(dir, "9999-under-test.sql"));
+    expect(await migrate(conn, { dir })).toEqual(["9999-under-test.sql"]);
+    expect(await describeColumns()).toEqual(built);
+    expect(await rows(conn, `SELECT person_id, decided_by, reference FROM person_expert_event`)).toEqual([[1, "staffer", null]]);
+    expect(await rows(conn, `SELECT person_id FROM expert_determiner`)).toEqual([[1]]);
   });
 });

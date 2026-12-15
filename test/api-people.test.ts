@@ -70,6 +70,13 @@ async function world() {
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+  const sendExpert = (key: string, handle: string | number, body: unknown) =>
+    app.request(`/api/v1/people/${handle}/expert`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const listExperts = (key: string) => app.request("/api/v1/experts", { headers: { authorization: `Bearer ${key}` } });
   const belongsTo = async (personId: number) =>
     (
       await rows(
@@ -83,6 +90,8 @@ async function world() {
     send,
     sendRegistration,
     sendMailing,
+    sendExpert,
+    listExperts,
     belongsTo,
     people: { sam, vol, ada },
     keys: { staff: await keyFor(3, "staff"), samEdit: await keyFor(3, "edit"), vol: await keyFor(4, "edit") },
@@ -309,5 +318,63 @@ describe("POST /api/v1/people/:id/mailing", () => {
     expect((await w.sendMailing(w.keys.staff, 999999, { instruction: "keep_in_lab" })).status).toBe(404);
     expect((await w.sendMailing(w.keys.staff, "nobody", { instruction: "keep_in_lab" })).status).toBe(404);
     expect(await rows(w.conn, `SELECT count(*) FROM person_mailing_event`)).toEqual([[0n]]);
+  });
+});
+
+describe("POST /api/v1/people/:id/expert and GET /api/v1/experts", () => {
+  const marks = (w: Awaited<ReturnType<typeof world>>) =>
+    rows(w.conn, `SELECT person_id, is_expert, decided_by, reason, reference FROM person_expert_event ORDER BY entity_id`);
+
+  it("marks a person, credited to the key's person, with the reason and the reference kept", async () => {
+    const w = await world();
+    const res = await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, reason: "Bee taxonomist", reference: "issue 9" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ person_id: w.people.ada, display_name: "Ada Collector", outcome: "saved", expert: true });
+    expect(await marks(w)).toEqual([[w.people.ada, true, "samstaff", "Bee taxonomist", "issue 9"]]);
+    expect(await rows(w.conn, `SELECT route, subject, outcome, reference, status FROM api_key_use`)).toEqual([
+      ["/api/v1/people/:id/expert", String(w.people.ada), "saved", "issue 9", 200],
+    ]);
+  });
+
+  it("takes the mark away, reaches a person by login, and answers unchanged when it is already so", async () => {
+    const w = await world();
+    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: true })).json()).toMatchObject({ outcome: "saved", expert: true });
+    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: true, reference: "again" })).json()).toMatchObject({ outcome: "unchanged", expert: true });
+    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: false })).json()).toEqual({ person_id: w.people.vol, display_name: "Vol Unteer", outcome: "saved", expert: false });
+    // Not marked, and said not to be: nothing to record.
+    expect(await (await w.sendExpert(w.keys.staff, w.people.ada, { expert: false })).json()).toMatchObject({ outcome: "unchanged", expert: false });
+    expect(await marks(w)).toEqual([
+      [w.people.vol, true, "samstaff", null, null],
+      [w.people.vol, false, "samstaff", null, null],
+    ]);
+  });
+
+  it("refuses a key that is not a staff key held by staff, an unknown person, and a body it does not understand", async () => {
+    const w = await world();
+    for (const key of [w.keys.samEdit, w.keys.vol]) {
+      expect((await w.sendExpert(key, w.people.ada, { expert: true })).status).toBe(403);
+      expect((await w.listExperts(key)).status).toBe(403);
+    }
+    expect((await w.sendExpert(w.keys.staff, 999999, { expert: true })).status).toBe(404);
+    expect((await w.sendExpert(w.keys.staff, "nobody", { expert: true })).status).toBe(404);
+    for (const body of [{}, { expert: "yes" }, { expert: true, note: "x" }, { expert: true, reason: 4 }, { expert: true, reason: "x".repeat(201) }, { expert: true, reference: "r".repeat(501) }]) {
+      expect((await w.sendExpert(w.keys.staff, w.people.ada, body)).status).toBe(400);
+    }
+    expect((await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, reason: "x".repeat(200) })).status).toBe(200);
+    expect(await marks(w)).toHaveLength(1);
+  });
+
+  it("lists exactly the people marked now, by name, with their latest mark's details", async () => {
+    const w = await world();
+    expect(await (await w.listExperts(w.keys.staff)).json()).toEqual({ experts: [] });
+    await w.sendExpert(w.keys.staff, w.people.vol, { expert: true });
+    await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, reason: "Taxonomist", reference: "msg-1" });
+    await w.sendExpert(w.keys.staff, w.people.sam, { expert: true });
+    await w.sendExpert(w.keys.staff, w.people.sam, { expert: false });
+    const body = (await (await w.listExperts(w.keys.staff)).json()) as { experts: Array<Record<string, unknown>> };
+    expect(body.experts.map((e) => e.display_name)).toEqual(["Ada Collector", "Vol Unteer"]);
+    expect(body.experts[0]).toMatchObject({ person_id: w.people.ada, decided_by: "samstaff", reason: "Taxonomist", reference: "msg-1" });
+    expect(body.experts[1]).toMatchObject({ person_id: w.people.vol, reason: null, reference: null });
+    expect(typeof body.experts[0]!.decided_at).toBe("string");
   });
 });

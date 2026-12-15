@@ -93,7 +93,7 @@ import { PrintRun, PrintRuns } from "./views/print-runs.js";
 import { ReprintDecide, ReprintDone } from "./views/reprint.js";
 import { addressRows, needsLookup, runCollectors, runHasRegistration, type RunCollectors } from "./print-run-addresses.js";
 import { IdealLogicError, type Registrant } from "../ideal-logic.js";
-import { UploadPreview, UploadProblem, UploadUndo, Uploads, uploadHref, type UploadDetail, type UploadListRow } from "./views/uploads.js";
+import { UploadPreview, UploadProblem, UploadUndo, Uploads, uploadHref, uploadPageHref, type UploadDetail, type UploadKind, type UploadListRow, type UploadRefusal } from "./views/uploads.js";
 import { specimenWorkbook } from "./specimen-workbook.js";
 import { samplesFileRow, samplesWorkbook } from "./sample-workbook.js";
 import { SAMPLES_UNITS, planSamples, type SamplesUnit } from "./samples-upload-plan.js";
@@ -181,7 +181,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
-import { decideExpert, expertStanding } from "../expert-determiners.js";
+import { decideExpert, expertStanding, listExperts } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
 import { loadDashboard } from "./dashboard.js";
@@ -695,6 +695,8 @@ export function createApp({
         setMembership: (input) => setMembership(input),
         setRegistration: (input) => setRegistration(input),
         setMailing: (input) => setMailing(input),
+        setExpert: (input) => setExpert(input),
+        listExperts: () => listExperts(db),
       },
       read: { changesPath: samplePaths.log, origin: config.origin },
       newsletters: { filesDir: newsletterFiles },
@@ -1499,9 +1501,10 @@ export function createApp({
   // these answer everything about one, which is where the determination
   // history — append-only events, not a flattened current name — is finally
   // readable. Everyone reaches every record; what a reader may not see of
-  // one is the listings' location rule (beeline-20w3). ---
+  // one is the listings' location rule (beeline-20w3). The ids are digits so that /samples/upload and /specimens/upload,
+  // which come later, are not taken for a record. ---
 
-  app.get("/samples/:id", async (c) => {
+  app.get("/samples/:id{[0-9]+}", async (c) => {
     const m = c.get("m");
     const record = await gatherSample(
       { db, changesPath: samplePaths.log },
@@ -1561,7 +1564,7 @@ export function createApp({
     );
   });
 
-  app.get("/specimens/:id", async (c) => {
+  app.get("/specimens/:id{[0-9]+}", async (c) => {
     const m = c.get("m");
     const record = await gatherSpecimen({ db, changesPath: samplePaths.log }, Number(c.req.param("id")), c.get("acting").personId, readerOf(c));
     if (record === null) return errorResponse(c, "notFound");
@@ -3010,35 +3013,52 @@ export function createApp({
       .orderBy("uploaded_at", "desc")
       .orderBy("entity_id", "desc")
       .execute();
-  const uploadForm = async (c: Context<AppEnv>, refusal: string | null, status: 200 | 400 | 503) => {
+  /** The upload page of a kind, with why the last file was refused, if it was. Its form posts to its own address. */
+  const uploadForm = async (c: Context<AppEnv>, kind: UploadKind, refusal: string | UploadRefusal | null, status: 200 | 400 | 503) => {
     const m = c.get("m");
     return c.html(
       await page(
         c,
         m.uploads.title,
-        <Uploads m={m} uploads={await ownUploads(c.get("session").personId)} refusal={refusal} staff={c.get("admin")} />,
+        <Uploads
+          m={m}
+          kind={kind}
+          uploads={await ownUploads(c.get("session").personId)}
+          refusal={typeof refusal === "string" ? { text: refusal } : refusal}
+          staff={c.get("admin")}
+        />,
       ),
       status,
     );
   };
 
-  app.get("/uploads", async (c) => uploadsGate(c) ?? uploadForm(c, null, 200));
+  // The form is on /samples/upload (staff's alone, refused as /samples.xlsx refuses others) and /specimens/upload. The
+  // old address answers with a redirect, for bookmarks. The routes after an upload stay under /uploads/:id.
+  app.get("/uploads", (c) => c.redirect("/specimens/upload", 302));
+  app.get("/samples/upload", async (c) => {
+    if (!c.get("admin")) return c.text("Admins only.", 403);
+    return uploadsGate(c) ?? uploadForm(c, "samples", null, 200);
+  });
+  app.get("/specimens/upload", async (c) => uploadsGate(c) ?? uploadForm(c, "specimens", null, 200));
 
   // The limit is enforced on the bytes actually read, not on a declared
   // length: a body that lies about its size, or has none, is cut off at the
   // limit (a little over the file's, for the form around it).
-  app.post(
-    "/uploads",
-    async (c, next) => uploadsGate(c) ?? next(),
+  const uploadGateFor = (kind: UploadKind) => async (c: Context<AppEnv>, next: () => Promise<void>) => {
+    if (kind === "samples" && !c.get("admin")) return c.text("Admins only.", 403);
+    return uploadsGate(c) ?? next();
+  };
+  const uploadLimitFor = (kind: UploadKind) =>
     bodyLimit({
       maxSize: MAX_FILE_BYTES + 64 * 1024,
-      onError: (c) => uploadForm(c as Context<AppEnv>, (c as Context<AppEnv>).get("m").uploads.refused.too_large!, 400),
-    }),
-    async (c) => {
+      onError: (c) => uploadForm(c as Context<AppEnv>, kind, (c as Context<AppEnv>).get("m").uploads.refused.too_large!, 400),
+    });
+  const uploadHandlerFor = (kind: UploadKind) =>
+    async (c: Context<AppEnv>) => {
     const m = c.get("m");
     const form = await c.req.formData();
     const file = form.get("file");
-    if (typeof file === "string" || file === null || file.size === 0) return uploadForm(c, m.uploads.refused.noFile!, 400);
+    if (typeof file === "string" || file === null || file.size === 0) return uploadForm(c, kind, m.uploads.refused.noFile!, 400);
     const staff = c.get("admin");
     // The request behind a file is staff's bookkeeping; a volunteer's form does not ask for it.
     const reference = staff ? String(form.get("reference") ?? "").trim() || null : null;
@@ -3072,17 +3092,30 @@ export function createApp({
       const parsed = await parseAnyUpload(new Uint8Array(await readFile(keptAt)), uploadReadLimits, layoutFor(staff));
       if (!parsed.ok) {
         await rm(uploadFolder(id), { recursive: true, force: true });
-        return uploadForm(c, refusalText(m, parsed), 400);
+        return uploadForm(c, kind, refusalText(m, parsed), 400);
       }
       // The samples file is staff's alone for now.
       if (parsed.upload.layout.kind === "samples" && !staff) {
         await rm(uploadFolder(id), { recursive: true, force: true });
-        return uploadForm(c, m.uploads.refused.staff_only_samples!, 400);
+        return uploadForm(c, kind, m.uploads.refused.staff_only_samples!, 400);
+      }
+      // A file of the other kind belongs on the other page: refused, with the way there.
+      if ((parsed.upload.layout.kind === "samples") !== (kind === "samples")) {
+        await rm(uploadFolder(id), { recursive: true, force: true });
+        const w = m.uploads.wrongPage;
+        return uploadForm(
+          c,
+          kind,
+          kind === "samples"
+            ? { text: w.specimensFile, link: { href: uploadPageHref("specimens"), label: w.toSpecimens } }
+            : { text: w.samplesFile, link: { href: uploadPageHref("samples"), label: w.toSamples } },
+          400,
+        );
       }
       // A file in old Beeline's format is staff's alone: a volunteer's determination comes from the volunteer.
       if (parsed.upload.layout.legacy === true && !staff) {
         await rm(uploadFolder(id), { recursive: true, force: true });
-        return uploadForm(c, m.uploads.refused.staff_only_legacy!, 400);
+        return uploadForm(c, kind, m.uploads.refused.staff_only_legacy!, 400);
       }
       const uploadedAt = new Date();
       if (uploadArchive !== null) {
@@ -3096,7 +3129,7 @@ export function createApp({
         } catch (err) {
           console.error(`upload ${id} refused: the copy for Drive was not kept (${(err as Error).message})`);
           await rm(uploadFolder(id), { recursive: true, force: true });
-          return uploadForm(c, m.uploads.refused.not_kept!, 503);
+          return uploadForm(c, kind, m.uploads.refused.not_kept!, 503);
         }
       }
       await db
@@ -3127,8 +3160,9 @@ export function createApp({
       throw err;
     }
     return c.redirect(uploadHref(id), 303);
-    },
-  );
+    };
+  app.post("/samples/upload", uploadGateFor("samples"), uploadLimitFor("samples"), uploadHandlerFor("samples"));
+  app.post("/specimens/upload", uploadGateFor("specimens"), uploadLimitFor("specimens"), uploadHandlerFor("specimens"));
 
   /** An upload's row, if the person may see it: their own, or any for staff. */
   const visibleUpload = async (c: Context<AppEnv>, id: number) => {
@@ -4792,6 +4826,18 @@ export function createApp({
       });
       if (!decided.ok) return { ok: false, refusal: "not_found" };
       return { ok: true, outcome: decided.outcome, person_id: id, was: decided.was, instruction: input.instruction };
+    });
+
+  /** Mark a person as an expert determiner, or not, for the API (beeline-kgyd.17); the page's form calls decideExpert the same way. */
+  const setExpert: PeopleDeps["setExpert"] = (input) =>
+    oneDecisionAtATime(async () => {
+      const handle = parsePersonHandle(input.handle);
+      const id = handle === null ? null : await resolvePersonHandle(db, handle);
+      if (id === null) return { ok: false, refusal: "not_found" };
+      const decided = await decideExpert(db, { personId: id, isExpert: input.expert, decidedBy: input.author, reason: input.reason, reference: input.reference });
+      if (!decided.ok) return { ok: false, refusal: "not_found" };
+      const person = await db.selectFrom("person").select("display_name").where("entity_id", "=", id).executeTakeFirstOrThrow();
+      return { ok: true, outcome: decided.outcome, person_id: id, display_name: person.display_name, expert: input.expert };
     });
 
   const setMembership: PeopleDeps["setMembership"] = (input) =>

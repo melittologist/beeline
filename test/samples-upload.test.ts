@@ -34,13 +34,13 @@ const edit = (
 ) => edited(bytes, edits, { idColumn: "sampleId", ...options });
 const rowOf = (p: SamplesPlan, id: number): SampleRowResult => p.rows.find((r) => r.sampleId === id)!;
 const reasons = (r: SampleRowResult) => r.problems.map((p) => p.reason);
-const upload = (f: UploadFixture, file: Uint8Array, fileName = "samples.xlsx") => {
+const upload = (f: UploadFixture, file: Uint8Array, fileName = "samples.xlsx", path = "/samples/upload") => {
   const body = new FormData();
   body.set("file", new File([file as BlobPart], fileName, { type: XLSX }));
-  return f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+  return f.app.request(path, { method: "POST", headers: { origin: ORIGIN }, body });
 };
-const pageOf = async (f: UploadFixture, file: Uint8Array) => {
-  const res = await upload(f, file);
+const pageOf = async (f: UploadFixture, file: Uint8Array, path = "/samples/upload") => {
+  const res = await upload(f, file, "samples.xlsx", path);
   expect(res.status).toBe(303);
   return { location: res.headers.get("location")!, html: await (await f.app.request(res.headers.get("location")!)).text() };
 };
@@ -119,7 +119,7 @@ describe("the samples download", () => {
     const page = await (await f.app.request("/samples?scope=all")).text();
     expect(page).toContain(en.listings.csv.editSamples);
     expect(page).toContain("/samples.xlsx?");
-    expect(page).toContain(`href="/uploads"`);
+    expect(page).toContain(`href="/samples/upload"`);
     expect(en.listings.csv.editSamplesNote).toContain("20,000");
     const volunteer = await uploadFixture("volunteer");
     expect(await (await volunteer.app.request("/samples?scope=all")).text()).not.toContain(en.listings.csv.editSamples);
@@ -533,7 +533,7 @@ describe("the upload page and the file with notes", () => {
   it("refuses the samples file from someone who is not staff, and keeps nothing", async () => {
     const f = await uploadFixture("volunteer");
     const bytes = new Uint8Array(await (await f.appAs("staffer").request("/samples.xlsx?scope=all")).arrayBuffer());
-    const res = await upload(f, bytes);
+    const res = await upload(f, bytes, "samples.xlsx", "/specimens/upload");
     expect(res.status).toBe(400);
     expect(await res.text()).toContain(esc(en.uploads.refused.staff_only_samples!));
     expect(Number((await rows(f.conn, `SELECT count(*) FROM upload`))[0]![0])).toBe(0);
@@ -542,7 +542,7 @@ describe("the upload page and the file with notes", () => {
 
   it("still reads a specimens file as before, on the same page", async () => {
     const f = await uploadFixture();
-    const { html } = await pageOf(f, edited(await f.file(), [{ id: f.ids.a1, set: { scientificName: "Bombus", dateIdentified: `${CURRENT_SEASON}-08-01` } }]));
+    const { html } = await pageOf(f, edited(await f.file(), [{ id: f.ids.a1, set: { scientificName: "Bombus", dateIdentified: `${CURRENT_SEASON}-08-01` } }]), "/specimens/upload");
     expect(html).toContain(esc(en.uploads.page.differ(1)));
     expect(html).toContain(esc(en.uploads.page.staffOnlyDeterminations));
     expect(html).not.toContain(esc(en.uploads.page.samplesNothingChanged));
@@ -574,5 +574,108 @@ describe("the words", () => {
     const noted = samplesNotes(en, upload, await planSamples(f.db, f.conn, upload, { today: UPLOAD_TODAY }));
     expect([...noted.notes.values()]).toEqual(["", ""]);
     expect(noted.summary.counts.same.active + noted.summary.counts.same.settled).toBe(2);
+  });
+});
+
+describe("the upload pages: /samples/upload and /specimens/upload", () => {
+  const JARGON = /\b(held|hold|holds|draft|drafts|plan|unit|reader|layout|digest)\b/i;
+  const esc = (text: string) => text.replaceAll("'", "&#39;");
+  const main = (html: string) => /<main>.*<\/main>/s.exec(html)![0];
+  const postTo = (f: UploadFixture, path: string, file: Uint8Array) => {
+    const body = new FormData();
+    body.set("file", new File([file as BlobPart], "edited.xlsx", { type: XLSX }));
+    return f.app.request(path, { method: "POST", headers: { origin: ORIGIN }, body });
+  };
+  const uploadCount = async (f: UploadFixture) => Number((await rows(f.conn, `SELECT count(*) FROM upload`))[0]![0]);
+
+  it("explains the samples file column by column, in the preview's own names for each kind of change", async () => {
+    const f = await uploadFixture();
+    const res = await f.app.request("/samples/upload");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain(`action="/samples/upload"`);
+    expect(html).toContain(en.uploads.headingSamples);
+    expect(html).toContain(en.uploads.form.fileHintSamples);
+    expect(html).toContain(en.uploads.earlier);
+    expect(html).toContain("an email&#39;s message id");
+    // A line for each white column, and each kind named as the preview page names it.
+    const said = en.uploads.what.samples.map((line) => line.columns).join(", ");
+    for (const column of SAMPLES_LAYOUT.read) if (column !== "fieldNumber") expect(said, column).toContain(column);
+    for (const line of en.uploads.what.samples) expect(html).toContain(en.uploads.page.changeKinds[line.kind]!.charAt(0).toUpperCase() + en.uploads.page.changeKinds[line.kind]!.slice(1));
+    for (const line of en.uploads.what.samplesNever) expect(html).toContain(esc(line));
+    expect(html).toContain(en.uploads.what.samplesNew);
+    expect(main(html)).not.toMatch(JARGON);
+  });
+
+  it("explains the specimens file for staff, and points to the samples file for a sample's own cells", async () => {
+    const f = await uploadFixture();
+    const html = await (await f.app.request("/specimens/upload")).text();
+    expect(html).toContain(`action="/specimens/upload"`);
+    expect(html).toContain(en.uploads.headingSpecimens);
+    expect(html).toContain(en.uploads.form.fileHint);
+    for (const line of en.uploads.what.specimens) expect(html).toContain(esc(line.text));
+    for (const line of en.uploads.what.specimensNever) expect(html).toContain(esc(line));
+    expect(html).toContain(`href="/samples/upload"`);
+    expect(html).not.toContain(en.uploads.what.samplesNew);
+    expect(main(html)).not.toMatch(JARGON);
+  });
+
+  it("gives a volunteer their own words and no link to the samples file", async () => {
+    const f = await uploadFixture("volunteer");
+    const html = await (await f.app.request("/specimens/upload")).text();
+    expect(html).toContain(esc(en.uploads.introVolunteer));
+    for (const line of en.uploads.what.volunteer) expect(html).toContain(esc(line.text));
+    expect(html).not.toContain("/samples/upload");
+    expect(html).not.toContain(en.uploads.form.referenceLabel);
+    expect(main(html)).not.toMatch(JARGON);
+  });
+
+  it("refuses everyone but staff on the samples page, as the samples download does", async () => {
+    const f = await uploadFixture("volunteer");
+    expect((await f.app.request("/samples.xlsx?scope=all")).status).toBe(403);
+    const get = await f.app.request("/samples/upload");
+    expect(get.status).toBe(403);
+    const post = await postTo(f, "/samples/upload", await download(await uploadFixture()));
+    expect(post.status).toBe(403);
+    expect(await uploadCount(f)).toBe(0);
+  });
+
+  it("sends the old address on to the specimens page, and no longer takes a file there", async () => {
+    const f = await uploadFixture();
+    const res = await f.app.request("/uploads");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/specimens/upload");
+    const post = await postTo(f, "/uploads", await download(f));
+    expect([404, 405]).toContain(post.status);
+    expect(await uploadCount(f)).toBe(0);
+  });
+
+  it("refuses a file of the other kind with one sentence and a link to its page, keeping nothing", async () => {
+    const f = await uploadFixture();
+    const samplesFile = await download(f);
+    const specimensFile = new Uint8Array(await (await f.app.request("/specimens.xlsx?scope=all")).arrayBuffer());
+    const onSpecimens = await postTo(f, "/specimens/upload", samplesFile);
+    expect(onSpecimens.status).toBe(400);
+    const a = await onSpecimens.text();
+    expect(a).toContain(en.uploads.wrongPage.samplesFile);
+    expect(a).toContain(`<a href="/samples/upload">${en.uploads.wrongPage.toSamples}</a>`);
+    expect(a).toContain(`action="/specimens/upload"`);
+    const onSamples = await postTo(f, "/samples/upload", specimensFile);
+    expect(onSamples.status).toBe(400);
+    const b = await onSamples.text();
+    expect(b).toContain(en.uploads.wrongPage.specimensFile);
+    expect(b).toContain(`<a href="/specimens/upload">${en.uploads.wrongPage.toSpecimens}</a>`);
+    expect(b).toContain(`action="/samples/upload"`);
+    expect(await uploadCount(f)).toBe(0);
+    expect(await readdir(f.paths.uploadsDir).catch(() => [])).toEqual([]);
+    // And each file goes through on its own page, to the same preview as before.
+    expect((await postTo(f, "/samples/upload", samplesFile)).headers.get("location")).toMatch(/^\/uploads\/\d+$/);
+    expect((await postTo(f, "/specimens/upload", specimensFile)).headers.get("location")).toMatch(/^\/uploads\/\d+$/);
+  });
+
+  it("links the preview back to the page for its file's kind", async () => {
+    const f = await uploadFixture();
+    const href = (await postTo(f, "/samples/upload", await download(f))).headers.get("location")!;
+    expect(await (await f.app.request(href)).text()).toContain(`<a href="/samples/upload">${en.uploads.page.back}</a>`);
   });
 });

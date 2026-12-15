@@ -308,7 +308,7 @@ describe("review round 3", () => {
     const matrix = await exportMatrix(f);
     const body = new FormData();
     body.set("file", new File([csvOf(edit(matrix, { [A1]: { sex: "male" } })) as BlobPart], "occurrences.csv", { type: "text/csv" }));
-    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: "http://localhost:3054" }, body });
+    const res = await f.app.request("/specimens/upload", { method: "POST", headers: { origin: "http://localhost:3054" }, body });
     const href = res.headers.get("location")!;
     // The preview looks the file up while the shared connection saves people, as another request would.
     let done = false;

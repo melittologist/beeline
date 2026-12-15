@@ -294,7 +294,7 @@ describe("a changed identification is recorded with no date", () => {
     const matrix = await exportMatrix(f);
     const body = new FormData();
     body.set("file", new File([csvOf(edit(matrix, { [A1]: { specificEpithet: "" } })) as BlobPart], "occurrences.csv", { type: "text/csv" }));
-    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+    const res = await f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body });
     expect(res.status).toBe(303);
     const href = res.headers.get("location")!;
     const html = await (await f.app.request(href)).text();
@@ -320,10 +320,27 @@ describe("who may upload it", () => {
     const matrix = await exportMatrix(f);
     const body = new FormData();
     body.set("file", new File([csvOf(matrix) as BlobPart], "occurrences.csv", { type: "text/csv" }));
-    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+    const res = await f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body });
     expect(res.status).toBe(400);
     expect(await res.text()).toContain(en.uploads.refused.staff_only_legacy!.replaceAll("'", "&#39;"));
     expect(Number((await rows(f.conn, `SELECT count(*) FROM upload`))[0]![0])).toBe(0);
+  });
+});
+
+describe("the upload page says what this format can and cannot change", () => {
+  const esc = (t: string) => t.replaceAll("'", "&#39;");
+  it("describes it on the specimens page for staff, in the catalog's words, and not for a volunteer or on the samples page", async () => {
+    const staff = await uploadFixture();
+    const w = en.uploads.what;
+    const html = await (await staff.app.request("/specimens/upload")).text();
+    expect(html).toContain(esc(w.legacyHeading));
+    expect(html).toContain(esc(w.legacyIntro));
+    for (const line of w.legacy) expect(html).toContain(esc(line.columns));
+    expect(html).toContain(esc(en.uploads.form.fileHint));
+    expect(en.uploads.form.fileHint).toMatch(/A file may have only the rows you changed/);
+    expect(await (await staff.app.request("/samples/upload")).text()).not.toContain(esc(w.legacyHeading));
+    const volunteer = await uploadFixture("volunteer");
+    expect(await (await volunteer.app.request("/specimens/upload")).text()).not.toContain(esc(w.legacyHeading));
   });
 });
 
