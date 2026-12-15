@@ -5,7 +5,7 @@ import { en } from "../src/app/messages/en.js";
 import { createKysely } from "../src/db.js";
 import { ALL, EMPTY_QUERY, type Page } from "../src/app/listings.js";
 import { SampleListing, SpecimenListing } from "../src/app/views/listings.js";
-import { MAX_ROWS } from "../src/app/upload-plan.js";
+import { MAX_SAMPLES_ROWS, MAX_SPECIMENS_ROWS } from "../src/app/upload-plan.js";
 import { createMemoryDb, insertCleanSample, rows, scratchPaths, CURRENT_SEASON } from "./helpers.js";
 
 /**
@@ -208,14 +208,16 @@ describe("the row above the table", () => {
     const props = { m: en, query: { ...EMPTY_QUERY, scope: ALL }, years: [], currentYear: 2026, atlases: [], programs: [], admin: true, homeAtlas: null };
     const html = (total: number, admin: boolean) =>
       String(SpecimenListing({ ...props, admin, page: page(total) } as never));
-    expect(html(MAX_ROWS, true)).not.toContain(d.editSpecimensCut(MAX_ROWS, MAX_ROWS).slice(0, 40));
-    expect(html(MAX_ROWS, true)).not.toContain("an upload reads at most");
+    expect(html(MAX_SPECIMENS_ROWS, true)).not.toContain(d.editSpecimensCut(MAX_SPECIMENS_ROWS, MAX_SPECIMENS_ROWS).slice(0, 40));
+    expect(html(MAX_SPECIMENS_ROWS, true)).not.toContain("an upload reads at most");
     for (const admin of [true, false]) {
-      expect(html(MAX_ROWS + 1, admin)).toContain(inPage(d.editSpecimensCut(MAX_ROWS + 1, MAX_ROWS)));
+      expect(html(MAX_SPECIMENS_ROWS + 1, admin)).toContain(inPage(d.editSpecimensCut(MAX_SPECIMENS_ROWS + 1, MAX_SPECIMENS_ROWS)));
     }
     const samples = (total: number) => String(SampleListing({ ...props, page: page(total) } as never));
-    expect(samples(MAX_ROWS + 1)).toContain(inPage(d.editSamplesCut(MAX_ROWS + 1, MAX_ROWS)));
-    expect(samples(MAX_ROWS)).not.toContain("holds only the first");
+    expect(samples(MAX_SAMPLES_ROWS + 1)).toContain(inPage(d.editSamplesCut(MAX_SAMPLES_ROWS + 1, MAX_SAMPLES_ROWS)));
+    // A samples listing that a specimens upload would cut short is whole for the samples file.
+    expect(samples(MAX_SPECIMENS_ROWS + 1)).not.toContain("holds only the first");
+    expect(samples(MAX_SAMPLES_ROWS)).not.toContain("holds only the first");
   });
 });
 
@@ -234,7 +236,7 @@ describe("the samples listing keeps every download, upload and note it had", () 
     expect(panel).toContain(`href="/samples.xlsx?`);
     expect(panel).toContain(`</span>${d.editSamples}</a><p class="quiet">${inPage(d.editSamplesNote)}</p>`);
     expect(row).toContain(`href="/samples/upload"`);
-    expect(d.editSamplesNote).toContain("20,000");
+    expect(d.editSamplesNote).toContain("100,000");
     expect(d.editSamplesNote).not.toContain("beside this button");
   });
 

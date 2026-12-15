@@ -100,7 +100,7 @@ import { SAMPLES_UNITS, planSamples, type SamplesUnit } from "./samples-upload-p
 import { APPLY_JOB, claimUpload, clearStopped, digestOf, readOutcomes, rowsToApply, settleUndone, unitsToApply } from "./samples-upload-apply.js";
 import {
   MAX_FILE_BYTES,
-  MAX_ROWS as UPLOAD_MAX_ROWS,
+  MAX_SAMPLES_ROWS,
   SPECIMENS_LAYOUT,
   VOLUNTEER_LAYOUT,
   comparePlan,
@@ -1397,7 +1397,7 @@ export function createApp({
 
   // The Excel file for editing samples, one row for each sample of every kind (beeline-kgyd.4.9), staff's alone for
   // now. It takes the samples listing's query as the specimens file takes the specimens listing's. The upload reads
-  // at most UPLOAD_MAX_ROWS rows, so the file stops there too, and the note beside the button says so: a file the
+  // at most MAX_SAMPLES_ROWS rows, so the file stops there too, and the note beside the button says so: a file the
   // upload refuses whole would be worse than one that stops short.
   app.get("/samples.xlsx", async (c) => {
     if (!c.get("admin")) return c.text("Admins only.", 403);
@@ -1406,7 +1406,7 @@ export function createApp({
     const workbook = await samplesWorkbook(db, c.get("m"));
     const rows = (limit: number, offset: number) =>
       listSamples(db, query, personId, reader, {
-        limit: Math.max(0, Math.min(limit, UPLOAD_MAX_ROWS - offset)),
+        limit: Math.max(0, Math.min(limit, MAX_SAMPLES_ROWS - offset)),
         offset,
         withTotal: false,
         hostNames: "common",
@@ -3002,6 +3002,8 @@ export function createApp({
       ? m.uploads.refusedRepeatedColumn(refused.detail ?? "")
       : refused.refusal === "no_such_sheet"
         ? m.uploads.refusedNoSuchSheet((JSON.parse(refused.detail ?? "[]") as string[]).join(", "))
+      : refused.refusal === "too_many_rows"
+        ? m.uploads.refusedTooManyRows(Number(refused.detail))
       : refused.refusal === "no_specimen_id_column" && refused.detail !== undefined
         ? m.uploads.refusedNearMiss(refused.detail)
         : (m.uploads.refused[refused.refusal] ?? refused.refusal);

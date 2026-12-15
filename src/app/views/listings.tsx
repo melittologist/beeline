@@ -34,7 +34,7 @@ import {
 } from "../listings.js";
 import { sampleHref, specimenHref, type LocalitySuggestion } from "../record.js";
 import { ArrowDownTrayIcon, ArrowUpTrayIcon, ChevronDownIcon } from "./icons.js";
-import { MAX_ROWS as UPLOAD_MAX_ROWS } from "../upload-plan.js";
+import { MAX_SAMPLES_ROWS, MAX_SPECIMENS_ROWS } from "../upload-plan.js";
 import { inatObservationEditUrl, inatObservationUrl } from "../inat-link.js";
 import type { Messages } from "../messages/index.js";
 import {
@@ -637,7 +637,7 @@ function ListingActions({
  * hints under it in the quiet style, as a column menu's rows are drawn. The specimens listing has one file, the Excel
  * file for editing specimens (beeline-kgyd.5), and says in words that fit who is asking: staff's carries the name of
  * record, a volunteer's their own. The samples listing has the CSV for all, and for staff the Excel file for editing
- * samples (beeline-kgyd.4.9). The upload reads at most MAX_ROWS rows, so where the filters select more the panel says so.
+ * samples (beeline-kgyd.4.9). The upload reads at most MAX_SPECIMENS_ROWS specimens or MAX_SAMPLES_ROWS samples, so where the filters select more the panel says so.
  */
 function DownloadMenu({
   m,
@@ -661,7 +661,7 @@ function DownloadMenu({
     rows.push({
       href: file("xlsx"),
       name: d.edit,
-      hints: [staff ? d.editNote : d.editNoteVolunteer, ...(total > UPLOAD_MAX_ROWS ? [d.editSpecimensCut(total, UPLOAD_MAX_ROWS)] : [])],
+      hints: [staff ? d.editNote : d.editNoteVolunteer, ...(total > MAX_SPECIMENS_ROWS ? [d.editSpecimensCut(total, MAX_SPECIMENS_ROWS)] : [])],
     });
   } else {
     rows.push({ href: file("csv"), name: d.download, hints: [d.note] });
@@ -670,7 +670,7 @@ function DownloadMenu({
       rows.push({
         href: file("xlsx"),
         name: d.editSamples,
-        hints: [d.editSamplesNote, ...(total > UPLOAD_MAX_ROWS ? [d.editSamplesCut(total, UPLOAD_MAX_ROWS)] : [])],
+        hints: [d.editSamplesNote, ...(total > MAX_SAMPLES_ROWS ? [d.editSamplesCut(total, MAX_SAMPLES_ROWS)] : [])],
       });
     }
   }

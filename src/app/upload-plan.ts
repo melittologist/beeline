@@ -95,7 +95,15 @@ export const SHEET_NAME = "specimens";
 export const SAMPLES_SHEET_NAME = "samples";
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
-export const MAX_ROWS = 20_000;
+/**
+ * The most data rows a file may have, for each kind of file. A samples file may be the whole store's samples (about
+ * 71,000 on 2026-12-15, compared in under a minute: docs/architecture/loading-an-edited-download.md). The specimens
+ * file stays at 20,000: larger sizes were never measured, and its rows are about three times as wide.
+ */
+export const MAX_SPECIMENS_ROWS = 20_000;
+export const MAX_SAMPLES_ROWS = 100_000;
+/** The most rows a file of this kind may have. */
+export const maxRowsOf = (kind: "specimens" | "samples"): number => (kind === "samples" ? MAX_SAMPLES_ROWS : MAX_SPECIMENS_ROWS);
 
 /** Why a row, a cell or a unit is held. */
 export const HOLD_REASONS = [
@@ -692,8 +700,8 @@ const squashed = (header: string) => header.replace(/\s+/g, "").toLowerCase();
  */
 export async function parseUpload(bytes: Uint8Array, limits: Partial<ReadLimits> = {}, layout: Layout = SPECIMENS_LAYOUT): Promise<Parsed> {
   // The sheet the download names, which is the one the person edits; a workbook with only one sheet is read whatever it is called.
-  const read = await readSpreadsheet(bytes, { maxBytes: MAX_FILE_BYTES, maxRows: MAX_ROWS + 1, sheetName: layout.sheetName, ...limits });
-  return parseSheet(read, layout);
+  const read = await readSpreadsheet(bytes, { maxBytes: MAX_FILE_BYTES, maxRows: maxRowsOf(layout.kind) + 1, sheetName: layout.sheetName, ...limits });
+  return parseSheet(read, layout, (limits.maxRows ?? maxRowsOf(layout.kind) + 1) - 1);
 }
 
 /**
@@ -703,18 +711,26 @@ export async function parseUpload(bytes: Uint8Array, limits: Partial<ReadLimits>
  * what is missing, and not that a specimen column is).
  */
 export async function parseAnyUpload(bytes: Uint8Array, limits: Partial<ReadLimits> = {}, layout: Layout = SPECIMENS_LAYOUT): Promise<Parsed> {
-  const read = await readSpreadsheet(bytes, { maxBytes: MAX_FILE_BYTES, maxRows: MAX_ROWS + 1, sheetName: [layout.sheetName, SAMPLES_SHEET_NAME], ...limits });
+  // The kind of file is known only once its headings are read, so read up to the larger limit, and parseSheet refuses
+  // by the limit of the file's own kind.
+  const read = await readSpreadsheet(bytes, { maxBytes: MAX_FILE_BYTES, maxRows: MAX_SAMPLES_ROWS + 1, sheetName: [layout.sheetName, SAMPLES_SHEET_NAME], ...limits });
+  // A file past the larger limit is refused before its headings are seen, so the sentence names that limit.
+  const readLimit = (limits.maxRows ?? MAX_SAMPLES_ROWS + 1) - 1;
   if (read.ok) {
     const headings = new Set([...(read.sheet.rows[0]?.cells.values() ?? [])].map((c) => c.text.trim()));
     // Old Beeline's format is told by its own columns, whatever the file is called.
-    if (isLegacyHeadings(headings)) return parseSheet(read, LEGACY_LAYOUT);
-    if (!headings.has("specimenId") && (headings.has("sampleId") || read.sheet.name === SAMPLES_SHEET_NAME)) return parseSheet(read, SAMPLES_LAYOUT);
+    if (isLegacyHeadings(headings)) return parseSheet(read, LEGACY_LAYOUT, readLimit);
+    if (!headings.has("specimenId") && (headings.has("sampleId") || read.sheet.name === SAMPLES_SHEET_NAME)) return parseSheet(read, SAMPLES_LAYOUT, readLimit);
   }
-  return parseSheet(read, layout);
+  return parseSheet(read, layout, readLimit);
 }
 
-function parseSheet(read: XlsxRead & { format: SpreadsheetFormat }, layout: Layout): Parsed {
-  if (!read.ok) return { ok: false, refusal: read.refusal, ...(read.sheets === undefined ? {} : { detail: JSON.stringify(read.sheets) }) };
+function parseSheet(read: XlsxRead & { format: SpreadsheetFormat }, layout: Layout, readLimit: number): Parsed {
+  if (!read.ok) {
+    // For too_many_rows the detail is the limit the reader stopped at; for no_such_sheet, the workbook's sheet names.
+    const detail = read.refusal === "too_many_rows" ? String(readLimit) : read.sheets === undefined ? undefined : JSON.stringify(read.sheets);
+    return { ok: false, refusal: read.refusal, ...(detail === undefined ? {} : { detail }) };
+  }
   const [head, ...body] = read.sheet.rows;
   const known = new Set<string>(layout.known);
   const columns = new Map<string, number>();
@@ -746,7 +762,7 @@ function parseSheet(read: XlsxRead & { format: SpreadsheetFormat }, layout: Layo
     };
   }
   const rows = body.filter((r) => [...r.cells.values()].some((c) => c.text.trim() !== ""));
-  if (rows.length > MAX_ROWS) return { ok: false, refusal: "too_many_rows" };
+  if (rows.length > maxRowsOf(layout.kind)) return { ok: false, refusal: "too_many_rows", detail: String(maxRowsOf(layout.kind)) };
   if (rows.length === 0) return { ok: false, refusal: "no_rows" };
   const header = Array.from({ length: headings.length }, (_, at) => headings[at] ?? "");
   return { ok: true, upload: { layout, format: read.format, columns, header, sheetName: read.sheet.name, headerRow: head?.row ?? 1, unrecognised, otherSheets: read.otherSheets.filter((n) => !(REFERENCE_TABS as readonly string[]).includes(n)), rows } };
