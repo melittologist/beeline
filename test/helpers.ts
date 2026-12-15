@@ -369,11 +369,18 @@ export async function writeOldSnapshot(
   await writeFile(path, `${head}\n${rows}`);
 }
 
+/** A staff mark for every name, for a test where what matters is that this person counts as an expert (beeline-jwjf). */
+export async function markEveryName(conn: DuckDBConnection, personId: number): Promise<void> {
+  await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (${personId}, true, 'test')`);
+}
+
 /**
  * Staff marks, for every name, each person a stored-expert determination names as its determiner, by id or by the name
  * only they have (beeline-jwjf). A fixture written before determinations counted as an expert's by staff's marks says
  * "expert" in the determination, and this gives that its old meaning. Call it after the determinations are inserted, and
- * again after more are.
+ * again after more are. Use it only in a test that is not about who counts as an expert: it makes the stored flag stand
+ * for a mark, which hides the rule. A test of the rule writes the combination production holds (a determination not
+ * said to be expert, by a person staff marked) and marks the person itself.
  */
 export async function markStoredExperts(conn: DuckDBConnection): Promise<void> {
   await conn.run(

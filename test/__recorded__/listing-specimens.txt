@@ -905,42 +905,42 @@ specimens / staff / filter det=from_genus / countSpecimens by kind
   1. 04eff29d  []
 
 specimens / staff / filter genus_agreement=agreed / listSpecimens
-  1. 939be917  ["agreed"]
-  2. f553275e  ["agreed", 50, 0]
+  1. 4f84ecf0  ["agreed", 50, 0]
+  2. 7853600d  ["agreed"]
 
 specimens / staff / filter genus_agreement=agreed / specimenListingBase total
-  1. 939be917  ["agreed"]
+  1. 7853600d  ["agreed"]
 
 specimens / staff / filter genus_agreement=agreed / countSpecimens
-  1. a1c2cb37  ["agreed"]
+  1. 000301c6  ["agreed"]
 
 specimens / staff / filter genus_agreement=agreed / countSpecimens by season
-  1. 5f995916  ["agreed"]
+  1. 03f20667  ["agreed"]
 
 specimens / staff / filter genus_agreement=agreed / countSpecimens by atlas
-  1. 5ad6be34  ["agreed"]
+  1. fe0aaac4  ["agreed"]
 
 specimens / staff / filter genus_agreement=agreed / countSpecimens by kind
-  1. 1ed777e7  ["agreed"]
+  1. f3eb7292  ["agreed"]
 
 specimens / staff / filter genus_agreement=disagreed / listSpecimens
-  1. 939be917  ["disagreed"]
-  2. f553275e  ["disagreed", 50, 0]
+  1. 4f84ecf0  ["disagreed", 50, 0]
+  2. 7853600d  ["disagreed"]
 
 specimens / staff / filter genus_agreement=disagreed / specimenListingBase total
-  1. 939be917  ["disagreed"]
+  1. 7853600d  ["disagreed"]
 
 specimens / staff / filter genus_agreement=disagreed / countSpecimens
-  1. a1c2cb37  ["disagreed"]
+  1. 000301c6  ["disagreed"]
 
 specimens / staff / filter genus_agreement=disagreed / countSpecimens by season
-  1. 5f995916  ["disagreed"]
+  1. 03f20667  ["disagreed"]
 
 specimens / staff / filter genus_agreement=disagreed / countSpecimens by atlas
-  1. 5ad6be34  ["disagreed"]
+  1. fe0aaac4  ["disagreed"]
 
 specimens / staff / filter genus_agreement=disagreed / countSpecimens by kind
-  1. 1ed777e7  ["disagreed"]
+  1. f3eb7292  ["disagreed"]
 
 specimens / staff / filter labels=waiting / listSpecimens
   1. 3c3498e3  []
@@ -2006,46 +2006,46 @@ specimens / staff / combo det=undetermined+taxon / countSpecimens by kind
 
 specimens / staff / combo genus_agreement=agreed+taxon+det=species / listSpecimens
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. 96c440b9  [13, 14, "agreed"]
-  3. ea9ffe83  [13, 14, "agreed", 50, 0]
+  2. 332fdc7f  [13, 14, "agreed"]
+  3. f147cf1f  [13, 14, "agreed", 50, 0]
 
 specimens / staff / combo genus_agreement=agreed+taxon+det=species / specimenListingBase total
-  1. 96c440b9  [13, 14, "agreed"]
+  1. 332fdc7f  [13, 14, "agreed"]
 
 specimens / staff / combo genus_agreement=agreed+taxon+det=species / countSpecimens
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. dff53b9a  [13, 14, "agreed"]
+  2. 45283642  [13, 14, "agreed"]
 
 specimens / staff / combo genus_agreement=agreed+taxon+det=species / countSpecimens by season
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. 98599468  [13, 14, "agreed"]
+  2. 30be759a  [13, 14, "agreed"]
 
 specimens / staff / combo genus_agreement=agreed+taxon+det=species / countSpecimens by atlas
-  1. 12167c2e  [13, 14, "agreed"]
-  2. 197f8a2d  ["bombus", "bombus%"]
+  1. 197f8a2d  ["bombus", "bombus%"]
+  2. 9b9e851b  [13, 14, "agreed"]
 
 specimens / staff / combo genus_agreement=agreed+taxon+det=species / countSpecimens by kind
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. 4335989a  [13, 14, "agreed"]
+  2. 4cadb350  [13, 14, "agreed"]
 
 specimens / staff / combo genus_agreement=disagreed+collector+sort=determined / listSpecimens
-  1. 3c2be7b6  ["%alice%", "%alice%", "disagreed"]
-  2. 81f5a7e6  ["%alice%", "%alice%", "disagreed", 50, 0]
+  1. 4e561573  ["%alice%", "%alice%", "disagreed"]
+  2. 54018836  ["%alice%", "%alice%", "disagreed", 50, 0]
 
 specimens / staff / combo genus_agreement=disagreed+collector+sort=determined / specimenListingBase total
-  1. 3c2be7b6  ["%alice%", "%alice%", "disagreed"]
+  1. 4e561573  ["%alice%", "%alice%", "disagreed"]
 
 specimens / staff / combo genus_agreement=disagreed+collector+sort=determined / countSpecimens
-  1. a466fad9  ["%alice%", "%alice%", "disagreed"]
+  1. a3c33b17  ["%alice%", "%alice%", "disagreed"]
 
 specimens / staff / combo genus_agreement=disagreed+collector+sort=determined / countSpecimens by season
-  1. a01ce002  ["%alice%", "%alice%", "disagreed"]
+  1. e8dafc2b  ["%alice%", "%alice%", "disagreed"]
 
 specimens / staff / combo genus_agreement=disagreed+collector+sort=determined / countSpecimens by atlas
-  1. 22396a92  ["%alice%", "%alice%", "disagreed"]
+  1. 5361f4cc  ["%alice%", "%alice%", "disagreed"]
 
 specimens / staff / combo genus_agreement=disagreed+collector+sort=determined / countSpecimens by kind
-  1. bdc540aa  ["%alice%", "%alice%", "disagreed"]
+  1. 7202419e  ["%alice%", "%alice%", "disagreed"]
 
 specimens / staff / combo det=genus+taxon / listSpecimens
   1. 197f8a2d  ["bombus", "bombus%"]
@@ -2308,51 +2308,51 @@ specimens / staff / combo place_kind=county+det=from_genus / countSpecimens by k
 
 specimens / staff / combo place_kind=county+genus_agreement=agreed / listSpecimens
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. 9287a0ed  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
-  3. c8f2aba7  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed", 50, 0]
+  2. 1153b733  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  3. e05167fc  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed", 50, 0]
 
 specimens / staff / combo place_kind=county+genus_agreement=agreed / specimenListingBase total
-  1. 9287a0ed  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  1. 1153b733  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=agreed / countSpecimens
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. adef9d80  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  2. b3c1d18f  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=agreed / countSpecimens by season
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. 372abc5c  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  2. eb6ac590  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=agreed / countSpecimens by atlas
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. 3f99946b  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  2. 61874e60  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=agreed / countSpecimens by kind
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. a523692c  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  2. a2cdd4db  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=disagreed+det=species / listSpecimens
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. 0c3549ea  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
-  3. 744e0c70  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed", 50, 0]
+  2. 0cd4e3b3  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  3. 1e6fec4b  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed", 50, 0]
 
 specimens / staff / combo place_kind=county+genus_agreement=disagreed+det=species / specimenListingBase total
-  1. 0c3549ea  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  1. 0cd4e3b3  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. 9f6ed2bb  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  2. 232098b2  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens by season
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. eda98223  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  2. 1840c746  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens by atlas
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. 4af5ae00  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  2. de697cf6  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
 
 specimens / staff / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens by kind
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. adabcfc9  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  2. 1b6996b3  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
 
 specimens / staff / combo place_kind=county+host_rank=species / listSpecimens
   1. 0917f7ff  ["[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
@@ -2697,73 +2697,73 @@ specimens / staff / combo taxon_rank+det=from_genus / countSpecimens by kind
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / staff / combo taxon_rank+genus_agreement=agreed / listSpecimens
-  1. b242e17b  [13]
-  2. b44b0397  [13, 14, "agreed", 50, 0]
+  1. 9ac81ee6  [13, 14, "agreed"]
+  2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
   5. bdba3dca  ["genus", "Bombus"]
   6. bdba3dca  ["genus", "Bombus"]
-  7. efd74215  [13, 14, "agreed"]
+  7. f712c47c  [13, 14, "agreed", 50, 0]
 
 specimens / staff / combo taxon_rank+genus_agreement=agreed / specimenListingBase total
-  1. efd74215  [13, 14, "agreed"]
+  1. 9ac81ee6  [13, 14, "agreed"]
 
 specimens / staff / combo taxon_rank+genus_agreement=agreed / countSpecimens
-  1. 2ac5178c  [13, 14, "agreed"]
+  1. 5668293a  [13, 14, "agreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / staff / combo taxon_rank+genus_agreement=agreed / countSpecimens by season
-  1. 50305981  [13, 14, "agreed"]
+  1. 5da8fe6d  [13, 14, "agreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / staff / combo taxon_rank+genus_agreement=agreed / countSpecimens by atlas
-  1. b242e17b  [13]
-  2. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
-  3. bdba3dca  ["genus", "Bombus"]
-  4. fbe2c1cb  [13, 14, "agreed"]
+  1. 5208eb9e  [13, 14, "agreed"]
+  2. b242e17b  [13]
+  3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
+  4. bdba3dca  ["genus", "Bombus"]
 
 specimens / staff / combo taxon_rank+genus_agreement=agreed / countSpecimens by kind
-  1. b242e17b  [13]
-  2. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
-  3. bdba3dca  ["genus", "Bombus"]
-  4. f854cd2a  [13, 14, "agreed"]
+  1. 32456d4a  [13, 14, "agreed"]
+  2. b242e17b  [13]
+  3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
+  4. bdba3dca  ["genus", "Bombus"]
 
 specimens / staff / combo taxon_rank+genus_agreement=disagreed+det=species / listSpecimens
-  1. 96c440b9  [13, 14, "disagreed"]
+  1. 332fdc7f  [13, 14, "disagreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
   5. bdba3dca  ["genus", "Bombus"]
   6. bdba3dca  ["genus", "Bombus"]
-  7. ea9ffe83  [13, 14, "disagreed", 50, 0]
+  7. f147cf1f  [13, 14, "disagreed", 50, 0]
 
 specimens / staff / combo taxon_rank+genus_agreement=disagreed+det=species / specimenListingBase total
-  1. 96c440b9  [13, 14, "disagreed"]
+  1. 332fdc7f  [13, 14, "disagreed"]
 
 specimens / staff / combo taxon_rank+genus_agreement=disagreed+det=species / countSpecimens
-  1. b242e17b  [13]
-  2. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
-  3. bdba3dca  ["genus", "Bombus"]
-  4. dff53b9a  [13, 14, "disagreed"]
+  1. 45283642  [13, 14, "disagreed"]
+  2. b242e17b  [13]
+  3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
+  4. bdba3dca  ["genus", "Bombus"]
 
 specimens / staff / combo taxon_rank+genus_agreement=disagreed+det=species / countSpecimens by season
-  1. 98599468  [13, 14, "disagreed"]
+  1. 30be759a  [13, 14, "disagreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / staff / combo taxon_rank+genus_agreement=disagreed+det=species / countSpecimens by atlas
-  1. 12167c2e  [13, 14, "disagreed"]
+  1. 9b9e851b  [13, 14, "disagreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / staff / combo taxon_rank+genus_agreement=disagreed+det=species / countSpecimens by kind
-  1. 4335989a  [13, 14, "disagreed"]
+  1. 4cadb350  [13, 14, "disagreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
@@ -3986,42 +3986,42 @@ specimens / volunteer / filter det=from_genus / countSpecimens by kind
   1. 96934376  [9]
 
 specimens / volunteer / filter genus_agreement=agreed / listSpecimens
-  1. 7a8c218b  [9, "agreed"]
-  2. d218d095  [9, "agreed", 50, 0, 9]
+  1. 32124933  [9, "agreed", 50, 0, 9]
+  2. 5f4af6b1  [9, "agreed"]
 
 specimens / volunteer / filter genus_agreement=agreed / specimenListingBase total
-  1. 7a8c218b  [9, "agreed"]
+  1. 5f4af6b1  [9, "agreed"]
 
 specimens / volunteer / filter genus_agreement=agreed / countSpecimens
-  1. 2d04eb3b  [9, "agreed"]
+  1. 33a6c942  [9, "agreed"]
 
 specimens / volunteer / filter genus_agreement=agreed / countSpecimens by season
-  1. 50400dff  [9, "agreed"]
+  1. c5ff829f  [9, "agreed"]
 
 specimens / volunteer / filter genus_agreement=agreed / countSpecimens by atlas
-  1. 67d5e1eb  [9, "agreed"]
+  1. 53c00e0e  [9, "agreed"]
 
 specimens / volunteer / filter genus_agreement=agreed / countSpecimens by kind
-  1. b1ac7bb0  [9, "agreed"]
+  1. 46d952f4  [9, "agreed"]
 
 specimens / volunteer / filter genus_agreement=disagreed / listSpecimens
-  1. 7a8c218b  [9, "disagreed"]
-  2. d218d095  [9, "disagreed", 50, 0, 9]
+  1. 32124933  [9, "disagreed", 50, 0, 9]
+  2. 5f4af6b1  [9, "disagreed"]
 
 specimens / volunteer / filter genus_agreement=disagreed / specimenListingBase total
-  1. 7a8c218b  [9, "disagreed"]
+  1. 5f4af6b1  [9, "disagreed"]
 
 specimens / volunteer / filter genus_agreement=disagreed / countSpecimens
-  1. 2d04eb3b  [9, "disagreed"]
+  1. 33a6c942  [9, "disagreed"]
 
 specimens / volunteer / filter genus_agreement=disagreed / countSpecimens by season
-  1. 50400dff  [9, "disagreed"]
+  1. c5ff829f  [9, "disagreed"]
 
 specimens / volunteer / filter genus_agreement=disagreed / countSpecimens by atlas
-  1. 67d5e1eb  [9, "disagreed"]
+  1. 53c00e0e  [9, "disagreed"]
 
 specimens / volunteer / filter genus_agreement=disagreed / countSpecimens by kind
-  1. b1ac7bb0  [9, "disagreed"]
+  1. 46d952f4  [9, "disagreed"]
 
 specimens / volunteer / filter labels=waiting / listSpecimens
   1. 61ac876d  [9]
@@ -5087,46 +5087,46 @@ specimens / volunteer / combo det=undetermined+taxon / countSpecimens by kind
 
 specimens / volunteer / combo genus_agreement=agreed+taxon+det=species / listSpecimens
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. 30dfe50f  [9, 13, 14, "agreed", 50, 0, 9]
-  3. d74391bc  [9, 13, 14, "agreed"]
+  2. 91f3a8ae  [9, 13, 14, "agreed", 50, 0, 9]
+  3. adceac08  [9, 13, 14, "agreed"]
 
 specimens / volunteer / combo genus_agreement=agreed+taxon+det=species / specimenListingBase total
-  1. d74391bc  [9, 13, 14, "agreed"]
+  1. adceac08  [9, 13, 14, "agreed"]
 
 specimens / volunteer / combo genus_agreement=agreed+taxon+det=species / countSpecimens
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. 8070fe68  [9, 13, 14, "agreed"]
+  2. d80aa5d7  [9, 13, 14, "agreed"]
 
 specimens / volunteer / combo genus_agreement=agreed+taxon+det=species / countSpecimens by season
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. 19c314ce  [9, 13, 14, "agreed"]
+  2. 7d50d6da  [9, 13, 14, "agreed"]
 
 specimens / volunteer / combo genus_agreement=agreed+taxon+det=species / countSpecimens by atlas
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. a367b14d  [9, 13, 14, "agreed"]
+  2. 72598aa4  [9, 13, 14, "agreed"]
 
 specimens / volunteer / combo genus_agreement=agreed+taxon+det=species / countSpecimens by kind
   1. 197f8a2d  ["bombus", "bombus%"]
-  2. d4fddcf7  [9, 13, 14, "agreed"]
+  2. a4568779  [9, 13, 14, "agreed"]
 
 specimens / volunteer / combo genus_agreement=disagreed+collector+sort=determined / listSpecimens
-  1. 3e0f566b  [9, "%alice%", "%alice%", "disagreed", 50, 0, 9]
-  2. 60c1f66c  [9, "%alice%", "%alice%", "disagreed"]
+  1. 2297b2ed  [9, "%alice%", "%alice%", "disagreed"]
+  2. 2dc3d856  [9, "%alice%", "%alice%", "disagreed", 50, 0, 9]
 
 specimens / volunteer / combo genus_agreement=disagreed+collector+sort=determined / specimenListingBase total
-  1. 60c1f66c  [9, "%alice%", "%alice%", "disagreed"]
+  1. 2297b2ed  [9, "%alice%", "%alice%", "disagreed"]
 
 specimens / volunteer / combo genus_agreement=disagreed+collector+sort=determined / countSpecimens
-  1. c96e1f69  [9, "%alice%", "%alice%", "disagreed"]
+  1. ac53476a  [9, "%alice%", "%alice%", "disagreed"]
 
 specimens / volunteer / combo genus_agreement=disagreed+collector+sort=determined / countSpecimens by season
-  1. 25e9e421  [9, "%alice%", "%alice%", "disagreed"]
+  1. 7282c102  [9, "%alice%", "%alice%", "disagreed"]
 
 specimens / volunteer / combo genus_agreement=disagreed+collector+sort=determined / countSpecimens by atlas
-  1. 30cbd432  [9, "%alice%", "%alice%", "disagreed"]
+  1. 9d4f42fb  [9, "%alice%", "%alice%", "disagreed"]
 
 specimens / volunteer / combo genus_agreement=disagreed+collector+sort=determined / countSpecimens by kind
-  1. e9107ce3  [9, "%alice%", "%alice%", "disagreed"]
+  1. 891c3d20  [9, "%alice%", "%alice%", "disagreed"]
 
 specimens / volunteer / combo det=genus+taxon / listSpecimens
   1. 197f8a2d  ["bombus", "bombus%"]
@@ -5388,52 +5388,52 @@ specimens / volunteer / combo place_kind=county+det=from_genus / countSpecimens 
   2. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=agreed / listSpecimens
-  1. 0631268e  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
-  2. 4c05a235  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed", 50, 0, 9]
-  3. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
+  1. 299a67f0  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed", 50, 0, 9]
+  2. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
+  3. ff545596  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=agreed / specimenListingBase total
-  1. 0631268e  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  1. ff545596  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=agreed / countSpecimens
-  1. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. db0e1388  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  1. 2dc14390  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  2. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=agreed / countSpecimens by season
-  1. 1ecb9e6d  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
-  2. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
+  1. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
+  2. c4e63755  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=agreed / countSpecimens by atlas
   1. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. d526c4a8  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  2. 8a53ff8b  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=agreed / countSpecimens by kind
   1. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. fd0fe650  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
+  2. 80b34ea3  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "agreed"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=disagreed+det=species / listSpecimens
-  1. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. b20b1e6f  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed", 50, 0, 9]
-  3. d91dedd5  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  1. 037e40ba  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed", 50, 0, 9]
+  2. 03c5b88a  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  3. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=disagreed+det=species / specimenListingBase total
-  1. d91dedd5  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  1. 03c5b88a  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens
   1. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. b45941b1  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  2. 7666d941  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
 
 specimens / volunteer / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens by season
-  1. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. 86b64f58  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
-
-specimens / volunteer / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens by atlas
-  1. 62428345  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  1. 6640b57e  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
   2. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
 
-specimens / volunteer / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens by kind
+specimens / volunteer / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens by atlas
   1. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
-  2. a3105dee  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  2. 99848a60  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+
+specimens / volunteer / combo place_kind=county+genus_agreement=disagreed+det=species / countSpecimens by kind
+  1. 4e1a311f  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "disagreed"]
+  2. 6e24e6bc  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+"]
 
 specimens / volunteer / combo place_kind=county+host_rank=species / listSpecimens
   1. 0ccb511f  [9, "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county", "bentonco", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "bentonco county,or", "[ \\t\\n\\r\\f\\v\\x{a0}]+", "species", "hybrid", "subspecies", "variety", "form", "infrahybrid", 50, 0, 9]
@@ -5778,8 +5778,8 @@ specimens / volunteer / combo taxon_rank+det=from_genus / countSpecimens by kind
   4. e6af41ed  [9, 13, 14]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=agreed / listSpecimens
-  1. 26b76438  [9, 13, 14, "agreed"]
-  2. 690e71a3  [9, 13, 14, "agreed", 50, 0, 9]
+  1. 4352c88c  [9, 13, 14, "agreed"]
+  2. 6a7cc2e4  [9, 13, 14, "agreed", 50, 0, 9]
   3. b242e17b  [13]
   4. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   5. bdba3dca  ["genus", "Bombus"]
@@ -5787,67 +5787,67 @@ specimens / volunteer / combo taxon_rank+genus_agreement=agreed / listSpecimens
   7. bdba3dca  ["genus", "Bombus"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=agreed / specimenListingBase total
-  1. 26b76438  [9, 13, 14, "agreed"]
+  1. 4352c88c  [9, 13, 14, "agreed"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=agreed / countSpecimens
-  1. 6b24085a  [9, 13, 14, "agreed"]
-  2. b242e17b  [13]
-  3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
-  4. bdba3dca  ["genus", "Bombus"]
+  1. b242e17b  [13]
+  2. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
+  3. bdba3dca  ["genus", "Bombus"]
+  4. eec77957  [9, 13, 14, "agreed"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=agreed / countSpecimens by season
-  1. 347b9269  [9, 13, 14, "agreed"]
+  1. 1458bb86  [9, 13, 14, "agreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=agreed / countSpecimens by atlas
-  1. 0ebd0fcf  [9, 13, 14, "agreed"]
+  1. 50de188d  [9, 13, 14, "agreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=agreed / countSpecimens by kind
-  1. 5c71d3ef  [9, 13, 14, "agreed"]
+  1. 5ab488ea  [9, 13, 14, "agreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=disagreed+det=species / listSpecimens
-  1. 30dfe50f  [9, 13, 14, "disagreed", 50, 0, 9]
-  2. b242e17b  [13]
-  3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
-  4. bdba3dca  ["genus", "Bombus"]
+  1. 91f3a8ae  [9, 13, 14, "disagreed", 50, 0, 9]
+  2. adceac08  [9, 13, 14, "disagreed"]
+  3. b242e17b  [13]
+  4. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   5. bdba3dca  ["genus", "Bombus"]
   6. bdba3dca  ["genus", "Bombus"]
-  7. d74391bc  [9, 13, 14, "disagreed"]
+  7. bdba3dca  ["genus", "Bombus"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=disagreed+det=species / specimenListingBase total
-  1. d74391bc  [9, 13, 14, "disagreed"]
+  1. adceac08  [9, 13, 14, "disagreed"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=disagreed+det=species / countSpecimens
-  1. 8070fe68  [9, 13, 14, "disagreed"]
-  2. b242e17b  [13]
-  3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
-  4. bdba3dca  ["genus", "Bombus"]
+  1. b242e17b  [13]
+  2. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
+  3. bdba3dca  ["genus", "Bombus"]
+  4. d80aa5d7  [9, 13, 14, "disagreed"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=disagreed+det=species / countSpecimens by season
-  1. 19c314ce  [9, 13, 14, "disagreed"]
+  1. 7d50d6da  [9, 13, 14, "disagreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=disagreed+det=species / countSpecimens by atlas
-  1. a367b14d  [9, 13, 14, "disagreed"]
+  1. 72598aa4  [9, 13, 14, "disagreed"]
   2. b242e17b  [13]
   3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
   4. bdba3dca  ["genus", "Bombus"]
 
 specimens / volunteer / combo taxon_rank+genus_agreement=disagreed+det=species / countSpecimens by kind
-  1. b242e17b  [13]
-  2. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
-  3. bdba3dca  ["genus", "Bombus"]
-  4. d4fddcf7  [9, 13, 14, "disagreed"]
+  1. a4568779  [9, 13, 14, "disagreed"]
+  2. b242e17b  [13]
+  3. b5ff7787  ["Bombus", "Lasioglossum aspilurum", "Lasioglossum aspilurus", "Lasioglossum zonulus", "Lasioglossum zonulum", "Lasioglossum allonotus", "Lasioglossum allonotum", "Dufourea marginatus", "Dufourea marginata", "Melissodes semilupina", "Melissodes semilupinus", "Lasioglossum megastictus", "Lasioglossum megastictum", "Lasioglossum zephyrus", "Lasioglossum zephyrum", "Melissodes metenua", "Melissodes metenuus", "Calliopsis anthidius", "Calliopsis anthidia", "Coelioxys octodentata", "Coelioxys octodentatus", "Epimelissodes obliqua", "Epimelissodes obliquus", "Lasioglossum brunneiventris", "Lasioglossum brunneiventre"]
+  4. bdba3dca  ["genus", "Bombus"]
 
 specimens / volunteer / combo taxon_rank+host_rank=species / listSpecimens
   1. 59d53082  [9, 13, 14, "species", "hybrid", "subspecies", "variety", "form", "infrahybrid", 50, 0, 9]

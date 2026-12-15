@@ -181,7 +181,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
-import { decideExpert, expertStanding, listExperts, markableNode } from "../expert-determiners.js";
+import { applyExpertMarks, decideExpert, expertStanding, listExperts, markableNode, type MarkChange } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
 import { loadDashboard } from "./dashboard.js";
@@ -4834,18 +4834,33 @@ export function createApp({
       const handle = parsePersonHandle(input.handle);
       const id = handle === null ? null : await resolvePersonHandle(db, handle);
       if (id === null) return { ok: false, refusal: "not_found" };
-      let animalId: number | null = null;
-      if (input.taxon !== null) {
-        animalId = await markableNode(db, input.taxon.rank, input.taxon.name);
-        if (animalId === null) return { ok: false, refusal: "invalid", problem: `No ${input.taxon.rank} named ${input.taxon.name} is in the tree.` };
+      // Every taxon is found first, so a name the tree lacks refuses the whole request before anything is written.
+      const changes: MarkChange[] = [];
+      for (const change of input.changes) {
+        let animalId: number | null = null;
+        if (change.taxon !== null) {
+          animalId = await markableNode(db, change.taxon.rank, change.taxon.name);
+          if (animalId === null) return { ok: false, refusal: "invalid", problem: `No ${change.taxon.rank} named ${change.taxon.name} is in the tree.` };
+        }
+        changes.push({ animalId, isExpert: change.expert });
       }
-      const decided = await decideExpert(db, { personId: id, isExpert: input.expert, animalId, decidedBy: input.author, reason: input.reason, reference: input.reference });
+      const decided = await applyExpertMarks(db, { personId: id, changes, decidedBy: input.author, reason: input.reason, reference: input.reference });
       if (!decided.ok && decided.refusal === "taxon_rank") {
         return { ok: false, refusal: "invalid", problem: `${decided.name} is a ${decided.rank}, which can be filed elsewhere later. Mark the genus or family it belongs to, or a species.` };
       }
       if (!decided.ok) return { ok: false, refusal: "not_found" };
       const person = await db.selectFrom("person").select("display_name").where("entity_id", "=", id).executeTakeFirstOrThrow();
-      return { ok: true, outcome: decided.outcome, person_id: id, display_name: person.display_name, expert: input.expert, taxon: input.taxon };
+      const first = input.changes[0]!;
+      const standing = input.listed ? (await expertStanding(db, id)).isExpert : first.expert;
+      return {
+        ok: true,
+        outcome: decided.outcome,
+        person_id: id,
+        display_name: person.display_name,
+        expert: standing,
+        taxon: input.listed ? null : first.taxon,
+        marks: input.listed ? input.changes : null,
+      };
     });
 
   const setMembership: PeopleDeps["setMembership"] = (input) =>
@@ -4979,10 +4994,17 @@ export function createApp({
     const form = await c.req.formData();
     const choice = text(form, "expert");
     const scope = text(form, "scope");
-    if ((choice !== "yes" && choice !== "no") || (scope !== "taxon" && scope !== "all")) return showPerson(c, undefined, m.people.expertBadChoice);
+    if ((choice !== "yes" && choice !== "no") || (scope !== "taxon" && scope !== "all" && scope !== "node")) return showPerson(c, undefined, m.people.expertBadChoice);
     let animalId: number | null = null;
     let named = m.people.expertEveryName;
-    if (scope === "taxon") {
+    if (scope === "node") {
+      // The remove button names the mark's node by id, so a node that has left the tree can still be removed.
+      const raw = text(form, "animal_id").trim();
+      if (!/^\d{1,15}$/.test(raw)) return showPerson(c, undefined, m.people.expertBadChoice);
+      animalId = Number(raw);
+      const found = (await sql<{ rank: string; scientific_name: string }>`SELECT rank, scientific_name FROM animal WHERE entity_id = ${animalId}`.execute(db)).rows[0];
+      named = found === undefined ? m.people.expertNodeGone : `${found.scientific_name} (${found.rank})`;
+    } else if (scope === "taxon") {
       const name = text(form, "taxon").trim();
       const rank = text(form, "taxon_rank").trim();
       if (name === "" || rank === "") return showPerson(c, undefined, m.people.expertTaxonMissing);

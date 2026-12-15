@@ -85,18 +85,23 @@ export interface ExpertStanding {
   /** Every live mark, for every name first and then by name. */
   live: LiveMark[];
   /** Every mark and unmark, newest first. */
-  marks: Array<{ isExpert: boolean; rank: string | null; name: string | null; decidedBy: string; decidedAt: Date; reason: string | null }>;
+  marks: Array<{ animalId: number | null; isExpert: boolean; rank: string | null; name: string | null; decidedBy: string; decidedAt: Date; reason: string | null }>;
 }
 
 export async function expertStanding(db: Kysely<Database>, personId: number): Promise<ExpertStanding> {
+  // One transaction, so the live marks and the history are read at the same moment, whatever is written between.
+  return db.transaction().execute((trx) => readStanding(trx, personId));
+}
+
+async function readStanding(db: Kysely<Database>, personId: number): Promise<ExpertStanding> {
   const live = await sql<{ animal_id: number | null; rank: string | null; scientific_name: string | null; decided_by: string; decided_at: Date; reason: string | null; reference: string | null }>`
     SELECT m.animal_id, a.rank, a.scientific_name, m.decided_by, m.decided_at, m.reason, m.reference
     FROM expert_determiner m
     LEFT JOIN animal a ON a.entity_id = m.animal_id
     WHERE m.person_id = ${personId}
     ORDER BY m.animal_id IS NOT NULL, a.scientific_name, m.animal_id`.execute(db);
-  const marks = await sql<{ is_expert: boolean; rank: string | null; scientific_name: string | null; decided_by: string; decided_at: Date; reason: string | null }>`
-    SELECT e.is_expert, a.rank, a.scientific_name, e.decided_by, e.decided_at, e.reason
+  const marks = await sql<{ animal_id: number | null; is_expert: boolean; rank: string | null; scientific_name: string | null; decided_by: string; decided_at: Date; reason: string | null }>`
+    SELECT e.animal_id, e.is_expert, a.rank, a.scientific_name, e.decided_by, e.decided_at, e.reason
     FROM person_expert_event e
     LEFT JOIN animal a ON a.entity_id = e.animal_id
     WHERE e.person_id = ${personId}
@@ -112,7 +117,7 @@ export async function expertStanding(db: Kysely<Database>, personId: number): Pr
       reason: x.reason,
       reference: x.reference,
     })),
-    marks: marks.rows.map((x) => ({ isExpert: x.is_expert, rank: x.rank, name: x.scientific_name, decidedBy: x.decided_by, decidedAt: x.decided_at, reason: x.reason })),
+    marks: marks.rows.map((x) => ({ animalId: x.animal_id === null ? null : Number(x.animal_id), isExpert: x.is_expert, rank: x.rank, name: x.scientific_name, decidedBy: x.decided_by, decidedAt: x.decided_at, reason: x.reason })),
   };
 }
 

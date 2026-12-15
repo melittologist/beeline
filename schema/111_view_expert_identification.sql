@@ -18,7 +18,7 @@
 -- and Ecdysis's repeat of it are still one. Expert determinations only, which
 -- are those that count as an expert's (determination_judged, schema/109;
 -- beeline-jwjf): a volunteer's own name for their bee is not news to them, and
--- an expert's stays the record whatever a volunteer says after it (schema/110).
+-- an expert's stays the record whatever a volunteer says after it, and a later one that counts supersedes an earlier one (schema/110).
 -- An Ecdysis identification by somebody staff have not marked as competent in
 -- its name is left out, though Ecdysis's current name stays the record.
 --
@@ -214,5 +214,5 @@ COMMENT ON COLUMN expert_identification.first_recorded_at IS 'When Beeline first
 COMMENT ON COLUMN expert_identification.previous_animal_id IS 'The name the stretch before said, if any: what an expert changed it from.';
 COMMENT ON COLUMN expert_identification.previous_determiner_id IS 'Who gave the name the stretch before, if Beeline knows them. Always somebody who counts as an expert for that name or somebody whose source called the identification expert and whom Beeline cannot tell from an expert; a volunteer whose identification Washington''s staff uploaded to Ecdysis is left out of the stretches unless staff marked them as competent in the name.';
 COMMENT ON COLUMN expert_identification.previous_determiner_name IS 'Who gave the name the stretch before, as written there.';
-COMMENT ON COLUMN expert_identification.is_latest IS 'Whether this is the latest expert name the specimen has, the last stretch of those that count as an expert''s (determination_judged). It is the determination of record (schema/110) unless Ecdysis holds the specimen and its current identification is by somebody not marked, in which case the record follows Ecdysis.';
+COMMENT ON COLUMN expert_identification.is_latest IS 'Whether this is the latest expert name the specimen has, the last stretch of those that count as an expert''s (determination_judged). It is the determination of record (schema/110), except where Ecdysis holds the specimen and its current identification is by somebody who does not count for the name, in which case the record follows Ecdysis.';
 COMMENT ON COLUMN expert_identification.is_nomenclatural_adjustment IS 'True when every determination in the stretch is Symbiota''s taxonomy update renaming the record, with no determiner (ecdysis_identification.nomenclatural_adjustment, beeline-uhx1). Nobody identified the bee, so the front page and Your bees leave the stretch out; it stays here because it is the name the specimen has.';

@@ -4240,6 +4240,7 @@ export const en = {
       "A determination counts as an expert's when staff have marked its determiner for the name it gives. A mark for a taxon covers everything filed under it, and marks apply to determinations made before them.",
     expertNone: "Not an expert determiner for any name: no one has marked them.",
     expertEveryName: "Every name",
+    expertNodeGone: "A taxon no longer in the tree",
     expertMarkLine: (by: string, on: string, reason: string | null) => `Marked by ${by} on ${on}${reason === null ? "" : `: ${reason}`}`,
     expertRemoveLabel: (what: string) => `Remove the mark for ${what}`,
     expertAddHeading: "Add a mark",

@@ -6,6 +6,23 @@
 
 ALTER TABLE person_expert_event ADD COLUMN animal_id INTEGER;
 
+-- The link from a nomenclatural adjustment to the determination it renames (schema/040), written by the Ecdysis loader
+-- from now on and backfilled here by the same rule: the nearest earlier determination of the same specimen and channel
+-- from an identification of the same occurrence that is not an adjustment; no link where an occurrence id is missing.
+ALTER TABLE ecdysis_identification ADD COLUMN renames_determination_id INTEGER;
+COMMENT ON COLUMN ecdysis_identification.renames_determination_id IS 'For a nomenclatural adjustment with an occurrence_id: the determination whose name Symbiota renamed, the nearest earlier determination of the same specimen that came from an identification of the same occurrence and is not itself an adjustment (beeline-jwjf). Written by the Ecdysis loader once an adjustment is recorded, and by migration 0151 for those recorded before. NULL where there is none, or where the occurrence_id is missing: a missing id never matches another missing id. determination_judged counts an adjustment as an expert''s exactly when this determination counts.';
+UPDATE ecdysis_identification e SET renames_determination_id = (
+    SELECT d2.entity_id
+    FROM determination da, ecdysis_identification e2, determination d2
+    WHERE da.entity_id = e.determination_id
+      AND e2.occurrence_id = e.occurrence_id AND d2.entity_id = e2.determination_id
+      AND d2.specimen_id = da.specimen_id AND d2.channel = da.channel
+      AND NOT EXISTS (SELECT 1 FROM ecdysis_identification e3 WHERE e3.determination_id = d2.entity_id AND coalesce(e3.nomenclatural_adjustment, false))
+      AND (d2.recorded_at < da.recorded_at OR (d2.recorded_at = da.recorded_at AND d2.entity_id < da.entity_id))
+    ORDER BY d2.recorded_at DESC, d2.entity_id DESC
+    LIMIT 1)
+  WHERE coalesce(e.nomenclatural_adjustment, false) AND e.occurrence_id IS NOT NULL AND e.renames_determination_id IS NULL;
+
 COMMENT ON TABLE person_expert_event IS 'Each time staff marked a person as an expert determiner for a node of the tree, or for every name, (is_expert true) or took that mark away (false). Append-only: nothing is updated or deleted. For each person and node, or for each person and every name, the latest row decides, which expert_determiner reads. A person with no live mark is not an expert determiner.';
 
 COMMENT ON COLUMN person_expert_event.is_expert IS 'true: staff say this person is an expert determiner for the node (or for every name). false: staff take that mark away.';
@@ -91,65 +108,40 @@ COMMENT ON COLUMN determination_by_source.source_said_expert IS 'As determinatio
 --     or the person is marked for every name. A person's identification of a bee they collected counts like any other.
 --   - Its determiner is unknown: what the source said decides (source_said_expert), as it always did.
 --   - It is Symbiota's taxonomy update renaming a record (ecdysis_identification.nomenclatural_adjustment), which names
---     nobody: it counts exactly when the identification it renames counted. That is the nearest earlier identification
---     of the same Ecdysis occurrence that is not an adjustment; with none in Beeline, what the source said.
+--     nobody: it counts exactly when the determination it renames counts (ecdysis_identification.renames_determination_id,
+--     a stored fact), by the same rule applied to that determination; with no such link, what the source said.
 -- Marks apply to determinations made before them: the judgement is made when a view is read, not when a determination
 -- is recorded, so a later mark changes it. The column is_expert of determination, kept as stored, is what the source or
 -- channel said, and is read only by the loaders and the comparison with the old Beeline's export (a test holds the list
 -- of files). No view has a column named is_expert, so every reader chooses between the two meanings.
+-- Each determination is judged in one pass: the subject of the rule is the determination itself, or for an adjustment
+-- the determination it renames, and no part of the view is read twice.
 CREATE VIEW determination_judged AS
-WITH named AS (
+SELECT s.entity_id, s.specimen_id, s.animal_id, s.qualifier, s.verbatim_identification, s.sex, s.caste, s.determiner_id,
+       s.determiner_name, s.channel, s.determined_on, s.determined_on_precision, s.recorded_at, s.notes,
+       s.source_said_expert,
+       CASE WHEN s.subject_person_id IS NULL THEN s.subject_source_said
+            ELSE u.person_id IS NOT NULL OR c.person_id IS NOT NULL END AS counts_as_expert
+FROM (
   SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier, d.verbatim_identification, d.sex, d.caste, d.determiner_id,
-         d.determiner_name, d.source_said_expert, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
-         coalesce(d.determiner_id, np.person_id) AS judged_id
+         d.determiner_name, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
+         d.source_said_expert,
+         CASE WHEN r.determination_id IS NULL THEN coalesce(d.determiner_id, nd.person_id) ELSE r.person_id END AS subject_person_id,
+         CASE WHEN r.determination_id IS NULL THEN d.animal_id ELSE r.animal_id END AS subject_animal_id,
+         CASE WHEN r.determination_id IS NULL THEN d.source_said_expert ELSE r.source_said_expert END AS subject_source_said
   FROM determination_by_source d
-  LEFT JOIN determiner_name_person np ON d.determiner_id IS NULL AND np.name_key = lower(trim(d.determiner_name))
-),
-direct AS (
-  SELECT n.*,
-         CASE WHEN n.judged_id IS NULL THEN n.source_said_expert
-              ELSE u.person_id IS NOT NULL OR c.person_id IS NOT NULL END AS direct_counts
-  FROM named n
-  LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = n.judged_id
-  LEFT JOIN expert_coverage c ON c.person_id = n.judged_id AND c.animal_id = n.animal_id
-),
--- The Ecdysis identification behind each determination, one row each. Only the adjustments, a few hundred rows, are
--- looked at below, so nothing here costs a read of the whole determination table.
-ecdysis AS (
-  SELECT determination_id, bool_or(coalesce(nomenclatural_adjustment, false)) AS is_adjustment, min(occurrence_id) AS occurrence_id
-  FROM ecdysis_identification GROUP BY determination_id
-),
-adjustment AS (
-  SELECT x.entity_id, x.specimen_id, x.channel, x.recorded_at, x.direct_counts, coalesce(e.occurrence_id, '') AS occurrence_key
-  FROM direct x
-  JOIN ecdysis e ON e.determination_id = x.entity_id AND e.is_adjustment
-),
--- For each adjustment, the nearest earlier determination of the same specimen, channel and occurrence that is not itself
--- an adjustment: the identification it renames.
-renamed AS (
-  SELECT a.entity_id AS adjustment_id, c.direct_counts,
-         row_number() OVER (PARTITION BY a.entity_id ORDER BY c.recorded_at DESC, c.entity_id DESC) AS nearness
-  FROM adjustment a
-  JOIN direct c ON c.specimen_id = a.specimen_id AND c.channel = a.channel
-               AND (c.recorded_at < a.recorded_at OR (c.recorded_at = a.recorded_at AND c.entity_id < a.entity_id))
-  LEFT JOIN ecdysis ce ON ce.determination_id = c.entity_id
-  WHERE coalesce(ce.is_adjustment, false) = false AND coalesce(ce.occurrence_id, '') = a.occurrence_key
-),
--- With no earlier identification in Beeline, an adjustment follows the first adjustment of its occurrence, which is
--- itself, so it counts as the source said or its determiner's marks decide.
-adjusted AS (
-  SELECT a.entity_id, a.specimen_id,
-         coalesce(r.direct_counts,
-                  first_value(a.direct_counts) OVER (PARTITION BY a.specimen_id, a.channel, a.occurrence_key ORDER BY a.recorded_at, a.entity_id)) AS counts_as_expert
-  FROM adjustment a
-  LEFT JOIN renamed r ON r.adjustment_id = a.entity_id AND r.nearness = 1
-)
-SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier, d.verbatim_identification, d.sex, d.caste, d.determiner_id,
-       d.determiner_name, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
-       d.source_said_expert,
-       coalesce(j.counts_as_expert, d.direct_counts) AS counts_as_expert
-FROM direct d
-LEFT JOIN adjusted j ON j.entity_id = d.entity_id AND j.specimen_id = d.specimen_id;
+  -- The few adjustments, each with the determination it renames: a small side to join, so the whole table is not hashed.
+  LEFT JOIN (
+    SELECT l.determination_id, t.animal_id, t.source_said_expert, coalesce(t.determiner_id, nt.person_id) AS person_id
+    FROM (SELECT determination_id, min(renames_determination_id) AS renames_id
+          FROM ecdysis_identification WHERE renames_determination_id IS NOT NULL GROUP BY determination_id) l
+    JOIN determination_by_source t ON t.entity_id = l.renames_id
+    LEFT JOIN determiner_name_person nt ON t.determiner_id IS NULL AND nt.name_key = lower(trim(t.determiner_name))
+  ) r ON r.determination_id = d.entity_id
+  LEFT JOIN determiner_name_person nd ON d.determiner_id IS NULL AND nd.name_key = lower(trim(d.determiner_name))
+) s
+LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = s.subject_person_id
+LEFT JOIN expert_coverage c ON c.person_id = s.subject_person_id AND c.animal_id = s.subject_animal_id;
 COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name only one person has) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did. source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
 COMMENT ON COLUMN determination_judged.entity_id IS 'The determination, determination.entity_id.';
 COMMENT ON COLUMN determination_judged.specimen_id IS 'As determination.specimen_id.';
@@ -179,9 +171,11 @@ COMMENT ON COLUMN determination.is_expert IS 'What the source or channel said: t
 --      holds, Ecdysis's current name stays the record even when its determiner is not marked as competent in it
 --      (Peter, 2026-12-01, the rule in src/load-ecdysis.ts). The marks decide which identification is shown as the
 --      expert's, not which name is the record;
---   2. the source called it expert, so that where the old Beeline recorded an expert field and a volunteer field together
---      the expert field's name wins, and does not depend on which row has the higher id;
---   3. the latest recorded_at, so a late import of an old determination still supersedes, matching append-only intent;
+--   2. not the old Beeline's volunteer-field name: where the old Beeline recorded an expert field and a volunteer field
+--      together, the expert field's name wins (Peter). Their recorded_at cannot decide it, since 730 settled specimens
+--      on production have the volunteer-field row recorded later only because of the order they were imported in;
+--   3. the latest recorded_at, so a later determination that counts supersedes an earlier one, and a late import of an
+--      old determination still supersedes, matching append-only intent;
 --   4. the higher entity_id.
 -- Ecdysis's superseded identifications are recorded at the moment Ecdysis entered them, in the past (schema/040), so
 -- among its identifications the current one is the latest and wins step 3.
@@ -194,12 +188,12 @@ FROM (
          row_number() OVER (
            PARTITION BY specimen_id
            ORDER BY (counts_as_expert OR (channel = 'ecdysis_import' AND source_said_expert)) DESC,
-                    source_said_expert DESC, recorded_at DESC, entity_id DESC
+                    (channel = 'legacy_import' AND NOT source_said_expert) ASC, recorded_at DESC, entity_id DESC
          ) AS rn
   FROM determination_judged j
 ) ranked
 WHERE rn = 1;
-COMMENT ON VIEW determination_of_record IS 'The determination each specimen is known by, one row per specimen: first one that counts as an expert''s (determination_judged.counts_as_expert) or that Ecdysis recorded and called expert, then one the source called expert, then the latest recorded, then the highest id. For a specimen Ecdysis holds, its current identification stays the record whoever made it. counts_as_expert and source_said_expert are as in determination_judged.';
+COMMENT ON VIEW determination_of_record IS 'The determination each specimen is known by, one row per specimen: first one that counts as an expert''s (determination_judged.counts_as_expert) or that Ecdysis recorded and called expert, then anything but the old Beeline''s volunteer-field name, then the latest recorded, then the highest id. For a specimen Ecdysis holds, its current identification stays the record whoever made it. counts_as_expert and source_said_expert are as in determination_judged.';
 
 -- What experts have said each specimen is, as a story rather than as rows
 -- (beeline-xegx): one row for each stretch of a specimen's expert
@@ -221,7 +215,7 @@ COMMENT ON VIEW determination_of_record IS 'The determination each specimen is k
 -- and Ecdysis's repeat of it are still one. Expert determinations only, which
 -- are those that count as an expert's (determination_judged, schema/109;
 -- beeline-jwjf): a volunteer's own name for their bee is not news to them, and
--- an expert's stays the record whatever a volunteer says after it (schema/110).
+-- an expert's stays the record whatever a volunteer says after it, and a later one that counts supersedes an earlier one (schema/110).
 -- An Ecdysis identification by somebody staff have not marked as competent in
 -- its name is left out, though Ecdysis's current name stays the record.
 --
@@ -417,7 +411,7 @@ COMMENT ON COLUMN expert_identification.first_recorded_at IS 'When Beeline first
 COMMENT ON COLUMN expert_identification.previous_animal_id IS 'The name the stretch before said, if any: what an expert changed it from.';
 COMMENT ON COLUMN expert_identification.previous_determiner_id IS 'Who gave the name the stretch before, if Beeline knows them. Always somebody who counts as an expert for that name or somebody whose source called the identification expert and whom Beeline cannot tell from an expert; a volunteer whose identification Washington''s staff uploaded to Ecdysis is left out of the stretches unless staff marked them as competent in the name.';
 COMMENT ON COLUMN expert_identification.previous_determiner_name IS 'Who gave the name the stretch before, as written there.';
-COMMENT ON COLUMN expert_identification.is_latest IS 'Whether this is the latest expert name the specimen has, the last stretch of those that count as an expert''s (determination_judged). It is the determination of record (schema/110) unless Ecdysis holds the specimen and its current identification is by somebody not marked, in which case the record follows Ecdysis.';
+COMMENT ON COLUMN expert_identification.is_latest IS 'Whether this is the latest expert name the specimen has, the last stretch of those that count as an expert''s (determination_judged). It is the determination of record (schema/110), except where Ecdysis holds the specimen and its current identification is by somebody who does not count for the name, in which case the record follows Ecdysis.';
 COMMENT ON COLUMN expert_identification.is_nomenclatural_adjustment IS 'True when every determination in the stretch is Symbiota''s taxonomy update renaming the record, with no determiner (ecdysis_identification.nomenclatural_adjustment, beeline-uhx1). Nobody identified the bee, so the front page and Your bees leave the stretch out; it stays here because it is the name the specimen has.';
 
 -- schema/156: specimen_stage reads determination_judged.

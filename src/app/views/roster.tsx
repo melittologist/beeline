@@ -608,7 +608,9 @@ function LabelsCard({
  */
 function ExpertCard({ m, expert, action }: { m: Messages; expert: ExpertStanding; action: string }) {
   const p = m.people;
-  const what = (x: { rank: string | null; name: string | null }) => (x.name === null ? p.expertEveryName : `${x.name} (${x.rank})`);
+  // Only a mark with no node covers every name; one whose node has left the tree is said to be so, never "every name".
+  const what = (x: { animalId: number | null; rank: string | null; name: string | null }) =>
+    x.animalId === null ? p.expertEveryName : x.name === null ? p.expertNodeGone : `${x.name} (${x.rank})`;
   const everyNameLive = expert.live.some((x) => x.animalId === null);
   return (
     <Card>
@@ -622,9 +624,8 @@ function ExpertCard({ m, expert, action }: { m: Messages; expert: ExpertStanding
             <li>
               <form method="post" action={`${action}/expert`} class="row">
                 <input type="hidden" name="expert" value="no" />
-                <input type="hidden" name="scope" value={x.name === null ? "all" : "taxon"} />
-                {x.name !== null && <input type="hidden" name="taxon" value={x.name} />}
-                {x.rank !== null && <input type="hidden" name="taxon_rank" value={x.rank} />}
+                <input type="hidden" name="scope" value={x.animalId === null ? "all" : "node"} />
+                {x.animalId !== null && <input type="hidden" name="animal_id" value={String(x.animalId)} />}
                 <span>
                   <strong>{what(x)}</strong> <Meta>{p.expertMarkLine(x.decidedBy, m.format.date(x.decidedAt), x.reason)}</Meta>
                 </span>

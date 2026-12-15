@@ -221,6 +221,13 @@ describe("the Expert determiner card on a person's page", () => {
     );
     expect((await expertStanding(f.db, newcomer)).live.map((x) => x.animalId)).toEqual([null]);
     // A person with no mark: removing one changes nothing.
+    // A mark whose node has left the tree is not read as "every name", and its remove button names it by id.
+    await f.conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by, animal_id) VALUES (${old}, true, 'staffer', 987654)`);
+    const gone = await (await f.app.request(at(old))).text();
+    expect(gone).toContain(p.expertNodeGone);
+    expect(gone).toContain(`name="animal_id" value="987654"`);
+    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "no", scope: "node", animal_id: "987654" })).text()).toContain(p.expertSavedRemoved(p.expertNodeGone));
+    expect((await expertStanding(f.db, old)).live).toEqual([]);
     expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "no", scope: "all" })).text()).toContain(p.expertUnchanged);
     expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "maybe", scope: "all" })).text()).toContain(p.expertBadChoice);
     expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "yes", scope: "taxon" })).text()).toContain(p.expertTaxonMissing);
@@ -253,6 +260,7 @@ async function dropExpertObjects(conn: Awaited<ReturnType<typeof createMemoryDb>
     await conn.run(`DROP VIEW ${view}`);
   }
   await conn.run("DROP TABLE expert_coverage");
+  await conn.run("ALTER TABLE ecdysis_identification DROP COLUMN renames_determination_id");
   await conn.run("DROP TABLE person_expert_event");
 }
 

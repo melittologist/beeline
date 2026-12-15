@@ -6,6 +6,7 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { createKysely } from "../src/db.js";
 import { checkExpertCoverage, rebuildExpertCoverage } from "../src/expert-coverage.js";
 import { applyExpertMarks, decideExpert, expertFor, expertKey } from "../src/expert-determiners.js";
+import { LINK_ADJUSTMENTS_SQL } from "../src/load-ecdysis.js";
 import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
 
 /**
@@ -206,10 +207,13 @@ describe("a determination whose determiner is unknown or unlinked", () => {
 });
 
 describe("a nomenclatural adjustment", () => {
-  const adjust = (t: Awaited<ReturnType<typeof store>>, determinationId: number, occurrence: string, adjustment: boolean) =>
-    t.conn.run(
-      `INSERT INTO ecdysis_identification (record_id, determination_id, occurrence_id, nomenclatural_adjustment) VALUES ('${occurrence}-${determinationId}', ${determinationId}, '${occurrence}', ${adjustment})`,
+  /** Records the identification behind a determination, then links the adjustments as the Ecdysis loader does. */
+  const adjust = async (t: Awaited<ReturnType<typeof store>>, determinationId: number, occurrence: string | null, adjustment: boolean) => {
+    await t.conn.run(
+      `INSERT INTO ecdysis_identification (record_id, determination_id, occurrence_id, nomenclatural_adjustment) VALUES ('${occurrence ?? "none"}-${determinationId}', ${determinationId}, ${occurrence === null ? "NULL" : `'${occurrence}'`}, ${adjustment})`,
     );
+    await t.conn.run(LINK_ADJUSTMENTS_SQL);
+  };
 
   it("counts exactly when the identification it renames counted, and follows it when a mark changes", async () => {
     const t = await store();
@@ -245,6 +249,50 @@ describe("a nomenclatural adjustment", () => {
     const only = await t.determine(s, t.ids.bimaculatus, { expert: true, channel: "ecdysis_import" });
     await adjust(t, only, "occ-3", true);
     expect(await t.counts(only)).toBe(true);
+  });
+});
+
+describe("the link from an adjustment to the identification it renames", () => {
+  const adjust = async (t: Awaited<ReturnType<typeof store>>, determinationId: number, occurrence: string | null, adjustment: boolean) => {
+    await t.conn.run(
+      `INSERT INTO ecdysis_identification (record_id, determination_id, occurrence_id, nomenclatural_adjustment) VALUES ('${occurrence ?? "none"}-${determinationId}', ${determinationId}, ${occurrence === null ? "NULL" : `'${occurrence}'`}, ${adjustment})`,
+    );
+    await t.conn.run(LINK_ADJUSTMENTS_SQL);
+  };
+  const links = (t: Awaited<ReturnType<typeof store>>) => rows(t.conn, "SELECT determination_id, renames_determination_id FROM ecdysis_identification WHERE renames_determination_id IS NOT NULL ORDER BY 1");
+
+  it("goes to the nearest earlier identification of the same occurrence that is not an adjustment", async () => {
+    const t = await store();
+    const s = await t.specimen();
+    const a = await t.determine(s, t.ids.impatiens, { expert: true, channel: "ecdysis_import", at: "2026-01-01 00:00:00" });
+    const b = await t.determine(s, t.ids.bimaculatus, { expert: true, channel: "ecdysis_import", at: "2026-02-01 00:00:00" });
+    const adj = await t.determine(s, t.ids.bombus, { expert: true, channel: "ecdysis_import", at: "2026-03-01 00:00:00" });
+    await adjust(t, a, "occ-1", false);
+    await adjust(t, b, "occ-1", false);
+    await adjust(t, adj, "occ-1", true);
+    expect(await links(t)).toEqual([[adj, b]]);
+  });
+
+  it("is not made to an identification on another channel, of another occurrence, or with no occurrence id on either side", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    const s = await t.specimen();
+    // Marked Ed's names on other channels and occurrences: an adjustment must not take their standing.
+    const other = await t.determine(s, t.ids.impatiens, { by: ed, channel: "legacy_import", at: "2026-01-01 00:00:00" });
+    const elsewhere = await t.determine(s, t.ids.impatiens, { by: ed, expert: true, channel: "ecdysis_import", at: "2026-01-02 00:00:00" });
+    const unnumbered = await t.determine(s, t.ids.impatiens, { by: ed, expert: true, channel: "ecdysis_import", at: "2026-01-03 00:00:00" });
+    const adj = await t.determine(s, t.ids.bombus, { expert: false, channel: "ecdysis_import", at: "2026-02-01 00:00:00" });
+    const adjUnnumbered = await t.determine(s, t.ids.bombus, { expert: false, channel: "ecdysis_import", at: "2026-02-02 00:00:00" });
+    await adjust(t, other, "occ-9", false);
+    await adjust(t, elsewhere, "occ-8", false);
+    await adjust(t, unnumbered, null, false);
+    await adjust(t, adj, "occ-9", true);
+    await adjust(t, adjUnnumbered, null, true);
+    expect(await links(t)).toEqual([]);
+    // With no link an adjustment is judged on what the source said (here, volunteer's), not as Ed.
+    expect(await t.counts(adj)).toBe(false);
+    expect(await t.counts(adjUnnumbered)).toBe(false);
   });
 });
 
@@ -285,6 +333,24 @@ describe("the determination of record", () => {
     // With no mark for Bombus neither counts, and the expert-field name still ranks first, by what the source said.
     await t.mark(ed, t.ids.bombus, false);
     expect(await t.record(s)).toBe(expertField);
+  });
+
+  it("puts the old Beeline's volunteer-field name last even when it was recorded later, and a later name that counts first otherwise", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    // The volunteer field's row recorded after the expert field's only because of the import order.
+    const s = await t.specimen();
+    const expertField = await t.determine(s, t.ids.bimaculatus, { by: ed, expert: true, channel: "legacy_import", at: "2026-01-01 00:00:00" });
+    await t.determine(s, t.ids.impatiens, { by: ed, expert: false, channel: "legacy_import", at: "2026-01-01 00:00:05" });
+    expect(await t.record(s)).toBe(expertField);
+    // An older expert sheet row, then a later in-app row by a marked person: the later one is the record, and is the latest
+    // expert identification too.
+    const s2 = await t.specimen();
+    await t.determine(s2, t.ids.bimaculatus, { by: ed, expert: true, channel: "worksheet_import", at: "2026-01-01 00:00:00" });
+    const later = await t.determine(s2, t.ids.impatiens, { by: ed, expert: false, channel: "in_app", at: "2026-02-01 00:00:00" });
+    expect(await t.record(s2)).toBe(later);
+    expect(await rows(t.conn, `SELECT animal_id FROM expert_identification WHERE specimen_id = ${s2} AND is_latest`)).toEqual([[t.ids.impatiens]]);
   });
 
   it("is a volunteer's own name, newest first, where nothing counts as an expert's", async () => {

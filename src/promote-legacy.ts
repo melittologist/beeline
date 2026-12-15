@@ -1,4 +1,5 @@
 import { DuckDBConnection } from "@duckdb/node-api";
+import { rebuildExpertCoverage } from "./expert-coverage.js";
 import { openDuckDb } from "./db.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -174,6 +175,8 @@ export async function promoteLegacy(
   );
   const seedSql = await readFile(`${INGEST_DIR}seed-animals.sql`, "utf8");
   await conn.run(seedSql.replaceAll("{{TAXONOMY_CSV}}", taxonomyCsv.replaceAll("'", "''")));
+  // The seed writes animal, so the nodes each mark covers are worked out again (beeline-jwjf).
+  await rebuildExpertCoverage(conn);
   // The taxonomists' decisions, after the seed so their nodes are there to be
   // decided about, and before the match so a homonym resolution is honoured
   // by it. applyTaxonCuration ends by matching, against whatever thesaurus

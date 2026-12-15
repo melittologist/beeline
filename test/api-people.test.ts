@@ -364,6 +364,29 @@ describe("POST /api/v1/people/:id/expert and GET /api/v1/experts", () => {
     expect(await marks(w)).toHaveLength(1);
   });
 
+  it("applies several changes in one transaction: narrowing every name to some families, and refusing all when one is refused", async () => {
+    const w = await world();
+    await w.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('family', 'Apidae'), ('family', 'Halictidae'), ('subfamily', 'Apinae')`);
+    await w.sendExpert(w.keys.staff, w.people.ada, { expert: true });
+    const bad = await w.sendExpert(w.keys.staff, w.people.ada, {
+      marks: [{ expert: false }, { expert: true, taxon: "Apidae", taxon_rank: "family" }, { expert: true, taxon: "Apinae", taxon_rank: "subfamily" }],
+    });
+    expect(bad.status).toBe(400);
+    expect(((await (await w.listExperts(w.keys.staff)).json()) as { experts: Array<{ taxon: unknown }> }).experts.map((e) => e.taxon)).toEqual([null]);
+    const res = await w.sendExpert(w.keys.staff, w.people.ada, {
+      marks: [{ expert: false }, { expert: true, taxon: "Apidae", taxon_rank: "family" }, { expert: true, taxon: "Halictidae", taxon_rank: "family" }],
+      reason: "Narrowed to the families they identify",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ outcome: "saved", expert: true, taxon: null, marks: [{ expert: false, taxon: null }, { expert: true, taxon: { name: "Apidae" } }, { expert: true, taxon: { name: "Halictidae" } }] });
+    expect(((await (await w.listExperts(w.keys.staff)).json()) as { experts: Array<{ taxon: { name: string } | null }> }).experts.map((e) => e.taxon?.name)).toEqual(["Apidae", "Halictidae"]);
+    expect(await rows(w.conn, "SELECT count(*) FROM expert_coverage")).toEqual([[2n]]);
+    // marks replaces the single form; sending both, an empty list or a non-object entry is a 400.
+    for (const body of [{ expert: true, marks: [{ expert: true }] }, { marks: [] }, { marks: ["x"] }, { marks: [{ taxon: "Apidae", taxon_rank: "family" }] }]) {
+      expect((await w.sendExpert(w.keys.staff, w.people.ada, body as never)).status).toBe(400);
+    }
+  });
+
   it("marks a person for one taxon, lists the mark with its taxon, narrows it, and refuses a rank that can be refiled", async () => {
     const w = await world();
     await w.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('family', 'Apidae'), ('genus', 'Bombus'), ('subfamily', 'Apinae')`);

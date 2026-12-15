@@ -5,9 +5,11 @@
 --      holds, Ecdysis's current name stays the record even when its determiner is not marked as competent in it
 --      (Peter, 2026-12-01, the rule in src/load-ecdysis.ts). The marks decide which identification is shown as the
 --      expert's, not which name is the record;
---   2. the source called it expert, so that where the old Beeline recorded an expert field and a volunteer field together
---      the expert field's name wins, and does not depend on which row has the higher id;
---   3. the latest recorded_at, so a late import of an old determination still supersedes, matching append-only intent;
+--   2. not the old Beeline's volunteer-field name: where the old Beeline recorded an expert field and a volunteer field
+--      together, the expert field's name wins (Peter). Their recorded_at cannot decide it, since 730 settled specimens
+--      on production have the volunteer-field row recorded later only because of the order they were imported in;
+--   3. the latest recorded_at, so a later determination that counts supersedes an earlier one, and a late import of an
+--      old determination still supersedes, matching append-only intent;
 --   4. the higher entity_id.
 -- Ecdysis's superseded identifications are recorded at the moment Ecdysis entered them, in the past (schema/040), so
 -- among its identifications the current one is the latest and wins step 3.
@@ -20,9 +22,9 @@ FROM (
          row_number() OVER (
            PARTITION BY specimen_id
            ORDER BY (counts_as_expert OR (channel = 'ecdysis_import' AND source_said_expert)) DESC,
-                    source_said_expert DESC, recorded_at DESC, entity_id DESC
+                    (channel = 'legacy_import' AND NOT source_said_expert) ASC, recorded_at DESC, entity_id DESC
          ) AS rn
   FROM determination_judged j
 ) ranked
 WHERE rn = 1;
-COMMENT ON VIEW determination_of_record IS 'The determination each specimen is known by, one row per specimen: first one that counts as an expert''s (determination_judged.counts_as_expert) or that Ecdysis recorded and called expert, then one the source called expert, then the latest recorded, then the highest id. For a specimen Ecdysis holds, its current identification stays the record whoever made it. counts_as_expert and source_said_expert are as in determination_judged.';
+COMMENT ON VIEW determination_of_record IS 'The determination each specimen is known by, one row per specimen: first one that counts as an expert''s (determination_judged.counts_as_expert) or that Ecdysis recorded and called expert, then anything but the old Beeline''s volunteer-field name, then the latest recorded, then the highest id. For a specimen Ecdysis holds, its current identification stays the record whoever made it. counts_as_expert and source_said_expert are as in determination_judged.';

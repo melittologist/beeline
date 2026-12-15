@@ -2357,7 +2357,7 @@ export async function nameLocalityChoices(db: Kysely<Database>, rows: Array<Pick
 
 /**
  * Each specimen's newest volunteer determination and newest expert determination (`counts_as_expert` false and true,
- * determination_judged, schema/109), newest by `recorded_at` and then by `entity_id`, the order schema/110 ranks the name of record in. Read by the
+ * determination_judged, schema/109), newest by `recorded_at` and then by `entity_id`, which is not always the name of record (schema/110 puts the old Beeline's volunteer-field name last, and keeps Ecdysis's current name). Read by the
  * page's specimen ids and not as columns of the listing's statements, which the download, the API and the upload
  * also run (beeline-wpqm.7). The determiner is named as the Determination column always named it: the person's
  * display name, else the name as written. A specimen with neither has no entry.
@@ -2435,6 +2435,7 @@ export function genusAgreement(): RawBuilder<unknown> {
       SELECT v.specimen_id, arg_max(struct_pack(animal_id := v.animal_id), struct_pack(r := v.recorded_at, i := v.entity_id)) AS name
       FROM determination_judged v JOIN newest n ON n.specimen_id = v.specimen_id
       WHERE NOT v.counts_as_expert AND NOT (v.channel = 'in_app' AND v.recorded_at > n.first_at)
+        AND v.entity_id NOT IN (SELECT i.determination_id FROM ecdysis_identification i WHERE i.nomenclatural_adjustment)
       GROUP BY v.specimen_id
     )
     SELECT n.specimen_id,

@@ -376,13 +376,14 @@ const ENDPOINTS: Endpoint[] = [
       "Mark a person as an expert determiner for a taxon, or for every name, or take that mark away, as the card on their page does. A mark for a taxon covers that taxon and every taxon filed under it; the taxon is named by its rank and exact scientific name, as the listings'' taxon filter does, and may be a species or a genus, family or any higher rank, not a subfamily, tribe, subtribe or subgenus. Without a taxon the mark covers every name, and `expert: false` without one takes that mark away, leaving any mark for a taxon. A determination counts as an expert''s when its determiner has a mark that covers the name it gives. The id is the person's id or their iNaturalist login. Saying what is already so records nothing.",
     needs: "staff key",
     body: {
-      expert: "true to mark the person, false to take the mark away",
+      expert: "true to mark the person, false to take the mark away; required unless marks is sent",
+      marks: "optional list of up to 50 changes, each { expert, taxon?, taxon_rank? }, applied together in one transaction, so that narrowing a mark (take away the one for every name, add several for taxa) is never seen half done; send it instead of expert, taxon and taxon_rank, and any one change that is refused refuses them all",
       taxon: "optional scientific name of the taxon the mark covers, sent with taxon_rank; leave both out for every name",
       taxon_rank: "optional rank of that taxon, such as genus; sent with taxon",
       reason: "string of at most 200 characters, optional",
       reference: REFERENCE,
     },
-    answers: "{ person_id, display_name, outcome, expert, taxon } where outcome is saved or unchanged and taxon is { rank, name } or null for every name",
+    answers: "{ person_id, display_name, outcome, expert, taxon } where outcome is saved or unchanged and taxon is { rank, name } or null for every name; where marks was sent, expert says whether the person has any mark now, taxon is null and marks repeats the changes",
   },
   {
     method: "GET",

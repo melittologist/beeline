@@ -257,7 +257,10 @@ describe("loading an expert's sheet", () => {
   test("a later sheet dates the determinations that already stand, and keeps a date already there", async () => {
     // The first sheet, undated, as Idaho's of 9 November was.
     await received([row("26000001"), row("26000002")]);
-    expect((await load()).recorded).toBe(2);
+    const first = await load();
+    expect(first.recorded).toBe(2);
+    // The sheet says expert, but nobody has marked its determiner, so the rows do not count and the load says whom.
+    expect(first.notCounted).toEqual(["Skyler Burrows"]);
     // The sheet's expert is marked, as staff mark taxonomists, so what the sheet recorded counts as an expert's.
     await markStoredExperts(conn);
     // One specimen's determination of record came with a date of its own.

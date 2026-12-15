@@ -114,6 +114,11 @@ export interface DeterminationSheetResult {
   heldBySeason: { active: number; settled: number; noSpecimen: number };
   adopted: AdoptedName[];
   createdPeople: string[];
+  /**
+   * People the sheet's recorded rows name whom staff have not marked for the names the rows give. The rows are stored as
+   * the sheet said (an expert's), but do not count as an expert's until staff mark the person (beeline-jwjf).
+   */
+  notCounted: string[];
   byDeterminer: Array<{ identifiedBy: string | null; person: string | null; rows: number; recorded: number; held: number }>;
   heldPath: string;
 }
@@ -312,7 +317,8 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
                    WHERE a.alias = o.identified_by) AS determiner_id
       FROM ds_outcome o`);
 
-    // Recorded before, from this file; or already what the specimen says.
+    // Recorded before, from this file; or already what the specimen says. The second is idempotence, so it reads what
+    // the source said (source_said_expert): a sheet row by a person nobody has marked is still recognised as recorded.
     await conn.run(`
       UPDATE ds_candidate c SET outcome = 'already_loaded'
       WHERE c.outcome IS NULL AND EXISTS (
@@ -323,7 +329,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       UPDATE ds_candidate c SET outcome = 'already_recorded'
       WHERE c.outcome IS NULL AND EXISTS (
         SELECT 1 FROM determination_of_record d
-        WHERE d.specimen_id = c.specimen_id AND d.counts_as_expert AND d.animal_id = c.animal_id AND d.qualifier IS NULL
+        WHERE d.specimen_id = c.specimen_id AND d.source_said_expert AND d.animal_id = c.animal_id AND d.qualifier IS NULL
           AND (c.sex IS NULL OR d.sex IS NOT DISTINCT FROM c.sex)
           AND (d.determiner_id IS NOT DISTINCT FROM c.determiner_id))`);
     await conn.run(`UPDATE ds_candidate SET outcome = 'recorded' WHERE outcome IS NULL`);
@@ -431,6 +437,18 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       held: Number(h),
     }));
 
+    const notCounted = (
+      await all(
+        conn,
+        `SELECT DISTINCT p.display_name
+         FROM ds_candidate c JOIN person p ON p.entity_id = c.determiner_id
+         WHERE c.outcome = 'recorded'
+           AND NOT EXISTS (SELECT 1 FROM expert_determiner m WHERE m.person_id = c.determiner_id AND m.animal_id IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM expert_coverage v WHERE v.person_id = c.determiner_id AND v.animal_id = c.animal_id)
+         ORDER BY 1`,
+      )
+    ).map((r) => String(r[0]));
+
     const result: DeterminationSheetResult = {
       file: received.name,
       driveId: received.id,
@@ -450,6 +468,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       },
       adopted,
       createdPeople: toCreate,
+      notCounted,
       byDeterminer,
       heldPath,
     };
@@ -492,6 +511,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     });
     await conn.run("CHECKPOINT");
     console.log(JSON.stringify(result, null, 2));
+    if (result.notCounted.length > 0) console.log(`Recorded as expert by the sheet but not counted: ${result.notCounted.join(", ")}. Mark them on their pages (or POST /api/v1/people/<id>/expert) for the names they identify.`);
   } finally {
     conn.closeSync();
   }

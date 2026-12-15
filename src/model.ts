@@ -1531,6 +1531,8 @@ export interface EcdysisIdentificationTable {
   nomenclatural_adjustment: ColumnType<boolean | null, boolean | undefined, boolean | null>;
   occurrence_modified: ColumnType<Date | null, Date | string | null, Date | string | null>;
   date_identified: string | null;
+  /** The determination a nomenclatural adjustment renames, where the loader found one (schema/040, beeline-jwjf). */
+  renames_determination_id: ColumnType<number | null, number | null | undefined, number | null>;
 }
 
 /** A determination deleted as the same Ecdysis identification recorded twice, kept in full (schema/040, beeline-f4qy). */

@@ -32,7 +32,17 @@ export type SetMailingResult =
   | { ok: false; refusal: "invalid"; problem: string };
 
 export type SetExpertResult =
-  | { ok: true; outcome: "saved" | "unchanged"; person_id: number; display_name: string; expert: boolean; taxon: { rank: string; name: string } | null }
+  | {
+      ok: true;
+      outcome: "saved" | "unchanged";
+      person_id: number;
+      display_name: string;
+      /** The one change's own word where one was sent; else whether the person has any live mark afterwards. */
+      expert: boolean;
+      taxon: { rank: string; name: string } | null;
+      /** Every change sent, as sent, where `marks` was. */
+      marks: Array<{ expert: boolean; taxon: { rank: string; name: string } | null }> | null;
+    }
   | { ok: false; refusal: "not_found" }
   | { ok: false; refusal: "invalid"; problem: string };
 
@@ -44,9 +54,10 @@ export interface PeopleDeps {
    */
   setExpert(input: {
     handle: string;
-    expert: boolean;
-    /** The taxon the mark covers by its rank and name, or null for every name. */
-    taxon: { rank: string; name: string } | null;
+    /** One or more changes, applied in one transaction: a taxon by its rank and name, or null for every name. */
+    changes: Array<{ expert: boolean; taxon: { rank: string; name: string } | null }>;
+    /** True where the request sent `marks`, so the answer lists them. */
+    listed: boolean;
     reason: string;
     reference: string | null;
     author: string;
@@ -86,6 +97,9 @@ export interface PeopleDeps {
   setMembership(input: { handle: string; belongsTo: BelongsTo; author: string; reason: string }): Promise<SetMembershipResult>;
 }
 
+/** The most changes one request may carry. */
+const MAX_MARKS = 50;
+
 export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | undefined): void {
   // Marks of expert determiners (beeline-kgyd.17). Staff only, as the card on the person's page is.
   api.post("/people/:id/expert", smallBody, async (c) => {
@@ -97,17 +111,33 @@ export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | und
       c.set("outcome", "unavailable");
       return apiError(c, 503, "unavailable", "This Beeline cannot record decisions about people.");
     }
-    let expert: boolean;
     let reason: string;
     let reference: string | undefined;
-    let taxon: { rank: string; name: string } | null = null;
-    try {
-      const body = check(parseObject(await c.req.text()), { expert: "boolean", taxon: "string", taxon_rank: "string", reason: "string", reference: "string" }, ["expert"]);
-      expert = body.expert as boolean;
+    let changes: Array<{ expert: boolean; taxon: { rank: string; name: string } | null }> = [];
+    let listed = false;
+    // One change at a time (`expert`, and `taxon` with `taxon_rank`), or several at once in `marks`, applied together.
+    const change = (body: Record<string, unknown>) => {
       const name = typeof body.taxon === "string" ? body.taxon.trim() : "";
       const rank = typeof body.taxon_rank === "string" ? body.taxon_rank.trim() : "";
       if ((name === "") !== (rank === "")) throw new BadBody('"taxon" and "taxon_rank" go together: send both, or neither for every name.');
-      if (name !== "") taxon = { rank, name };
+      return { expert: body.expert as boolean, taxon: name === "" ? null : { rank, name } };
+    };
+    try {
+      const all = parseObject(await c.req.text());
+      const { marks, ...rest } = all as Record<string, unknown>;
+      const body = check(rest as never, { expert: "boolean", taxon: "string", taxon_rank: "string", reason: "string", reference: "string" }, marks === undefined ? ["expert"] : []);
+      if (marks === undefined) changes = [change(body)];
+      else {
+        listed = true;
+        if (body.expert !== undefined || body.taxon !== undefined || body.taxon_rank !== undefined) {
+          throw new BadBody('"marks" replaces "expert", "taxon" and "taxon_rank": send the changes in "marks" or the one change on its own.');
+        }
+        if (!Array.isArray(marks) || marks.length === 0 || marks.length > MAX_MARKS) throw new BadBody(`"marks" must be a list of one to ${MAX_MARKS} changes.`);
+        changes = marks.map((entry) => {
+          if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw new BadBody('Each entry of "marks" is an object with "expert" and, for one taxon, "taxon" and "taxon_rank".');
+          return change(check(entry as never, { expert: "boolean", taxon: "string", taxon_rank: "string" }, ["expert"]));
+        });
+      }
       reason = typeof body.reason === "string" ? body.reason.trim() : "";
       if (reason.length > EXPERT_REASON_MAX) throw new BadBody(`"reason" may be at most ${EXPERT_REASON_MAX} characters.`);
       reference = referenceOf(body);
@@ -120,7 +150,7 @@ export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | und
     }
     let result: SetExpertResult;
     try {
-      result = await people.setExpert({ handle: c.req.param("id"), expert, taxon, reason, reference: reference ?? null, author: c.get("key").login });
+      result = await people.setExpert({ handle: c.req.param("id"), changes, listed, reason, reference: reference ?? null, author: c.get("key").login });
     } catch (err) {
       if (isWriteConflict(err)) {
         c.set("outcome", "busy");
@@ -137,7 +167,7 @@ export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | und
       return apiError(c, 404, "not found", "No such person.");
     }
     c.set("outcome", result.outcome);
-    return c.json({ person_id: result.person_id, display_name: result.display_name, outcome: result.outcome, expert: result.expert, taxon: result.taxon });
+    return c.json({ person_id: result.person_id, display_name: result.display_name, outcome: result.outcome, expert: result.expert, taxon: result.taxon, ...(result.marks === null ? {} : { marks: result.marks }) });
   });
 
   // The live marks now: a few dozen at most.
