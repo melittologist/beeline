@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
+import { expertsAmong } from "../expert-determiners.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
 /**
@@ -75,7 +76,7 @@ export interface DeterminationLine {
   caste: string | null;
   determinerId: number | null;
   determinerName: string | null;
-  /** Expert if and only if the determiner already has an expert determination in the store (Peter, 2026-12-14); never read from the file. */
+  /** Expert if and only if the determiner is an expert determiner (schema/181; Peter, 2026-12-14); never read from the file. */
   isExpert: boolean;
   determinedOn: string | null;
   precision: "month" | "year" | null;
@@ -201,25 +202,14 @@ async function nodesNamed(db: Kysely<Database>, names: readonly string[]): Promi
   return out;
 }
 
-/** The people, among these, who already have a determination marked expert. */
-async function expertsAmong(db: Kysely<Database>, ids: readonly number[]): Promise<Set<number>> {
-  const out = new Set<number>();
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const r = await sql<{ id: number }>`
-      SELECT DISTINCT determiner_id AS id FROM determination WHERE is_expert AND determiner_id IN (${sql.join(ids.slice(i, i + CHUNK))})`.execute(db);
-    for (const d of r.rows) out.add(Number(d.id));
-  }
-  return out;
-}
-
 /** The same determiner: the same person, or, where neither is one, the same name as written. */
 const sameDeterminer = (a: { determinerId: number | null; determinerName: string | null }, b: { determinerId: number | null; determinerName: string | null }) =>
   a.determinerId === b.determinerId && (a.determinerId !== null || (a.determinerName ?? null) === (b.determinerName ?? null));
 
-/** Whether a determination already says what a line would record. */
+/** Whether a determination already says what a line would record. The expert flag is not compared: a row that matches in everything else is already recorded, whoever is marked an expert since (Peter, 2026-12-14). */
 const saysAlready = (e: Standing, l: DeterminationLine) =>
   e.animalId === l.animalId && e.qualifier === l.qualifier && e.sex === l.sex && e.caste === l.caste && sameDeterminer(e, l) &&
-  e.isExpert === l.isExpert && e.determinedOn === l.determinedOn && e.precision === l.precision;
+  e.determinedOn === l.determinedOn && e.precision === l.precision;
 
 export async function determinationPlan(db: Kysely<Database>, compared: UploadPlan): Promise<DeterminationPlan> {
   const mine = compared.differences.filter((d) => d.unit === "determination");
@@ -383,7 +373,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   }
   await namesOf([...new Set(wanted)]);
   for (const l of lines) l.name = nodeNames.get(l.animalId) ?? l.verbatim;
-  // Expert, if and only if the determiner already has an expert determination (Peter, 2026-12-14).
+  // Expert, if and only if the determiner is an expert determiner (src/expert-determiners.ts; Peter, 2026-12-14).
   const experts = await expertsAmong(db, [...new Set(lines.flatMap((l) => (l.determinerId === null ? [] : [l.determinerId])))]);
   for (const l of lines) l.isExpert = l.determinerId !== null && experts.has(l.determinerId);
 
@@ -445,9 +435,12 @@ export const provenanceId = (uploadId: number) => `upload:${uploadId}`;
 /**
  * Records each line as a new determination and its provenance, in the caller's transaction. Returns false, writing
  * nothing, when a specimen's determination of record is not the one the plan was worked out against: something was
- * recorded on it since the page was shown, or when a specimen already has a determination saying what a line would record.
+ * recorded on it since the page was shown, when a specimen already has a determination saying what a line would record,
+ * or when a determiner's expert status is no longer what the plan used (staff marked or unmarked them since).
  */
 export async function recordDeterminations(trx: Transaction<Database>, lines: readonly DeterminationLine[], rec: Recording): Promise<boolean> {
+  const experts = await expertsAmong(trx as unknown as Kysely<Database>, [...new Set(lines.flatMap((l) => (l.determinerId === null ? [] : [l.determinerId])))]);
+  if (lines.some((l) => (l.determinerId !== null && experts.has(l.determinerId)) !== l.isExpert)) return false;
   const now = await recordOf(trx, lines.map((l) => l.specimenId));
   if (lines.some((l) => (now.get(l.specimenId) ?? null) !== l.standingId)) return false;
   // Another upload may have recorded the same thing without changing the record (a non-expert row under an expert one).
