@@ -40,8 +40,8 @@ const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
   return turn;
 };
 
-const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`;
-const CHUNK = 500;
+/** The file's field numbers, for the one pass. */
+const NUMBERS_TABLE = "legacy_upload_numbers";
 /** The sample history's own table, never the nightly export's, which may be using the same connection. */
 const UPLOAD_HISTORY_TABLE = "legacy_upload_history";
 
@@ -63,22 +63,31 @@ export function legacyRowsByFieldNumber(conn: DuckDBConnection, fieldNumbers: re
     } catch {
       parts = null;
     }
-    for (let i = 0; i < wanted.length; i += CHUNK) {
-      const among = `SELECT entity_id FROM specimen WHERE field_number IN (${wanted.slice(i, i + CHUNK).map(quoted).join(", ")})`;
-      const samples = new Set((await read(`SELECT DISTINCT sample_id FROM specimen WHERE entity_id IN (${among})`)).map((r) => Number(r.sample_id)));
-      if (samples.size === 0) continue;
-      try {
-        await loadSampleHistory(conn, parts, { table: UPLOAD_HISTORY_TABLE, samples });
-        const { rows } = legacyExportSql(staging, rowSource, among, UPLOAD_HISTORY_TABLE);
-        for (const r of await read(rows)) {
-          const values = new Map<string, string>();
-          for (const [column, value] of Object.entries(r)) if (column !== "sort_tiebreak") values.set(column, value === null || value === undefined ? "" : String(value).trim());
-          const number = values.get("fieldNumber") ?? "";
-          (out.get(number) ?? out.set(number, []).get(number)!).push({ specimenId: Number(r.sort_tiebreak), values });
-        }
-      } finally {
-        await conn.run(`DROP TABLE IF EXISTS temp.${UPLOAD_HISTORY_TABLE}`);
+    // One pass over the whole file: its field numbers go into a temporary table, which the export's query is restricted by
+    // with a join, and the sample history is loaded once for all of the file's samples.
+    await conn.run(`DROP TABLE IF EXISTS temp.${NUMBERS_TABLE}`);
+    await conn.run(`CREATE TEMP TABLE ${NUMBERS_TABLE} (field_number VARCHAR)`);
+    try {
+      const appender = await conn.createAppender(NUMBERS_TABLE, "main", "temp");
+      for (const n of wanted) {
+        appender.appendVarchar(n);
+        appender.endRow();
       }
+      appender.closeSync();
+      const among = `SELECT sp.entity_id FROM specimen sp JOIN ${NUMBERS_TABLE} n ON n.field_number = sp.field_number`;
+      const samples = new Set((await read(`SELECT DISTINCT sample_id FROM specimen WHERE entity_id IN (${among})`)).map((r) => Number(r.sample_id)));
+      if (samples.size === 0) return out;
+      await loadSampleHistory(conn, parts, { table: UPLOAD_HISTORY_TABLE, samples });
+      const { rows } = legacyExportSql(staging, rowSource, among, UPLOAD_HISTORY_TABLE);
+      for (const r of await read(rows)) {
+        const values = new Map<string, string>();
+        for (const [column, value] of Object.entries(r)) if (column !== "sort_tiebreak") values.set(column, value === null || value === undefined ? "" : String(value).trim());
+        const number = values.get("fieldNumber") ?? "";
+        (out.get(number) ?? out.set(number, []).get(number)!).push({ specimenId: Number(r.sort_tiebreak), values });
+      }
+    } finally {
+      await conn.run(`DROP TABLE IF EXISTS temp.${UPLOAD_HISTORY_TABLE}`);
+      await conn.run(`DROP TABLE IF EXISTS temp.${NUMBERS_TABLE}`);
     }
     return out;
   });
