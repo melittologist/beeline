@@ -2896,7 +2896,7 @@ export const en = {
       headingText: "What to know",
       purposeTopic: "What this file is for",
       purpose:
-        "This file is for editing specimens: giving them their names, and recording what became of them. Fill in the white columns. When you upload it on the Edited downloads page, Beeline counts what differs from what it has and gives the file back with a note on each row. When you apply the file, each row whose name, qualifier, sex, caste, identifier or date identified differs is recorded as a new determination, and the earlier ones are left as they are. Nothing else in it changes a record yet. The grey columns are there to help you recognise each bee.",
+        "This file is for editing specimens: giving them their names, and recording what became of them. Fill in the white columns. When you upload it with the Upload button on Specimens, Beeline counts what differs from what it has and gives the file back with a note on each row. When you apply the file, each row whose name, qualifier, sex, caste, identifier or date identified differs is recorded as a new determination, and the earlier ones are left as they are. Nothing else in it changes a record yet. The grey columns are there to help you recognise each bee.",
       columnsTopic: "White and grey columns",
       columns:
         "Beeline reads the white columns when the file is uploaded, and their headings are in bold. The grey columns are for reference: Beeline ignores what is in them, and tells you if you changed one, apart from fieldNumber and the two named below. Leave fieldNumber as it is: Beeline checks it against the specimen the row is for, and sets the whole row aside if the two disagree. Nothing is locked, so you can still sort and filter on any column. Every cell is kept as text, so Excel leaves it as it is: keep the cells you edit as text, and type a date as YYYY-MM-DD.",
@@ -2925,7 +2925,7 @@ export const en = {
           "This file is for naming your own bees. The white columns, scientificName, sex and caste, are your own identification of each bee: what you have on Identify specimens now, or else the last identification you made, or else nothing. Nobody else's identification is ever in them. Fill them in or correct them. The grey columns are there to help you recognise each bee.",
         draftsTopic: "What happens when you upload it",
         drafts:
-          "Upload the file on the Edited downloads page, which you reach from Specimens. Beeline says how many of your identifications it can save, and saves them when you choose. They then appear on Identify specimens, just as if you had typed them there, and can be undone there until 1am Pacific. If some can't be saved, download your file with notes: a column added at the end, headed Beeline's note, says why on each row. Only the bees Identify specimens lets you name are saved.",
+          "Upload the file with the Upload button on Specimens. Beeline says how many of your identifications it can save, and saves them when you choose. They then appear on Identify specimens, just as if you had typed them there, and can be undone there until 1am Pacific. If some can't be saved, download your file with notes: a column added at the end, headed Beeline's note, says why on each row. Only the bees Identify specimens lets you name are saved.",
         scientificName:
           "A scientific name from the names tab. A name that is not there is not saved: give it on Identify specimens instead, where you can also choose a name from Ecdysis.",
         caste:
@@ -2942,7 +2942,7 @@ export const en = {
     samples: {
       purposeTopic: "What this file is for",
       purpose:
-        "This file is for editing samples, one row for each sample: when and how it was collected, who collected it, how many specimens it has, and where. Fill in the white columns. When you upload it on the Edited downloads page, Beeline counts what differs from what it has, which rows would become new trap samples and which it cannot use, and gives the file back with a note on each row. It does not change any record from this file yet. The grey columns are not for editing.",
+        "This file is for editing samples, one row for each sample: when and how it was collected, who collected it, how many specimens it has, and where. Fill in the white columns. When you upload it with the Upload button on Samples, Beeline counts what differs from what it has, which rows would become new trap samples and which it cannot use, and gives the file back with a note on each row. Nothing changes until the person who uploaded the file applies it. The grey columns are not for editing.",
       columns:
         "Beeline reads the white columns when the file is uploaded, and their headings are in bold. Nothing is locked, so you can still sort and filter on any column. Each sample is judged as a whole in its groups of cells: the date with the method, the area (country, state and county), the place, the coordinates, the collectors, the trap count and the specimen count. If one cell of a group can't be used, none of that group is used.",
       leaveTopic: "sampleId and sampleVersion",
@@ -2984,24 +2984,78 @@ export const en = {
    */
   uploads: {
     title: "Edited downloads",
-    heading: "Compare an edited download",
-    intro:
-      "Upload an Excel file for editing specimens that you downloaded from Specimens, or one for editing samples that you downloaded from Samples, and edited. Beeline counts what differs from what it has, and gives the file back with a note on each row. From a samples file, staff can apply the new rows as trap samples, and can tick the kinds of change to make to existing samples. From a specimens file, staff can record the changed determinations, each as a new determination. Everything else in the files is only shown, not applied.",
+    headingSpecimens: "Upload edited specimens",
+    ledeSpecimens: "Upload the Excel file for editing specimens that you downloaded from Specimens and edited.",
+    headingSamples: "Upload edited samples",
+    ledeSamples: "Upload the Excel file for editing samples that you downloaded from Samples and edited.",
     headingVolunteer: "Upload your identifications",
     introVolunteer:
       "Upload the Excel file you downloaded from Specimens and edited. Beeline says how many of your identifications it can save, and saves them when you choose. If some can't be saved, you can download your file with a note on each row saying why.",
     linkFromSpecimens: "Upload an edited Excel file",
+    /** What applying a file changes and what it never changes, in the words of the preview page's kinds (page.changeKinds). */
+    what: {
+      heading: "What applying the file changes",
+      neverHeading: "What it never changes",
+      /** One line for each white column, or group of them, of the samples file, in the file's column order. */
+      samples: [
+        { kind: "collectors", columns: "recordedBy", text: "Replaces the collectors with the names given, in that order. Each name must be someone Beeline knows." },
+        { kind: "method_dates", columns: "eventDate, samplingProtocol", text: "Sets the collecting day or days and the method." },
+        { kind: "trap_count", columns: "trapCount", text: "Sets the number of traps." },
+        { kind: "specimen_count", columns: "specimenCount", text: "Sets how many specimens the sample has. A higher number can make new labels ready to print." },
+        {
+          kind: "coordinates",
+          columns: "decimalLatitude, decimalLongitude, coordinateUncertaintyInMeters",
+          text: "Sets the point. It is not ticked at first, because a point set here replaces iNaturalist's for good.",
+        },
+        { kind: "area", columns: "countryCode, stateProvince, county", text: "Sets the country, state and county. They follow the point when the point changes." },
+        { kind: "place", columns: "locality", text: "Sets the locality. Blank, it follows iNaturalist's again." },
+      ] as ReadonlyArray<{ kind: string; columns: string; text: string }>,
+      samplesChoose: "Beeline shows what differs from what it has, and you tick which kinds of change to apply.",
+      samplesNever: [
+        "fieldNumber and sampleId. They find the row, so they are never changed.",
+        "The host plant, and which observation a sample is linked to. They are not in the file.",
+      ],
+      samplesNew: "A row with a blank sampleId becomes a new trap sample when you apply the file.",
+      specimens: [
+        {
+          columns: "scientificName, identificationQualifier, sex, caste, identifiedBy, dateIdentified",
+          text: "Each row whose determination differs is recorded as a new determination. The earlier ones stay as they are.",
+        },
+        { columns: "disposition, occurrenceRemarks", text: "Shown on the next page, and not changed." },
+      ] as ReadonlyArray<{ columns: string; text: string }>,
+      specimensNever: [
+        "The grey columns.",
+        "A sample's dates, method, place and coordinates. Edit those in the samples file.",
+      ],
+      samplesFileLink: "Upload edited samples",
+      volunteer: [
+        {
+          columns: "scientificName, sex, caste",
+          text: "Your own identification of each bee. Beeline saves the ones it can to Identify specimens when you choose, and you can undo them there until 1am Pacific.",
+        },
+      ] as ReadonlyArray<{ columns: string; text: string }>,
+      volunteerNever: ["The grey columns, which are there to help you recognise each bee."],
+    },
     form: {
       heading: "Upload a file",
       fileLabel: "Excel file",
       fileHint:
-        "The Excel file for editing specimens from Specimens, or for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns (sampleId and sampleVersion in the samples file) as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD.",
+        "The Excel file for editing specimens from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD.",
+      fileHintSamples:
+        "The Excel file for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its sampleId and sampleVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD.",
       fileHintVolunteer:
         "The Excel file from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them.",
       referenceLabel: "Request behind the file (optional)",
       referenceHint:
         "Where the request came from, so a change can be traced to who asked for it: an email's message id or a link to an issue, such as https://github.com/example/example/issues/1. Never an address or a name.",
       button: "Upload",
+    },
+    /** A file posted on the page of the other kind: said once, with a link to the page it belongs on. */
+    wrongPage: {
+      samplesFile: "That is the Excel file for editing samples, so Beeline did not read it here.",
+      specimensFile: "That is the Excel file for editing specimens, so Beeline did not read it here.",
+      toSamples: "Upload it on the samples upload page.",
+      toSpecimens: "Upload it on the specimens upload page.",
     },
     earlier: "Earlier uploads",
     none: "You have not uploaded a file yet.",
@@ -3037,7 +3091,7 @@ export const en = {
         "This is the file program staff download: its names are the ones Beeline keeps for each bee, an expert's among them, not yours, so Beeline did not read it. Download the Excel file from Specimens again and edit that one: it has your own identifications in it.",
     } as Record<string, string>,
     /** The description of the copy kept in the Drive folder of received files, which anyone browsing the folder reads. */
-    keptDescription: (id: number, login: string) => `Uploaded to Beeline by ${login} as upload ${id}, on the Edited downloads page.`,
+    keptDescription: (id: number, login: string) => `Uploaded to Beeline by ${login} as upload ${id}, on the Upload page.`,
     refusedRepeatedColumn: (column: string) =>
       `The column ${column} is in this file more than once, so Beeline cannot tell which one to read. Delete the extra one and upload the file again.`,
     refusedNoSuchSheet: (tabs: string) =>

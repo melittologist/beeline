@@ -28,7 +28,7 @@ const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const upload = (f: UploadFixture, file: Uint8Array, cookie?: string) => {
   const body = new FormData();
   body.set("file", new File([file as BlobPart], "my bees.xlsx", { type: XLSX_TYPE }));
-  return f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN, ...(cookie === undefined ? {} : { cookie }) }, body });
+  return f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN, ...(cookie === undefined ? {} : { cookie }) }, body });
 };
 
 /** The volunteer's own download, as they would ask for it. */
@@ -166,7 +166,7 @@ describe("a volunteer's download", () => {
     const staff = f.appAs("staffer");
     const body = new FormData();
     body.set("file", new File([bytes as BlobPart], "hers.xlsx", { type: XLSX_TYPE }));
-    const href = (await staff.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body })).headers.get("location")!;
+    const href = (await staff.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body })).headers.get("location")!;
     const html = await (await staff.request(href)).text();
     expect(html).toContain(esc(p.staffOnlyDeterminations));
     expect((await notesOf({ app: staff }, href)).get(String(f.ids.a2))).toBe(n.cantUse(n.reason.specimen_changed_since!));
@@ -175,9 +175,9 @@ describe("a volunteer's download", () => {
   it("offers everyone the upload page from Specimens, with words for a volunteer", async () => {
     const f = await uploadFixture("volunteer");
     const page = await (await f.app.request("/specimens?scope=all")).text();
-    expect(page).toContain(`href="/uploads"`);
+    expect(page).toContain(`href="/specimens/upload"`);
     expect(page).toContain(en.listings.csv.editNoteVolunteer);
-    const form = await (await f.app.request("/uploads")).text();
+    const form = await (await f.app.request("/specimens/upload")).text();
     expect(form).toContain(en.uploads.headingVolunteer);
     // The request behind a file is staff's bookkeeping.
     expect(form).not.toContain(`name="reference"`);
@@ -580,12 +580,12 @@ describe("whose upload it is", () => {
     const dana = f.appAs("delegate");
     const body = new FormData();
     body.set("file", new File([(await ownFile(f)) as BlobPart], "hers.xlsx", { type: XLSX_TYPE }));
-    const theirs = (await dana.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body })).headers.get("location")!;
+    const theirs = (await dana.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body })).headers.get("location")!;
     expect(theirs).toMatch(/^\/uploads\/\d+$/);
     expect((await f.app.request(theirs)).status).toBe(404);
     expect((await apply(f, theirs, "0".repeat(32))).status).toBe(404);
     // Nor is it in her list.
-    expect(await (await f.app.request("/uploads")).text()).not.toContain(`href="${theirs}"`);
+    expect(await (await f.app.request("/specimens/upload")).text()).not.toContain(`href="${theirs}"`);
   });
 
   it("shows staff a volunteer's preview as the volunteer sees it, with nothing to save, and staff cannot save it", async () => {
@@ -609,7 +609,7 @@ describe("whose upload it is", () => {
     const mine = await preview(f, edited(await ownFile(f), [{ id: f.ids.a2, set: { scientificName: "Bombus" } }]));
     const staff = f.appAs("staffer");
     const cookie = `${IMPERSONATING_COOKIE}=${encodeURIComponent("Vera Volunteer")}`;
-    expect((await staff.request("/uploads", { headers: { cookie } })).status).toBe(403);
+    expect((await staff.request("/specimens/upload", { headers: { cookie } })).status).toBe(403);
     expect((await apply({ ...f, app: staff }, mine.href, mine.digest!, cookie)).status).toBe(403);
     expect(await drafts(f)).toEqual([]);
   });

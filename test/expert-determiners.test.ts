@@ -97,7 +97,7 @@ describe("a staff upload", () => {
     ]);
     const body = new FormData();
     body.set("file", new File([bytes as BlobPart], "determinations.xlsx", { type: XLSX }));
-    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+    const res = await f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body });
     expect(res.status).toBe(303);
     const href = res.headers.get("location")!;
     const html = await (await f.app.request(href)).text();
@@ -115,7 +115,7 @@ describe("a staff upload", () => {
   async function upload(f: UploadFixture, bytes: Uint8Array) {
     const body = new FormData();
     body.set("file", new File([bytes as BlobPart], "determinations.xlsx", { type: XLSX }));
-    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+    const res = await f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body });
     expect(res.status).toBe(303);
     const href = res.headers.get("location")!;
     const html = await (await f.app.request(href)).text();

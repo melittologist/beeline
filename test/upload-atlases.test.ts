@@ -53,10 +53,10 @@ const newRow = (over: Record<string, TestCell> = {}) => ({
 });
 
 const samplesDownload = async (f: UploadFixture) => new Uint8Array(await (await f.app.request("/samples.xlsx?scope=all")).arrayBuffer());
-const upload = async (f: UploadFixture, file: Uint8Array) => {
+const upload = async (f: UploadFixture, file: Uint8Array, path = "/samples/upload") => {
   const body = new FormData();
   body.set("file", new File([file as BlobPart], "edited.xlsx", { type: XLSX }));
-  const res = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+  const res = await f.app.request(path, { method: "POST", headers: { origin: ORIGIN }, body });
   expect(res.status).toBe(303);
   return res.headers.get("location")!;
 };
@@ -241,13 +241,13 @@ describe("the specimens file", () => {
     const f = await uploadFixture();
     await fileUnder(f, f.ids.sampleA, "OBA");
     await leads(f, "WaBA");
-    const location = await upload(f, edited(await f.file(), lost(f)));
+    const location = await upload(f, edited(await f.file(), lost(f)), "/specimens/upload");
     const html = await (await f.app.request(location)).text();
     expect(html).toContain(esc(p.otherProgramSpecimens("OBA", 1, p.split(1, 0, 0))));
     const g = await uploadFixture();
     await fileUnder(g, g.ids.sampleA, "OBA");
     await leads(g, "OBA");
-    const own = await upload(g, edited(await g.file(), lost(g)));
+    const own = await upload(g, edited(await g.file(), lost(g)), "/specimens/upload");
     expect(await (await g.app.request(own)).text()).not.toContain("a program you don&#39;t lead");
   });
 });

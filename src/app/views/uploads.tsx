@@ -29,28 +29,106 @@ export interface UploadDetail extends UploadListRow {
   drive_file_id: string | null;
 }
 
+/** The kind of file an upload page takes: its address is /<kind>/upload. */
+export type UploadKind = "samples" | "specimens";
+
+/** The address of the page that takes a file of this kind. */
+export const uploadPageHref = (kind: UploadKind) => `/${kind}/upload`;
+
+/** Why the last file was refused, and where a file of the other kind belongs, when that is why. */
+export interface UploadRefusal {
+  text: string;
+  link?: { href: string; label: string };
+}
+
+const capitalised = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** What applying a file changes, line by line, and what it never changes. */
+function WhatApplyingChanges({ m, kind, staff }: { m: Messages; kind: UploadKind; staff: boolean }) {
+  const w = m.uploads.what;
+  const never = !staff ? w.volunteerNever : kind === "samples" ? w.samplesNever : w.specimensNever;
+  return (
+    <>
+      <h2>{w.heading}</h2>
+      <ul>
+        {!staff
+          ? w.volunteer.map((line) => (
+              <li>
+                <strong>{line.columns}.</strong> {line.text}
+              </li>
+            ))
+          : kind === "samples"
+            ? w.samples.map((line) => (
+                <li>
+                  <strong>{capitalised(m.uploads.page.changeKinds[line.kind] ?? line.kind)}</strong> ({line.columns}). {line.text}
+                </li>
+              ))
+            : w.specimens.map((line) => (
+                <li>
+                  <strong>{line.columns}.</strong> {line.text}
+                </li>
+              ))}
+      </ul>
+      {staff && kind === "samples" && (
+        <>
+          <p>{w.samplesChoose}</p>
+          <p>{w.samplesNew}</p>
+        </>
+      )}
+      <h2>{w.neverHeading}</h2>
+      <ul>
+        {never.map((line) => (
+          <li>{line}</li>
+        ))}
+      </ul>
+      {staff && kind === "specimens" && (
+        <p>
+          <a href={uploadPageHref("samples")}>{w.samplesFileLink}</a>
+        </p>
+      )}
+    </>
+  );
+}
+
 export function Uploads({
   m,
   uploads,
+  kind,
   refusal = null,
   staff = true,
 }: {
   m: Messages;
   uploads: UploadListRow[];
+  /** Which page: the samples file's (staff's alone) or the specimens file's. */
+  kind: UploadKind;
   /** Why the last file was refused, as the catalog's words. */
-  refusal?: string | null;
+  refusal?: UploadRefusal | null;
   /** Staff's page, or a volunteer's, whose file becomes drafts and whose form does not ask for a request. */
   staff?: boolean;
 }) {
   const u = m.uploads;
+  const samples = kind === "samples";
   return (
     <>
-      <PageHeader title={staff ? u.heading : u.headingVolunteer} lede={staff ? u.intro : u.introVolunteer} />
-      {refusal !== null && <Callout tone="warning">{refusal}</Callout>}
+      <PageHeader
+        title={!staff ? u.headingVolunteer : samples ? u.headingSamples : u.headingSpecimens}
+        lede={!staff ? u.introVolunteer : samples ? u.ledeSamples : u.ledeSpecimens}
+      />
+      {refusal !== null && (
+        <Callout tone="warning">
+          {refusal.text}
+          {refusal.link !== undefined && (
+            <>
+              {" "}
+              <a href={refusal.link.href}>{refusal.link.label}</a>
+            </>
+          )}
+        </Callout>
+      )}
       <Card>
         <h2>{u.form.heading}</h2>
-        <form method="post" action="/uploads" enctype="multipart/form-data" class="form-column">
-          <Field id="file" label={u.form.fileLabel} hint={staff ? u.form.fileHint : u.form.fileHintVolunteer}>
+        <form method="post" action={uploadPageHref(kind)} enctype="multipart/form-data" class="form-column">
+          <Field id="file" label={u.form.fileLabel} hint={!staff ? u.form.fileHintVolunteer : samples ? u.form.fileHintSamples : u.form.fileHint}>
             <input id="file" name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
           </Field>
           {staff && <TextField id="reference" name="reference" label={u.form.referenceLabel} hint={u.form.referenceHint} />}
@@ -59,6 +137,7 @@ export function Uploads({
           </p>
         </form>
       </Card>
+      <WhatApplyingChanges m={m} kind={kind} staff={staff} />
       <h2>{u.earlier}</h2>
       {uploads.length === 0 ? (
         <EmptyState>{u.none}</EmptyState>
@@ -227,7 +306,7 @@ export function UploadPreview({
     <>
       <PageHeader title={p.title(upload.file_name)} lede={p.rows(rows)} meta={p.uploaded(m.format.dateTime(upload.uploaded_at), upload.uploader)} />
       <p>
-        <a href="/uploads">{p.back}</a>
+        <a href={uploadPageHref(samplesSummary !== null ? "samples" : "specimens")}>{p.back}</a>
       </p>
       {upload.reference !== null && <Meta block>{p.reference(upload.reference)}</Meta>}
       {staff && upload.drive_file_id !== null && (
@@ -479,7 +558,7 @@ export function UploadProblem({ m, message }: { m: Messages; message: string }) 
       <PageHeader title={m.uploads.title} />
       <Callout tone="warning">{message}</Callout>
       <p>
-        <a href="/uploads">{m.uploads.page.back}</a>
+        <a href={uploadPageHref("specimens")}>{m.uploads.page.back}</a>
       </p>
     </>
   );

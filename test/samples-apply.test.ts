@@ -46,7 +46,7 @@ const download = async (f: UploadFixture) => new Uint8Array(await (await f.app.r
 const upload = async (f: UploadFixture, file: Uint8Array, app = f.app) => {
   const body = new FormData();
   body.set("file", new File([file as BlobPart], "samples.xlsx", { type: XLSX }));
-  const res = await app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body });
+  const res = await app.request("/samples/upload", { method: "POST", headers: { origin: ORIGIN }, body });
   expect(res.status).toBe(303);
   return res.headers.get("location")!;
 };
