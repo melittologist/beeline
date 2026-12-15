@@ -2142,7 +2142,7 @@ describe("Darwin Core archives, by program and year", () => {
       determined_on_precision: null,
       sex: null,
       caste: null,
-      is_expert: false,
+      counts_as_expert: false,
       of_record: true,
     });
     const stream = specimenArchiveStream(async (_limit, offset) => {

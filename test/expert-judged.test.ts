@@ -1,0 +1,356 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import type { DuckDBConnection } from "@duckdb/node-api";
+import { createKysely } from "../src/db.js";
+import { checkExpertCoverage, rebuildExpertCoverage } from "../src/expert-coverage.js";
+import { applyExpertMarks, decideExpert, expertFor, expertKey } from "../src/expert-determiners.js";
+import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
+
+/**
+ * Whether a determination counts as an expert's (beeline-jwjf, Peter, 2026-12-15): staff marks cover a node and
+ * everything filed under it, or every name. Everyone and every bee is invented.
+ */
+
+async function store() {
+  const { instance, conn } = await createMemoryDb();
+  const db = createKysely(instance);
+  const id = async (sql: string) => ((await rows(conn, sql))[0]![0]) as number;
+  const person = (name: string) => id(`INSERT INTO person (display_name) VALUES ('${name}') RETURNING entity_id`);
+  const animal = (rank: string, name: string, parent: number | null) =>
+    id(`INSERT INTO animal (rank, scientific_name, parent_id) VALUES ('${rank}', '${name}', ${parent ?? "NULL"}) RETURNING entity_id`);
+  const family = await animal("family", "Apidae", null);
+  const tribe = await animal("tribe", "Bombini", family);
+  const bombus = await animal("genus", "Bombus", tribe);
+  const subgenus = await animal("subgenus", "Pyrobombus", bombus);
+  const impatiens = await animal("species", "Bombus impatiens", subgenus);
+  const bimaculatus = await animal("species", "Bombus bimaculatus", bombus);
+  const apis = await animal("genus", "Apis", family);
+  const mellifera = await animal("species", "Apis mellifera", apis);
+  await person("Sam Collector");
+  const sample = await insertCleanSample(conn);
+  let n = 0;
+  const specimen = () => id(`INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${sample}, ${++n}, 'OBA${n}') RETURNING entity_id`);
+  /** Records a determination and returns its id; the columns not given are a volunteer's own entry. */
+  const determine = async (specimenId: number, animalId: number, o: { by?: number | null; name?: string | null; expert?: boolean; channel?: string; at?: string } = {}) =>
+    id(`INSERT INTO determination (specimen_id, animal_id, determiner_id, determiner_name, is_expert, channel, verbatim_identification, recorded_at)
+        VALUES (${specimenId}, ${animalId}, ${o.by ?? "NULL"}, ${o.name == null ? "NULL" : `'${o.name}'`}, ${o.expert ?? false}, '${o.channel ?? "in_app"}', 'x',
+                CAST('${o.at ?? "2026-01-01 00:00:00"}' AS TIMESTAMPTZ)) RETURNING entity_id`);
+  const counts = async (determinationId: number) =>
+    (await rows(conn, `SELECT counts_as_expert FROM determination_judged WHERE entity_id = ${determinationId}`))[0]![0] as boolean;
+  const record = async (specimenId: number) => (await rows(conn, `SELECT entity_id FROM determination_of_record WHERE specimen_id = ${specimenId}`))[0]![0] as number;
+  const mark = (personId: number, animalId: number | null, isExpert = true) =>
+    applyExpertMarks(db, { personId, changes: [{ animalId, isExpert }], decidedBy: "staffer" });
+  return { conn, db, id, person, animal, ids: { family, tribe, bombus, subgenus, impatiens, bimaculatus, apis, mellifera }, specimen, determine, counts, record, mark };
+}
+
+const stale = (conn: DuckDBConnection) => rows(conn, "SELECT person_id, animal_id, problem FROM expert_coverage_stale ORDER BY 1, 2");
+
+describe("a mark for a node", () => {
+  it("covers the node and everything filed under it, and nothing else", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    const s = await t.specimen();
+    const inside = [t.ids.bombus, t.ids.impatiens, t.ids.bimaculatus];
+    for (const a of inside) expect(await t.counts(await t.determine(s, a, { by: ed })), String(a)).toBe(true);
+    for (const a of [t.ids.apis, t.ids.mellifera, t.ids.family]) expect(await t.counts(await t.determine(s, a, { by: ed })), String(a)).toBe(false);
+    expect(await rows(t.conn, "SELECT count(*) FROM expert_coverage")).toEqual([[4n]]);
+    expect(await stale(t.conn)).toEqual([]);
+  });
+
+  it("covers a determination made before the mark, and one the person made of a bee they collected", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    const s = await t.specimen();
+    const earlier = await t.determine(s, t.ids.impatiens, { by: ed, at: "2020-01-01 00:00:00" });
+    expect(await t.counts(earlier)).toBe(false);
+    await t.mark(ed, t.ids.bombus);
+    expect(await t.counts(earlier)).toBe(true);
+    await t.conn.run(`INSERT INTO sample_collector (sample_id, person_id, position) SELECT sample_id, ${ed}, 5 FROM specimen WHERE entity_id = ${s}`);
+    expect(await t.counts(await t.determine(s, t.ids.bimaculatus, { by: ed }))).toBe(true);
+  });
+
+  it("is taken away by the latest mark for that node, leaving the person's other marks", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    await t.mark(ed, t.ids.apis);
+    const s = await t.specimen();
+    const d = await t.determine(s, t.ids.impatiens, { by: ed });
+    expect(await t.counts(d)).toBe(true);
+    await t.mark(ed, t.ids.bombus, false);
+    expect(await t.counts(d)).toBe(false);
+    expect(await t.counts(await t.determine(s, t.ids.mellifera, { by: ed }))).toBe(true);
+    expect(await stale(t.conn)).toEqual([]);
+  });
+
+  it("follows the tree when a node is refiled, because the filing rebuilds the table", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    expect((await rows(t.conn, `SELECT animal_id FROM expert_coverage WHERE animal_id = ${t.ids.mellifera}`))).toEqual([]);
+    // Apis mellifera is filed under Bombus now.
+    await t.conn.run(`INSERT INTO animal_filing (animal_id, parent_id, source) VALUES (${t.ids.mellifera}, ${t.ids.bombus}, 'ecdysis')`);
+    expect(await stale(t.conn)).toEqual([[ed, t.ids.mellifera, "missing"]]);
+    await rebuildExpertCoverage(t.conn);
+    expect(await stale(t.conn)).toEqual([]);
+    const d = await t.determine(await t.specimen(), t.ids.mellifera, { by: ed });
+    expect(await t.counts(d)).toBe(true);
+  });
+
+  it("is found out and repaired by the nightly check when a writer of the tree forgot", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    expect(await checkExpertCoverage(t.conn)).toBeNull();
+    await t.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id) VALUES ('species', 'Bombus vosnesenskii', ${t.ids.bombus})`);
+    expect(await stale(t.conn)).toHaveLength(1);
+    expect(await checkExpertCoverage(t.conn)).toMatch(/1 row\(s\) and has been rebuilt/);
+    expect(await stale(t.conn)).toEqual([]);
+    expect(await checkExpertCoverage(t.conn)).toBeNull();
+  });
+});
+
+describe("a mark for every name", () => {
+  it("covers every name, and has no rows in the table of covered nodes", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, null);
+    const s = await t.specimen();
+    expect(await t.counts(await t.determine(s, t.ids.mellifera, { by: ed }))).toBe(true);
+    expect(await rows(t.conn, "SELECT count(*) FROM expert_coverage")).toEqual([[0n]]);
+    expect(await expertFor(t.db, [[ed, t.ids.apis], [ed + 1000, t.ids.apis]])).toEqual(new Set([expertKey(ed, t.ids.apis)]));
+  });
+
+  it("is a pair of its own: a mark for a node and one for every name are separate, and each is taken away alone", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    await t.mark(ed, null);
+    await t.mark(ed, null, false);
+    const d = await t.determine(await t.specimen(), t.ids.mellifera, { by: ed });
+    expect(await t.counts(d)).toBe(false);
+    expect(await t.counts(await t.determine(await t.specimen(), t.ids.impatiens, { by: ed }))).toBe(true);
+  });
+
+  it("narrows to nodes in one transaction through one function, and writes nothing if any node is refused", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, null);
+    const narrowed = await applyExpertMarks(t.db, {
+      personId: ed,
+      decidedBy: "staffer",
+      changes: [{ animalId: null, isExpert: false }, { animalId: t.ids.bombus, isExpert: true }, { animalId: t.ids.apis, isExpert: true }],
+    });
+    expect(narrowed).toEqual({ ok: true, outcome: "saved", written: 3 });
+    expect(await rows(t.conn, `SELECT animal_id FROM expert_determiner WHERE person_id = ${ed} ORDER BY animal_id`)).toEqual([[t.ids.bombus], [t.ids.apis]]);
+    expect(await stale(t.conn)).toEqual([]);
+    const refused = await applyExpertMarks(t.db, {
+      personId: ed,
+      decidedBy: "staffer",
+      changes: [{ animalId: t.ids.bombus, isExpert: false }, { animalId: t.ids.subgenus, isExpert: true }],
+    });
+    expect(refused).toEqual({ ok: false, refusal: "taxon_rank", animalId: t.ids.subgenus, rank: "subgenus", name: "Pyrobombus" });
+    expect(await rows(t.conn, `SELECT count(*) FROM expert_determiner WHERE person_id = ${ed}`)).toEqual([[2n]]);
+  });
+
+  it("is allowed only on a species or an anchor rank, and only on a node that exists", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    for (const [rank, node] of [["tribe", t.ids.tribe], ["subgenus", t.ids.subgenus]] as const) {
+      expect(await decideExpert(t.db, { personId: ed, isExpert: true, decidedBy: "staffer", animalId: node })).toMatchObject({ ok: false, refusal: "taxon_rank", rank });
+    }
+    for (const node of [t.ids.impatiens, t.ids.bombus, t.ids.family]) {
+      expect(await decideExpert(t.db, { personId: ed, isExpert: true, decidedBy: "staffer", animalId: node })).toMatchObject({ ok: true, outcome: "saved" });
+    }
+    expect(await decideExpert(t.db, { personId: ed, isExpert: true, decidedBy: "staffer", animalId: 999999 })).toEqual({ ok: false, refusal: "unknown_taxon", animalId: 999999 });
+    expect(await decideExpert(t.db, { personId: 999999, isExpert: true, decidedBy: "staffer", animalId: t.ids.bombus })).toEqual({ ok: false, refusal: "unknown_person" });
+  });
+});
+
+describe("a determination whose determiner is unknown or unlinked", () => {
+  it("is what the source said where the determiner is unknown", async () => {
+    const t = await store();
+    const s = await t.specimen();
+    expect(await t.counts(await t.determine(s, t.ids.bombus, { expert: true, channel: "legacy_import" }))).toBe(true);
+    expect(await t.counts(await t.determine(s, t.ids.bombus, { expert: false }))).toBe(false);
+  });
+
+  it("is a person's by a name only they have, ignoring case and the space around it, and is judged by their marks", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    const s = await t.specimen();
+    const d = await t.determine(s, t.ids.impatiens, { name: " ed EXPERT ", expert: true, channel: "ecdysis_import" });
+    expect(await t.counts(d)).toBe(false);
+    await t.mark(ed, t.ids.apis);
+    expect(await t.counts(d)).toBe(false);
+    await t.mark(ed, t.ids.bombus);
+    expect(await t.counts(d)).toBe(true);
+    // Two people with one name: Beeline cannot say which, so the source's word stands.
+    await t.person("ed expert");
+    expect(await t.counts(d)).toBe(true);
+    await t.mark(ed, t.ids.bombus, false);
+    expect(await t.counts(d)).toBe(true);
+    expect(await t.counts(await t.determine(s, t.ids.impatiens, { name: "Ed Expert", expert: false }))).toBe(false);
+  });
+
+  it("never edits a determination to do it", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    const d = await t.determine(await t.specimen(), t.ids.impatiens, { name: "Ed Expert", expert: true, channel: "ecdysis_import" });
+    await t.mark(ed, t.ids.bombus);
+    expect(await rows(t.conn, `SELECT determiner_id, is_expert FROM determination WHERE entity_id = ${d}`)).toEqual([[null, true]]);
+  });
+});
+
+describe("a nomenclatural adjustment", () => {
+  const adjust = (t: Awaited<ReturnType<typeof store>>, determinationId: number, occurrence: string, adjustment: boolean) =>
+    t.conn.run(
+      `INSERT INTO ecdysis_identification (record_id, determination_id, occurrence_id, nomenclatural_adjustment) VALUES ('${occurrence}-${determinationId}', ${determinationId}, '${occurrence}', ${adjustment})`,
+    );
+
+  it("counts exactly when the identification it renames counted, and follows it when a mark changes", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    const s = await t.specimen();
+    const first = await t.determine(s, t.ids.impatiens, { by: ed, expert: true, channel: "ecdysis_import", at: "2026-01-01 00:00:00" });
+    const renamed = await t.determine(s, t.ids.bimaculatus, { expert: true, channel: "ecdysis_import", at: "2026-02-01 00:00:00" });
+    await adjust(t, first, "occ-1", false);
+    await adjust(t, renamed, "occ-1", true);
+    expect(await t.counts(first)).toBe(false);
+    expect(await t.counts(renamed)).toBe(false);
+    await t.mark(ed, t.ids.bombus);
+    expect(await t.counts(first)).toBe(true);
+    expect(await t.counts(renamed)).toBe(true);
+  });
+
+  it("does not count where it renames an unmarked person's identification, though the source said expert, and a second adjustment follows the same one", async () => {
+    const t = await store();
+    const vol = await t.person("Vol Unteer");
+    const s = await t.specimen();
+    const first = await t.determine(s, t.ids.impatiens, { by: vol, expert: true, channel: "ecdysis_import", at: "2026-01-01 00:00:00" });
+    const one = await t.determine(s, t.ids.bimaculatus, { expert: true, channel: "ecdysis_import", at: "2026-02-01 00:00:00" });
+    const two = await t.determine(s, t.ids.bombus, { expert: true, channel: "ecdysis_import", at: "2026-03-01 00:00:00" });
+    await adjust(t, first, "occ-2", false);
+    await adjust(t, one, "occ-2", true);
+    await adjust(t, two, "occ-2", true);
+    expect([await t.counts(first), await t.counts(one), await t.counts(two)]).toEqual([false, false, false]);
+  });
+
+  it("is judged on what the source said where nothing earlier is in Beeline", async () => {
+    const t = await store();
+    const s = await t.specimen();
+    const only = await t.determine(s, t.ids.bimaculatus, { expert: true, channel: "ecdysis_import" });
+    await adjust(t, only, "occ-3", true);
+    expect(await t.counts(only)).toBe(true);
+  });
+});
+
+describe("the determination of record", () => {
+  it("is one that counts as an expert's, ahead of a later volunteer's", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    const s = await t.specimen();
+    const expert = await t.determine(s, t.ids.impatiens, { by: ed, at: "2026-01-01 00:00:00" });
+    await t.determine(s, t.ids.bimaculatus, { at: "2026-06-01 00:00:00" });
+    expect(await t.record(s)).toBe(expert);
+  });
+
+  it("stays Ecdysis's current identification whoever made it, even when its determiner is not marked", async () => {
+    const t = await store();
+    const vol = await t.person("Vol Unteer");
+    const s = await t.specimen();
+    await t.determine(s, t.ids.impatiens, { by: vol, expert: true, channel: "ecdysis_import", at: "2026-01-01 00:00:00" });
+    const current = await t.determine(s, t.ids.bimaculatus, { by: vol, expert: true, channel: "ecdysis_import", at: "2026-02-01 00:00:00" });
+    await t.determine(s, t.ids.bombus, { expert: false, channel: "legacy_import", at: "2026-03-01 00:00:00" });
+    expect(await t.record(s)).toBe(current);
+    expect(await t.counts(current)).toBe(false);
+  });
+
+  it("prefers the name the source called expert to one it called volunteer's when both were recorded together", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    const s = await t.specimen();
+    // The old Beeline's expert-field name and volunteer-field name, both by a marked person, recorded at the same moment,
+    // with the volunteer field's row made later (the higher id).
+    const expertField = await t.determine(s, t.ids.bimaculatus, { by: ed, expert: true, channel: "legacy_import", at: "2026-01-01 00:00:00" });
+    const volunteerField = await t.determine(s, t.ids.impatiens, { by: ed, expert: false, channel: "legacy_import", at: "2026-01-01 00:00:00" });
+    expect(volunteerField).toBeGreaterThan(expertField);
+    expect(await t.counts(volunteerField)).toBe(true);
+    expect(await t.record(s)).toBe(expertField);
+    // With no mark for Bombus neither counts, and the expert-field name still ranks first, by what the source said.
+    await t.mark(ed, t.ids.bombus, false);
+    expect(await t.record(s)).toBe(expertField);
+  });
+
+  it("is a volunteer's own name, newest first, where nothing counts as an expert's", async () => {
+    const t = await store();
+    const s = await t.specimen();
+    await t.determine(s, t.ids.impatiens, { at: "2026-01-01 00:00:00" });
+    const later = await t.determine(s, t.ids.bimaculatus, { at: "2026-02-01 00:00:00" });
+    expect(await t.record(s)).toBe(later);
+  });
+});
+
+describe("no view has a column named is_expert", () => {
+  it("in the store", async () => {
+    const { conn } = await createMemoryDb();
+    expect(
+      await rows(conn, `SELECT view_name FROM duckdb_views() WHERE NOT internal AND schema_name = 'main' AND regexp_matches(sql, 'AS is_expert|, is_expert,') ORDER BY 1`),
+    ).toEqual([]);
+    expect(await rows(conn, `SELECT table_name FROM duckdb_columns() WHERE column_name = 'is_expert' AND table_name IN (SELECT view_name FROM duckdb_views())`)).toEqual([]);
+  });
+});
+
+/**
+ * determination.is_expert says what the source or channel said. Only the loaders' own checks and the comparison with the
+ * old Beeline's export read it; every other reader chooses between counts_as_expert and source_said_expert
+ * (determination_judged and determination_by_source, schema/109), like the reads of animal.parent_id (test/animal-tree.test.ts).
+ */
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const ALLOWED: { file: string; why: string }[] = [
+  { file: "schema/040_determinations.sql", why: "the column, and determination_merged's copy of it" },
+  { file: "schema/109_expert_marks.sql", why: "the two views that rename it, and the mark table's own column of that name" },
+  { file: "src/expert-determiners.ts", why: "the mark table's own is_expert column, which is not the determination's" },
+  { file: "src/model.ts", why: "the types of the two tables" },
+  { file: "ingest/promote-determinations.sql", why: "writes determinations" },
+  { file: "src/load-ecdysis.ts", why: "writes Ecdysis determinations" },
+  { file: "src/load-determination-sheet.ts", why: "writes an expert's sheet" },
+  { file: "src/load-worksheets.ts", why: "writes volunteer worksheets and checks what it recorded before" },
+  { file: "src/legacy-volunteer-import.ts", why: "writes and checks the old Beeline's volunteer field" },
+  { file: "src/repair-legacy-skipped.ts", why: "repairs what the old Beeline's import skipped" },
+  { file: "src/commit-determinations.ts", why: "writes a volunteer's in-app determination" },
+  { file: "src/app/upload-determinations.ts", why: "writes a staff upload's determination" },
+  { file: "src/legacy-export.ts", why: "mirrors the old Beeline's export, which has its own expert and volunteer fields" },
+  { file: "src/compare-legacy-export.ts", why: "compares Beeline with that export" },
+];
+
+async function walk(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...(await walk(path)));
+    else if (/\.(ts|tsx|sql|mjs|js)$/.test(entry.name)) out.push(path);
+  }
+  return out;
+}
+
+describe("determination.is_expert is read only where the source's word is meant", () => {
+  it("outside the files that write determinations or mirror the old Beeline's export, nothing names it", async () => {
+    const offenders: string[] = [];
+    for (const dir of ["src", "schema", "ingest", "bench"]) {
+      for (const path of await walk(join(ROOT, dir))) {
+        const file = relative(ROOT, path);
+        if (ALLOWED.some((a) => a.file === file)) continue;
+        (await readFile(path, "utf8")).split("\n").forEach((line, i) => {
+          if (/\bis_expert\b/.test(line)) offenders.push(`${file}:${i + 1}: ${line.trim().slice(0, 120)}`);
+        });
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});

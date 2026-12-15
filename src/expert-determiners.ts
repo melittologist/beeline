@@ -144,18 +144,20 @@ export async function applyExpertMarks(
     const person = await trx.selectFrom("person").select("entity_id").where("entity_id", "=", input.personId).executeTakeFirst();
     if (person === undefined) return { ok: false, refusal: "unknown_person" } as const;
     const reason = input.reason?.trim().slice(0, EXPERT_REASON_MAX);
+    // Every change is checked before any is written, so a refusal leaves nothing behind.
+    for (const change of input.changes) {
+      if (change.animalId === null || !change.isExpert) continue;
+      const node = await sql<{ rank: string; scientific_name: string }>`SELECT rank, scientific_name FROM animal WHERE entity_id = ${change.animalId}`.execute(trx);
+      const found = node.rows[0];
+      if (found === undefined) return { ok: false, refusal: "unknown_taxon", animalId: change.animalId } as const;
+      if ((UNMARKABLE_RANKS as readonly string[]).includes(found.rank)) {
+        return { ok: false, refusal: "taxon_rank", animalId: change.animalId, rank: found.rank, name: found.scientific_name } as const;
+      }
+    }
     const live = await sql<{ animal_id: number | null }>`SELECT animal_id FROM expert_determiner WHERE person_id = ${input.personId}`.execute(trx);
     const state = new Map<number | null, boolean>(live.rows.map((r) => [r.animal_id === null ? null : Number(r.animal_id), true]));
     let written = 0;
     for (const change of input.changes) {
-      if (change.animalId !== null && change.isExpert) {
-        const node = await sql<{ rank: string; scientific_name: string }>`SELECT rank, scientific_name FROM animal WHERE entity_id = ${change.animalId}`.execute(trx);
-        const found = node.rows[0];
-        if (found === undefined) return { ok: false, refusal: "unknown_taxon", animalId: change.animalId } as const;
-        if ((UNMARKABLE_RANKS as readonly string[]).includes(found.rank)) {
-          return { ok: false, refusal: "taxon_rank", animalId: change.animalId, rank: found.rank, name: found.scientific_name } as const;
-        }
-      }
       if ((state.get(change.animalId) ?? false) === change.isExpert) continue;
       await trx
         .insertInto("person_expert_event")
