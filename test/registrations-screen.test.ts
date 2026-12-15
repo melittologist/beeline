@@ -108,6 +108,12 @@ async function setup() {
   const halSample = await insertCleanSample(conn, { collector_id: String(ids.cy), sample_number: "'2'", date_start: `DATE '${SETTLED_SEASON}-07-15'`, date_end: `DATE '${SETTLED_SEASON}-07-15'` });
   await conn.run(`INSERT INTO sample_collector (sample_id, person_id, position) VALUES (${halSample}, ${ids.hal}, 2)`);
 
+  // Cy is a second collector, long after the last sample Cy leads, on a sample Ed (who has a decision) leads.
+  const cySecond = await insertCleanSample(conn, { collector_id: String(ids.ed), sample_number: "'2'", date_start: `DATE '${SETTLED_SEASON}-09-01'`, date_end: `DATE '${SETTLED_SEASON}-09-01'` });
+  await conn.run(`INSERT INTO sample_collector (sample_id, person_id, position) VALUES (${cySecond}, ${ids.cy}, 2)`);
+  // Di belongs to the program rather than an atlas.
+  await conn.run(`INSERT INTO person_membership (person_id, program_id) SELECT ${ids.di}, entity_id FROM program WHERE code = 'MM'`);
+
   const registrant = (id: string, given: string, family: string, atlases: string | null, handle: string | null, seen: string) =>
     conn.run(
       `INSERT INTO ideal_logic_registrant (ideal_logic_id, given_name, family_name, atlases, inat_handle, first_seen_at)
@@ -357,5 +363,78 @@ describe("the registration on a person's page", () => {
     const html = await (await get(res.headers.get("location")!)).text();
     expect(html).toContain(en.registrations.saved.linked("Ada Ash", "Ada Ash"));
     expect(html).not.toContain(en.registrations.saved.linked("Ada Ash", "Zed Ash"));
+  });
+});
+
+describe("when each collector last collected, and the Belongs to filter", () => {
+  const names = (html: string) => ["Ada Ash", "Bo Birch", "Cy Cedar", "Di Dale"].filter((n) => html.includes(`>${n}</a>`));
+  const order = (html: string) => names(html).sort((a, b) => html.indexOf(`>${a}</a>`) - html.indexOf(`>${b}</a>`));
+  const day = (d: Date | null) => (d === null ? null : new Date(d).toISOString().slice(0, 10));
+
+  it("takes the date from any sample the person is among the collectors of, not only the ones they lead", async () => {
+    const { db } = await setup();
+    const { collectors } = await listRegistrations(db);
+    const last = Object.fromEntries(collectors.map((c) => [c.display_name, day(c.last_collected)]));
+    expect(last).toEqual({
+      "Ada Ash": currentSeasonDate(7, 14),
+      "Bo Birch": currentSeasonDate(7, 14),
+      "Di Dale": currentSeasonDate(7, 14),
+      // Cy leads samples dated 14 and 15 July of the settled season, and is second on one of 1 September.
+      "Cy Cedar": `${SETTLED_SEASON}-09-01`,
+    });
+  });
+
+  it("shows the date in its own column, and orders by it both ways", async () => {
+    const { get, db } = await setup();
+    const html = await (await get("/registrations")).text();
+    expect(html).toContain(en.registrations.colLastCollected);
+    const { collectors } = await listRegistrations(db);
+    const cy = collectors.find((c) => c.display_name === "Cy Cedar")!;
+    expect(html).toContain(en.format.date(cy.last_collected!));
+    // Oldest first: Cy's settled season, then the three of this season in the work order.
+    expect(order(await (await get("/registrations?sort=last&dir=asc")).text())).toEqual(["Cy Cedar", "Ada Ash", "Bo Birch", "Di Dale"]);
+    expect(order(await (await get("/registrations?sort=last&dir=desc")).text())).toEqual(["Ada Ash", "Bo Birch", "Di Dale", "Cy Cedar"]);
+    // The column says which way it is ordered.
+    expect(await (await get("/registrations?sort=last&dir=asc")).text()).toContain('aria-sort="ascending"');
+  });
+
+  it("filters on what each collector belongs to, in the address, and says how many of how many", async () => {
+    const { get } = await setup();
+    const r = en.registrations;
+    const atlas = await (await get("/registrations?belongs=atlas:OBA")).text();
+    expect(names(atlas)).toEqual(["Ada Ash"]);
+    expect(atlas).toContain(r.collectorsHeadingFiltered(1, 4));
+    expect(names(await (await get("/registrations?belongs=program")).text())).toEqual(["Di Dale"]);
+    expect(names(await (await get("/registrations?belongs=none")).text())).toEqual(["Bo Birch", "Cy Cedar"]);
+    // Anything else is no filter.
+    expect(names(await (await get("/registrations?belongs=nonsense")).text())).toHaveLength(4);
+    // A filter that matches nobody says so rather than drawing an empty table.
+    const nobody = await (await get("/registrations?belongs=atlas:WaBA")).text();
+    expect(nobody).toContain(r.filteredEmptyHeading);
+    expect(names(nobody)).toEqual([]);
+  });
+
+  it("offers the filter in the column's menu, with the choices the list holds, and keeps it in force in the pills", async () => {
+    const { get } = await setup();
+    const r = en.registrations;
+    const html = await (await get("/registrations?belongs=atlas:OBA&sort=last&dir=desc")).text();
+    expect(html).toContain('<form method="get" action="/registrations" class="col-filter">');
+    expect(html).toContain('<option value="atlas:OBA" selected="">OBA</option>');
+    expect(html).toContain(`<option value="program">${r.belongsProgram}</option>`);
+    expect(html).toContain(`<option value="none">${r.belongsNone}</option>`);
+    // The filter form keeps the order, and the order's links keep the filter.
+    expect(html).toContain('<input type="hidden" name="sort" value="last"');
+    expect(html).toContain("/registrations?belongs=atlas%3AOBA&amp;sort=last&amp;dir=asc");
+    expect(html).toContain(r.removeFilter(r.colProgram));
+  });
+
+  it("keeps the view after a decision, and draws the tables as direct children of the page so they run edge to edge", async () => {
+    const { get, post, ids } = await setup();
+    const res = await post(`/registrations/${ids.bo}/none`, { view: "belongs=none&sort=last&dir=asc" });
+    expect(res.headers.get("location")).toBe(`/registrations?saved=none&for=${ids.bo}&belongs=none&sort=last&dir=asc#collectors`);
+    const html = await (await get("/registrations")).text();
+    expect(html).not.toContain("<section");
+    expect(html).toContain('<h2 id="collectors">');
+    expect(html).toContain(en.registrations.noneHint.replaceAll("'", "&#39;"));
   });
 });
