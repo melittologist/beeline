@@ -141,6 +141,7 @@ export const HOLD_REASONS = [
   "name_parts_without_genus",
   "name_parts_alone",
   "history_unreadable",
+  "qualifier_unclear",
   // A volunteer's identification, which becomes a draft (src/app/upload-drafts.ts): what saveDrafts would refuse,
   // change or drop is held instead, so nothing is saved that the person did not write.
   "not_yours",
@@ -173,6 +174,7 @@ export const LEGACY_HOLDS: readonly HoldReason[] = [
   "name_parts_without_genus",
   "name_parts_alone",
   "history_unreadable",
+  "qualifier_unclear",
 ];
 /** The reasons only a volunteer's drafts hold for (src/app/upload-drafts.ts), never the comparison itself. */
 export const DRAFT_HOLDS: readonly HoldReason[] = [
@@ -1184,11 +1186,16 @@ export async function comparePlan(
       const t = text(cells, "beelineModified");
       if (MODIFIED_FORM.test(t) && t > latestModified) latestModified = t;
     }
+    // When each determination crossed into Beeline: an Ecdysis identification from its past is recorded at the time Ecdysis entered it,
+    // and crossed when it was loaded (as loadExportEvents, src/legacy-export.ts, takes it).
     const ids = [...exported.keys()];
     for (let i = 0; i < ids.length; i += 500) {
       const r = await sql<{ specimen_id: number; at: string }>`
-        SELECT specimen_id, strftime(timezone('UTC', max(recorded_at)), '%Y-%m-%dT%H:%M:%SZ') AS at
-        FROM determination WHERE specimen_id IN (${sql.join(ids.slice(i, i + 500))}) GROUP BY specimen_id`.execute(db);
+        SELECT d.specimen_id,
+               strftime(timezone('UTC', max(CASE WHEN d.channel = 'ecdysis_import' THEN coalesce(ei.loaded_at, d.recorded_at) ELSE d.recorded_at END)), '%Y-%m-%dT%H:%M:%SZ') AS at
+        FROM determination d
+        LEFT JOIN (SELECT determination_id, min(loaded_at) AS loaded_at FROM ecdysis_identification GROUP BY determination_id) ei ON ei.determination_id = d.entity_id
+        WHERE d.specimen_id IN (${sql.join(ids.slice(i, i + 500))}) GROUP BY d.specimen_id`.execute(db);
       for (const d of r.rows) lastDetermination.set(Number(d.specimen_id), d.at);
     }
   }

@@ -3326,6 +3326,8 @@ export const en = {
         name_columns_disagree:
           "the name columns say {parts} and scientificName says {name}, which are different names. Change one so they agree, or put one back as it was.",
         name_parts_without_genus: "the name columns give an epithet with no genus. Fill in the genus, or edit scientificName instead.",
+        qualifier_unclear:
+          "this name has a qualifier (cf., aff. or nr.) in Beeline, and the name in your file is written without it. Beeline can't tell whether you meant to remove it. To change a qualifier, use the Excel file from Specimens.",
         name_parts_alone:
           "a name is made of the genus and the epithet, so changing only the subgenus or the family doesn't change it. Edit scientificName instead.",
         history_unreadable:

@@ -304,7 +304,15 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
         continue;
       }
       animalId = [...seen.keys()][0]!;
-      if (legacy && was !== undefined && animalId === was.animalId) nameChanged = false;
+      if (legacy && was !== undefined && animalId === was.animalId) {
+        // The export writes a qualifier inside the name ("Lasioglossum nr. tenax"): a name written without it names the same animal, and
+        // Beeline cannot tell whether the qualifier was meant to go, so the row is held and not recorded with it.
+        if (was.qualifier !== null && was.qualifier !== "") {
+          hold(d, "qualifier_unclear", "scientificName", text);
+          continue;
+        }
+        nameChanged = false;
+      }
     }
     let determinerId: number | null;
     let determinerName: string | null;

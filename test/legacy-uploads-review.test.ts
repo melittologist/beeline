@@ -301,3 +301,64 @@ describe("review round 2", () => {
     expect(dets.plan.counts).toEqual(compared.counts);
   });
 });
+
+describe("review round 3", () => {
+  it("does not let the lookup's transaction take in, or undo, a write another request makes on the shared connection", async () => {
+    const f = await uploadFixture();
+    const matrix = await exportMatrix(f);
+    const body = new FormData();
+    body.set("file", new File([csvOf(edit(matrix, { [A1]: { sex: "male" } })) as BlobPart], "occurrences.csv", { type: "text/csv" }));
+    const res = await f.app.request("/uploads", { method: "POST", headers: { origin: "http://localhost:3054" }, body });
+    const href = res.headers.get("location")!;
+    // The preview looks the file up while the shared connection saves people, as another request would.
+    let done = false;
+    const preview = Promise.resolve(f.app.request(href)).then((r: Response) => r.text()).finally(() => (done = true));
+    let written = 0;
+    while (!done) {
+      await f.conn.run(`INSERT INTO person (display_name) VALUES ('Racer ${written}')`);
+      written++;
+    }
+    await preview;
+    expect(written).toBeGreaterThan(0);
+    expect(Number((await rows(f.conn, `SELECT count(*) FROM person WHERE display_name LIKE 'Racer %'`))[0]![0])).toBe(written);
+  });
+
+  const qualified = async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`UPDATE determination SET qualifier = 'nr.' WHERE specimen_id = ${f.ids.a1}`);
+    const matrix = await exportMatrix(f);
+    expect(matrix[rowOf(matrix, A1) - 1]![matrix[0]!.indexOf("scientificName")]).toBe("Bombus nr. vosnesenskii");
+    return { f, matrix };
+  };
+
+  it("holds a row whose name was written without the qualifier, and does not record the qualifier back", async () => {
+    const { f, matrix } = await qualified();
+    const compared = await plan(f, edit(matrix, { [A1]: { scientificName: "Bombus vosnesenskii" } }));
+    const dets = await determinationPlan(f.db, compared);
+    expect(dets.lines).toEqual([]);
+    expect(dets.plan.held.filter((h) => h.row === rowOf(matrix, A1)).map((h) => h.reason)).toEqual(["qualifier_unclear"]);
+    // Held, not counted as the same as Beeline has.
+    expect(dets.plan.counts).toEqual(compared.counts);
+  });
+
+  it("holds the same row when its sex was changed too, rather than recording a determination that carries the qualifier", async () => {
+    const { f, matrix } = await qualified();
+    const dets = await determinationPlan(f.db, await plan(f, edit(matrix, { [A1]: { scientificName: "Bombus vosnesenskii", sex: "male" } })));
+    expect(dets.lines).toEqual([]);
+    expect(dets.plan.held.filter((h) => h.row === rowOf(matrix, A1)).map((h) => h.reason)).toEqual(["qualifier_unclear"]);
+  });
+
+  it("holds a row Ecdysis identified before the download but loaded after the file's latest time", async () => {
+    const f = await uploadFixture();
+    const matrix = await exportMatrix(f);
+    // Entered long ago (recorded_at is in the past), loaded after the file was made.
+    await lateDetermination(f, f.ids.a1, "ecdysis_import", -5);
+    await f.conn.run(
+      `INSERT INTO ecdysis_identification (record_id, determination_id, loaded_at)
+       SELECT 'late-1', max(entity_id), timezone('UTC', now()) + INTERVAL 1 HOUR FROM determination WHERE specimen_id = ${f.ids.a1}`,
+    );
+    const p = await plan(f, edit(matrix, { [A1]: { sex: "male" } }));
+    expect(p.differences).toEqual([]);
+    expect(heldOf(p, "specimen_changed_since").map((h) => h.row)).toEqual([rowOf(matrix, A1)]);
+  });
+});

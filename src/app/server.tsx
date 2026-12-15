@@ -369,6 +369,13 @@ export interface AppDeps {
    */
   mintConn?: DuckDBConnection;
   /**
+   * The connection a file in old Beeline's format is looked up on (src/app/legacy-upload.ts): the lookup reads the store in one
+   * transaction, and a BEGIN on `conn`, which every request shares, would take other requests' statements into it and a
+   * ROLLBACK would undo them (src/app/locality-override.ts says the same of a staff point). Falls back to `conn` where a test
+   * passes one connection for everything.
+   */
+  legacyConn?: DuckDBConnection;
+  /**
    * What the dashboard's "Check iNaturalist now" reads with (beeline-yso):
    * the synced projects and the app's own token. Absent ⇒ the button is not
    * offered, as in tests that don't exercise it and on an instance that
@@ -449,6 +456,7 @@ export function createApp({
   conn,
   printConn,
   mintConn,
+  legacyConn,
   inatCheck,
   derivePaths,
   printRunsDir,
@@ -2977,7 +2985,7 @@ export function createApp({
   /** The layout a person's file is read with: staff's, or a volunteer's own (VOLUNTEER_LAYOUT). */
   const layoutFor = (staff: boolean): UploadLayout => (staff ? (uploadLayout ?? SPECIMENS_LAYOUT) : VOLUNTEER_LAYOUT);
   /** What a file in old Beeline's format is compared against: the export's own query, run on the store's connection. */
-  const legacyDep = conn === undefined ? {} : { legacy: { conn, sampleChangesPath: samplePaths.log } };
+  const legacyDep = (legacyConn ?? conn) === undefined ? {} : { legacy: { conn: (legacyConn ?? conn)!, sampleChangesPath: samplePaths.log } };
   const uploadFolder = (id: number) => join(uploadsPath, String(id));
   // Always this name: what the person called the file is kept in the store and never reaches the file system.
   const uploadFile = (id: number, format: SpreadsheetFormat = "xlsx") => join(uploadFolder(id), format === "csv" ? "upload.csv" : "upload.xlsx");
