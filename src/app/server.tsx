@@ -4896,14 +4896,16 @@ export function createApp({
     if (c.get("acting").impersonating) return c.text(c.get("m").errors.readOnlyImpersonating, 403);
     if (!c.get("admin")) return c.text("Admins only.", 403);
     const m = c.get("m");
-    const person = await personFromUrl(c);
-    if (person === null) return errorResponse(c, "notFound", { message: m.people.notFound });
     const form = await c.req.formData();
     const choice = text(form, "expert");
     if (choice !== "yes" && choice !== "no") return showPerson(c, undefined, m.people.expertBadChoice);
-    const decided = await oneDecisionAtATime(() =>
-      decideExpert(db, { personId: person.person_id, isExpert: choice === "yes", decidedBy: c.get("session").login, reason: text(form, "reason") }),
-    );
+    // The URL's person is found inside the turn, as decideInTurn does: a decision waiting ahead of this one may move a
+    // login to another person, and the mark must go to whoever the URL names when it is written.
+    const decided = await oneDecisionAtATime(async () => {
+      const person = await personFromUrl(c);
+      if (person === null) return { ok: false as const };
+      return decideExpert(db, { personId: person.person_id, isExpert: choice === "yes", decidedBy: c.get("session").login, reason: text(form, "reason") });
+    });
     if (!decided.ok) return errorResponse(c, "notFound", { message: m.people.notFound });
     return showPerson(c, decided.outcome === "unchanged" ? m.people.expertUnchanged : choice === "yes" ? m.people.expertSavedYes : m.people.expertSavedNo);
   });

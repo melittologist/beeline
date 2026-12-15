@@ -142,12 +142,11 @@ export interface PersonExpertEventTable {
   reason: string | null;
 }
 
-/** schema/181: the people who are expert determiners, from their latest mark or else their determinations. */
+/** schema/181: the people who are expert determiners: those whose latest staff mark says so. */
 export interface ExpertDeterminerView {
   person_id: number;
-  basis: "marked" | "determinations";
-  decided_by: string | null;
-  decided_at: Date | null;
+  decided_by: string;
+  decided_at: Date;
 }
 
 /** schema/105: the people whose labels are not mailed, from their latest decision. */
