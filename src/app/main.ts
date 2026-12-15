@@ -223,6 +223,8 @@ const scheduler = startScheduler({ db, conn: jobConn, jobs, observe: reporting ?
 // The unclaimed screen's, for the same reason: connecting a collector runs a
 // promotion, which is one transaction (src/app/unclaimed.ts, beeline-e85).
 const mintConn = await instance.connect();
+// An upload in old Beeline's format is looked up in one read transaction, which the shared connection cannot take (src/app/legacy-upload.ts).
+const legacyConn = await instance.connect();
 // The app's own writes — the overlay appliers behind /people, /unclaimed and
 // a sample's locality — on a connection of their own, not the scheduler's.
 // They are single statements, but on the scheduler's connection a write made
@@ -257,6 +259,7 @@ const app = createApp({
   conn: appConn,
   printConn,
   mintConn,
+  legacyConn,
   // The dashboard's "Check iNaturalist now" reads the projects the nightly
   // reads, with the nightly's token (beeline-yso), and derives elevations and
   // localities from the files the nightly reads (beeline-7i6).
@@ -342,6 +345,11 @@ async function shutdown(signal: string): Promise<never> {
     printConn.closeSync();
   } catch (err) {
     failed("closing the print connection", err);
+  }
+  try {
+    legacyConn.closeSync();
+  } catch (err) {
+    failed("closing the old-format lookup's connection", err);
   }
   try {
     mintConn.closeSync();

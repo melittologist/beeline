@@ -282,6 +282,21 @@ describe("a staff member's determinations", () => {
     expect(await written(f2)).toEqual([[String(f2.ids.a3), "false", "A Volunteer", "null", "null", "null", "2024-05-03", "null"]]);
   });
 
+  it("never gives a new name the earlier determination's date, when the file's dateIdentified column was deleted (beeline-e9pl)", async () => {
+    const f = await uploadFixture();
+    // a1's standing determination is dated 2024-05-03. A new name from a file with no dateIdentified column is held, and
+    // is not recorded with that date; a file that gives a date of its own records it.
+    const undated = edited(await f.file(), [{ id: f.ids.a1, set: { scientificName: "Bombus" } }], { dropColumns: ["dateIdentified"] });
+    const held = await preview(f, undated);
+    expect((await notesOf(f, held.href)).get(String(f.ids.a1))).toContain(n.cantUse(n.reason.date_unsaid!));
+    expect(held.digest).toBeNull();
+    expect(await rows(f.conn, `SELECT count(*) FROM determination WHERE specimen_id = ${f.ids.a1} AND channel = 'worksheet_import'`)).toEqual([[0n]]);
+    const dated = edited(await f.file(), [{ id: f.ids.a1, set: { scientificName: "Bombus", dateIdentified: IN("08-01") } }]);
+    const given = await preview(f, dated);
+    await record(f, given.href, given.digest!);
+    expect((await rows(f.conn, `SELECT CAST(determined_on AS VARCHAR) FROM determination WHERE specimen_id = ${f.ids.a1} AND channel = 'worksheet_import'`))).toEqual([[IN("08-01")]]);
+  });
+
   it("takes the caste from the file's cell when it has the column, and carries the standing one over only when it lacks it", async () => {
     const f = await uploadFixture();
     await f.conn.run(`UPDATE determination SET caste = 'worker' WHERE specimen_id IN (${f.ids.a3}, ${f.ids.b1})`);

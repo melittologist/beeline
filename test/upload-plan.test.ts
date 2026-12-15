@@ -10,6 +10,7 @@ import { DISPOSITIONS } from "../src/load-dispositions.js";
 import {
   HOLD_REASONS,
   DRAFT_HOLDS,
+  LEGACY_HOLDS,
   MAX_FILE_BYTES,
   MAX_ROWS,
   SPECIMENS_LAYOUT,
@@ -112,8 +113,8 @@ describe("refusing a whole file", () => {
   it("refuses a file that cannot be read, and names why", async () => {
     const f = await sharedUploadFixture();
     expect(await refusal(f, new Uint8Array(MAX_FILE_BYTES + 1))).toBe("too_large");
-    // A CSV, which is what the old upload took, and an empty file.
-    expect(await refusal(f, bytesOf("specimenId,locality\n1,Corvallis\n"))).toBe("not_a_zip");
+    // A binary file that is no workbook, and an empty file. A text file is read as a CSV (test/csv-uploads.test.ts).
+    expect(await refusal(f, Uint8Array.from([1, 2, 0, 3, 4, 5]))).toBe("not_a_zip");
     expect(await refusal(f, bytesOf(""))).toBe("not_a_zip");
     expect(await refusal(f, buildWorkbook([["fieldNumber", "locality"], ["OBA1", "Corvallis"]]))).toBe("no_specimen_id_column");
     expect(await refusal(f, buildWorkbook([["specimenId", "locality"]]))).toBe("no_rows");
@@ -1368,7 +1369,7 @@ describeInOrder("the reasons", () => {
     // A partial run (one test by name) has not produced them all.
     if (seen.size < 10) return;
     // The drafts' own reasons are produced by test/volunteer-uploads.test.ts, which plans as a volunteer.
-    expect([...HOLD_REASONS].filter((r) => !seen.has(r) && !DRAFT_HOLDS.includes(r))).toEqual([]);
+    expect([...HOLD_REASONS].filter((r) => !seen.has(r) && !DRAFT_HOLDS.includes(r) && !LEGACY_HOLDS.includes(r))).toEqual([]);
   });
 });
 

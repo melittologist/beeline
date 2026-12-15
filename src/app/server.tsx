@@ -9,7 +9,7 @@ import {
 import { createHash } from "node:crypto";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -115,7 +115,7 @@ import { determinationPlan, recordDeterminations, recordedRows, type RecordedRow
 import { notesFile, samplesClaimedSummary, samplesNotes, staffNotes, volunteerNotes } from "./upload-notes.js";
 import { canAnnotate } from "./xlsx-annotate.js";
 import { ownIdentifications, ownVersion, withOwnIdentification } from "./own-identification.js";
-import type { ReadLimits } from "./xlsx-reader.js";
+import { formatOf, type ReadLimits, type SpreadsheetFormat } from "./xlsx-reader.js";
 import { keptName, type UploadArchive } from "./upload-archive.js";
 import {
   listRuns,
@@ -369,6 +369,13 @@ export interface AppDeps {
    */
   mintConn?: DuckDBConnection;
   /**
+   * The connection a file in old Beeline's format is looked up on (src/app/legacy-upload.ts): the lookup reads the store in one
+   * transaction, and a BEGIN on `conn`, which every request shares, would take other requests' statements into it and a
+   * ROLLBACK would undo them (src/app/locality-override.ts says the same of a staff point). Falls back to `conn` where a test
+   * passes one connection for everything.
+   */
+  legacyConn?: DuckDBConnection;
+  /**
    * What the dashboard's "Check iNaturalist now" reads with (beeline-yso):
    * the synced projects and the app's own token. Absent ⇒ the button is not
    * offered, as in tests that don't exercise it and on an instance that
@@ -449,6 +456,7 @@ export function createApp({
   conn,
   printConn,
   mintConn,
+  legacyConn,
   inatCheck,
   derivePaths,
   printRunsDir,
@@ -2979,9 +2987,16 @@ export function createApp({
     c.get("acting").impersonating ? c.text(c.get("m").errors.readOnlyImpersonating, 403) : null;
   /** The layout a person's file is read with: staff's, or a volunteer's own (VOLUNTEER_LAYOUT). */
   const layoutFor = (staff: boolean): UploadLayout => (staff ? (uploadLayout ?? SPECIMENS_LAYOUT) : VOLUNTEER_LAYOUT);
+  /** What a file in old Beeline's format is compared against: the export's own query, run on the store's connection. */
+  const legacyDep = (legacyConn ?? conn) === undefined ? {} : { legacy: { conn: (legacyConn ?? conn)!, sampleChangesPath: samplePaths.log } };
   const uploadFolder = (id: number) => join(uploadsPath, String(id));
   // Always this name: what the person called the file is kept in the store and never reaches the file system.
-  const uploadFile = (id: number) => join(uploadFolder(id), "upload.xlsx");
+  const uploadFile = (id: number, format: SpreadsheetFormat = "xlsx") => join(uploadFolder(id), format === "csv" ? "upload.csv" : "upload.xlsx");
+  /** The kept file's path, whichever kind of file it is. */
+  const keptFile = async (id: number): Promise<{ path: string; format: SpreadsheetFormat }> => {
+    const csv = uploadFile(id, "csv");
+    return (await access(csv).then(() => true, () => false)) ? { path: csv, format: "csv" } : { path: uploadFile(id), format: "xlsx" };
+  };
   const refusalText = (m: Messages, refused: Extract<Parsed, { ok: false }>) =>
     refused.refusal === "repeated_column"
       ? m.uploads.refusedRepeatedColumn(refused.detail ?? "")
@@ -3064,7 +3079,8 @@ export function createApp({
       console.error(`upload ${id} refused: its folder ${uploadFolder(id)} cannot be made (${(err as Error).message})`);
       return errorResponse(c, "failed", { err: err as Error });
     }
-    const keptAt = uploadFile(id);
+    // A CSV is kept as a CSV, so what is on disk says what it is.
+    const keptAt = uploadFile(id, formatOf(bytes) === "csv" ? "csv" : "xlsx");
     const session = c.get("session");
     // Kept in Drive once it is read and before its row is written, so a file
     // that is refused never reaches Drive, and a row never names a copy that
@@ -3095,6 +3111,11 @@ export function createApp({
             : { text: w.samplesFile, link: { href: uploadPageHref("samples"), label: w.toSamples } },
           400,
         );
+      }
+      // A file in old Beeline's format is staff's alone: a volunteer's determination comes from the volunteer.
+      if (parsed.upload.layout.legacy === true && !staff) {
+        await rm(uploadFolder(id), { recursive: true, force: true });
+        return uploadForm(c, kind, m.uploads.refused.staff_only_legacy!, 400);
       }
       const uploadedAt = new Date();
       if (uploadArchive !== null) {
@@ -3175,7 +3196,7 @@ export function createApp({
     const m = c.get("m");
     let bytes: Buffer;
     try {
-      bytes = await readFile(uploadFile(row.entity_id));
+      bytes = await readFile((await keptFile(row.entity_id)).path);
     } catch {
       return { problem: c.html(await page(c, m.uploads.title, <UploadProblem m={m} message={m.uploads.page.fileMissing} />), 500) };
     }
@@ -3185,7 +3206,8 @@ export function createApp({
     }
     let parsed = await parseAnyUpload(new Uint8Array(bytes), uploadReadLimits, layout);
     // Staff's file from someone who is no longer staff: read as staff's, compared and never saved (CodeRabbit).
-    let staffFile = layout !== VOLUNTEER_LAYOUT;
+    // A file in old Beeline's format is staff's, read as staff's whoever the layout asked for.
+    let staffFile = layout !== VOLUNTEER_LAYOUT || (parsed.ok && parsed.upload.layout.legacy === true);
     if (!parsed.ok && parsed.refusal === "staff_file") {
       parsed = await parseAnyUpload(new Uint8Array(bytes), uploadReadLimits, layoutFor(true));
       staffFile = true;
@@ -3250,7 +3272,7 @@ export function createApp({
       return { kind: "samples" as const, plan, outcomes, noted: samplesNotes(m, kept.upload, plan, outcomes, !c.get("admin")) };
     }
     if (kept.staffFile) {
-      const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...(c.get("admin") ? {} : { view: { reader: readerOf(c) } }) });
+      const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...legacyDep, ...(c.get("admin") ? {} : { view: { reader: readerOf(c) } }) });
       // Staff's determinations become new determinations (beeline-kgyd.14); someone no longer staff is only shown the comparison.
       if (!c.get("admin")) return { kind: "staff" as const, plan: compared, dets: null, noted: staffNotes(m, kept.upload, compared) };
       const dets = await determinationPlan(db, compared);
@@ -3341,7 +3363,8 @@ export function createApp({
           samples={samples}
           determinations={determinations}
           staff={c.get("admin")}
-          notesCopy={!canAnnotate(kept.bytes, kept.upload.sheetName).ok}
+          notesCopy={kept.upload.format === "xlsx" && !canAnnotate(kept.bytes, kept.upload.sheetName).ok}
+          legacyFormat={kept.upload.layout.legacy === true}
         />,
       ),
     );
@@ -3379,9 +3402,11 @@ export function createApp({
       return again.ok ? again.upload : null;
     };
     const { bytes } = await notesFile(db, c.get("m"), kept.bytes, kept.upload, outcome.noted.notes, outcome.kind === "samples" ? "samples" : outcome.kind === "staff" ? "staff" : "volunteer", reread);
+    // A CSV comes back as a CSV.
+    const csv = kept.upload.format === "csv";
     return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
-      "content-type": XLSX_CONTENT_TYPE,
-      "content-disposition": `attachment; filename="beeline-upload-${row.entity_id}-with-notes.xlsx"`,
+      "content-type": csv ? "text/csv; charset=utf-8" : XLSX_CONTENT_TYPE,
+      "content-disposition": `attachment; filename="beeline-upload-${row.entity_id}-with-notes.${csv ? "csv" : "xlsx"}"`,
     });
   });
 
@@ -3458,7 +3483,7 @@ export function createApp({
     const applied = async () => (await db.selectFrom("upload_applied").select("upload_id").where("upload_id", "=", row.entity_id).executeTakeFirst()) !== undefined;
     // A second submission whose page was worked out after the first recorded sees the recorded rows as the same as Beeline has: it is told what was recorded.
     const stale = async () => ((await applied()) ? c.redirect(uploadHref(row.entity_id), 303) : previewPage(c, row, kept, await uploadOutcome(c, row, kept), true));
-    const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by });
+    const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...legacyDep });
     const dets = await determinationPlan(db, compared);
     if (dets.digest !== asked || dets.lines.length === 0) return stale();
     // One turn at a time, the turn that saves a volunteer's drafts (src/app/determine.ts): two recordings cannot both write.

@@ -167,10 +167,12 @@ export async function uploadFixture(
   const db = createKysely(instance);
   const paths = await scratchPaths();
   /** The app over this store, signed in as one of the fixture's people. */
+  const legacyConn = await instance.connect();
   const appAs = (who: keyof typeof people) => createApp({
     ...paths,
     db,
     conn,
+    legacyConn,
     // Sandbox, not development: development makes everyone an admin (beeline-6va).
     config: { environment: "sandbox" as const, origin: "http://localhost:3054", exportsDir: join(dirname(paths.uploadsDir), "exports") },
     inat: unusedInat,

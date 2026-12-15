@@ -12,6 +12,7 @@ import { dateText, type DeterminationLine, type RecordedRow } from "./upload-det
 import { NOTE_COLUMN, type HeldItem, type ParsedUpload, type SeasonSplit, type UploadPlan } from "./upload-plan.js";
 import { writeXlsx, type XlsxWriterOptions } from "./xlsx.js";
 import { annotateWorkbook } from "./xlsx-annotate.js";
+import { csvRecords, csvText } from "./xlsx-reader.js";
 
 /**
  * What an upload's page and its file with notes say (beeline-kgyd.7, Peter, 2026-11-18: "Karla has hundreds (at
@@ -153,9 +154,12 @@ function reasonsOf(m: Messages, items: readonly HeldItem[]): string {
         ? n.columnMissing(h.detail)
         : h.reason === "determiner_unknown"
           ? n.determinerUnknown(h.detail)
-          : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous" || h.reason === "determiner_ambiguous" || h.reason === "date_before_collection"
-            ? n.reason[h.reason]!.replace("{name}", () => h.detail)
-            : (n.reason[h.reason] ?? h.reason),
+          : h.reason === "name_columns_disagree"
+            ? // The detail is what the name columns say, a line break, then what scientificName says.
+              n.reason[h.reason]!.replace("{parts}", () => h.detail.split("\n")[0] || n.nothing).replace("{name}", () => h.detail.split("\n")[1] || n.nothing)
+            : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous" || h.reason === "determiner_ambiguous" || h.reason === "date_before_collection" || h.reason === "field_number_unknown"
+              ? n.reason[h.reason]!.replace("{name}", () => h.detail)
+              : (n.reason[h.reason] ?? h.reason),
     );
   }
   return [...said].join(" ");
@@ -468,6 +472,8 @@ export async function notesFile(
   audience: Audience | "samples",
   reread: (bytes: Uint8Array) => Promise<ParsedUpload | null>,
 ): Promise<{ bytes: Uint8Array; copy: boolean }> {
+  // A CSV comes back as the same CSV, with the note column after the last column.
+  if (upload.format === "csv") return { bytes: csvWithNotes(original, upload, notes), copy: false };
   const existing = upload.header.indexOf(NOTE_COLUMN);
   const patched = annotateWorkbook(original, {
     sheetName: upload.sheetName,
@@ -482,6 +488,40 @@ export async function notesFile(
     if (again !== null && sameCells(upload, again)) return { bytes: patched.bytes, copy: false };
   }
   return { bytes: await notesCopy(db, m, upload, notes, audience), copy: true };
+}
+
+/** A CSV field, quoted when it holds a comma, a quote or a line break, or begins or ends with a space. */
+const csvField = (text: string): string => (/[",\r\n]|^\s|\s$/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
+
+/**
+ * The person's own CSV with the note column added after its last column, or written into the column of that name where an
+ * earlier file with notes had one. Every cell is as the person wrote it; a blank line stays a blank line. The line ends
+ * are theirs (CRLF if the file used it), and a file with a byte order mark, or one that was not UTF-8 (Excel's "CSV
+ * (Comma delimited)" is Windows-1252), comes back in UTF-8 with the mark, which Excel reads correctly.
+ */
+export function csvWithNotes(original: Uint8Array, upload: ParsedUpload, notes: ReadonlyMap<number, string>): Uint8Array {
+  const { text, utf8, bom } = csvText(original);
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const existing = upload.header.indexOf(NOTE_COLUMN);
+  // The records as the person wrote them: the headings with their own spacing, rows above the header and blank lines as they were.
+  const records = csvRecords(original);
+  const width = Math.max(records[upload.headerRow - 1]?.length ?? 0, ...upload.rows.map(({ cells }) => Math.max(-1, ...cells.keys()) + 1));
+  const at = existing === -1 ? width : existing;
+  const lines = records.map((cells, index) => {
+    const row = index + 1;
+    // Only the note cell is ours: a record above the header, or a blank one, is written back as it was.
+    if (row < upload.headerRow || cells.every((c) => c === "")) return cells.map(csvField).join(",");
+    const out = Array.from({ length: Math.max(at + 1, cells.length) }, (_, i) => cells[i] ?? "");
+    out[at] = row === upload.headerRow ? NOTE_COLUMN : (notes.get(row) ?? "");
+    return out.map(csvField).join(",");
+  });
+  const body = new TextEncoder().encode(lines.join(eol) + eol);
+  if (!bom && utf8) return body;
+  // The byte order mark, in front of the body without a copy through a JS array of every byte.
+  const out = new Uint8Array(3 + body.length);
+  out.set([0xef, 0xbb, 0xbf], 0);
+  out.set(body, 3);
+  return out;
 }
 
 /** Whether two readings of a file give every row the same cells, the note column aside. */

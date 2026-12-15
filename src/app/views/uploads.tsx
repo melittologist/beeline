@@ -82,9 +82,20 @@ function WhatApplyingChanges({ m, kind, staff }: { m: Messages; kind: UploadKind
         ))}
       </ul>
       {staff && kind === "specimens" && (
-        <p>
-          <a href={uploadPageHref("samples")}>{w.samplesFileLink}</a>
-        </p>
+        <>
+          <h2>{w.legacyHeading}</h2>
+          <p>{w.legacyIntro}</p>
+          <ul>
+            {w.legacy.map((line) => (
+              <li>
+                <strong>{line.columns}.</strong> {line.text}
+              </li>
+            ))}
+          </ul>
+          <p>
+            <a href={uploadPageHref("samples")}>{w.samplesFileLink}</a>
+          </p>
+        </>
       )}
     </>
   );
@@ -129,7 +140,7 @@ export function Uploads({
         <h2>{u.form.heading}</h2>
         <form method="post" action={uploadPageHref(kind)} enctype="multipart/form-data" class="form-column">
           <Field id="file" label={u.form.fileLabel} hint={!staff ? u.form.fileHintVolunteer : samples ? u.form.fileHintSamples : u.form.fileHint}>
-            <input id="file" name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+            <input id="file" name="file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required />
           </Field>
           {staff && <TextField id="reference" name="reference" label={u.form.referenceLabel} hint={u.form.referenceHint} />}
           <p class="row">
@@ -210,11 +221,12 @@ export interface SamplesPreview {
 }
 
 /** Columns the file has that Beeline did not read, and tabs it did not read: a line each, only where there are any. */
-function NotRead({ m, unrecognised, otherSheets, read }: { m: Messages; unrecognised: UnrecognisedColumn[]; otherSheets: string[]; read?: string }) {
+function NotRead({ m, unrecognised, otherSheets, read, legacy = false }: { m: Messages; unrecognised: UnrecognisedColumn[]; otherSheets: string[]; read?: string; legacy?: boolean }) {
   const p = m.uploads.page;
   return (
     <>
-      {unrecognised.length > 0 && (
+      {unrecognised.length > 0 && legacy && <p>{p.unrecognisedLegacy(m.format.list(unrecognised.map((c) => c.header)))}</p>}
+      {unrecognised.length > 0 && !legacy && (
         <p>{p.unrecognised(m.format.list(unrecognised.map((c) => (c.probably === null ? c.header : p.probably(c.header, c.probably)))))}</p>
       )}
       {otherSheets.length > 0 && <p>{p.otherSheets(m.format.list(otherSheets), read)}</p>}
@@ -234,6 +246,7 @@ export function UploadPreview({
   determinations = null,
   staff = true,
   notesCopy = false,
+  legacyFormat = false,
 }: {
   m: Messages;
   upload: UploadDetail;
@@ -253,6 +266,8 @@ export function UploadPreview({
   staff?: boolean;
   /** The file with notes is a copy Beeline makes, since the person's own file cannot have a column added safely. */
   notesCopy?: boolean;
+  /** The file is in old Beeline's format, whose unread columns are the most of it. */
+  legacyFormat?: boolean;
 }) {
   const p = m.uploads.page;
   const total = (of: SeasonSplit) => of.active + of.settled + of.unplaced;
@@ -367,7 +382,7 @@ export function UploadPreview({
       {samplesSummary !== null && samplesSummary.unknownCollectors.length > 0 && (
         <p>{p.samplesUnknownCollectors(m.format.list(samplesSummary.unknownCollectors.map((c) => p.samplesUnknownCollector(c.name, c.rows))))}</p>
       )}
-      <NotRead m={m} unrecognised={unrecognised} otherSheets={otherSheets} read={samplesSummary !== null ? "samples" : undefined} />
+      <NotRead m={m} unrecognised={unrecognised} otherSheets={otherSheets} read={samplesSummary !== null ? "samples" : undefined} legacy={legacyFormat} />
       {samples !== null && samples.canApply && samplesSummary !== null && (
         <form method="post" action={`${uploadHref(upload.entity_id)}/apply-samples`}>
           <input type="hidden" name="digest" value={samples.digest} />

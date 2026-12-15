@@ -96,7 +96,7 @@ describe("uploading a file", () => {
     const body = await (await f.app.request("/specimens/upload")).text();
     expect(body).toContain(`enctype="multipart/form-data"`);
     expect(body).toContain(`type="file"`);
-    expect(body).toContain(`accept=".xlsx,${XLSX}"`);
+    expect(body).toContain(`accept=".xlsx,.csv,${XLSX},text/csv"`);
     expect(body).toContain(en.uploads.form.fileLabel);
     expect(body).toContain(en.uploads.none);
     expect(body).not.toContain("placeholder=");
@@ -128,15 +128,16 @@ describe("uploading a file", () => {
     expect(await none.text()).toContain(en.uploads.refused.noFile);
   });
 
-  it("refuses a CSV, and tells the person to download the Excel file and edit that", async () => {
+  it("refuses a file that is neither an Excel file nor text, and a text file that is not one of Beeline's", async () => {
     const f = await wideFixture();
-    const res = await upload(f, "specimenId,locality\n1,Corvallis\n", "edited.csv");
-    expect(res.status).toBe(400);
-    const body = await res.text();
-    expect(body).toContain(esc(en.uploads.refused.not_a_zip!));
-    expect(en.uploads.refused.not_a_zip).toMatch(/Download the Excel file, edit that/);
-    // Under any name: a CSV called .xlsx is still not a workbook.
-    expect((await upload(f, "specimenId,locality\n1,Corvallis\n", "edited.xlsx")).status).toBe(400);
+    // Bytes with a zero in them are no CSV, and are no zip either.
+    const binary = await upload(f, Uint8Array.from([1, 2, 3, 0, 5, 6, 7, 8, 9]), "edited.csv");
+    expect(binary.status).toBe(400);
+    expect(await binary.text()).toContain(esc(en.uploads.refused.not_a_zip!));
+    // Text is read as a CSV, under any name, and has to have Beeline's columns.
+    const text = await upload(f, "locality,county\nCorvallis,Benton\n", "edited.xlsx");
+    expect(text.status).toBe(400);
+    expect(await text.text()).toContain(esc(en.uploads.refused.no_specimen_id_column!));
     expect(await uploadCount(f)).toBe(0);
     expect(await kept(f)).toEqual([]);
   });

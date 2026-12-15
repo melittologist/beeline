@@ -191,12 +191,19 @@ export function legacyExportSql(
   // Without staging (a store built from iNaturalist alone) every staged
   // column is simply NULL: the same query, with the join replaced by nothing.
   // With it, a column the store's staging predates is NULL the same way.
+  // Given a set of specimens, every aggregate, group-by and window below covers only those specimens and their samples,
+  // so a few specimens cost a few specimens' work, not the whole corpus's. The CTEs `wanted_specimen` and `wanted_sample` exist
+  // only then; without them the text is the nightly export's, unchanged. The rows are the same either way.
+  const only = specimens !== null;
+  const ofSpecimens = (col: string, joiner = "AND") => (only ? ` ${joiner} ${col} IN (SELECT entity_id FROM wanted_specimen)` : "");
+  const ofSamples = (col: string, joiner = "AND") => (only ? ` ${joiner} ${col} IN (SELECT sample_id FROM wanted_sample)` : "");
+  const ofStagedRows = only ? ` WHERE _id IN (SELECT _id FROM legacy_specimen_number WHERE sample_id IN (SELECT sample_id FROM wanted_sample))` : "";
   const column = (c: string) =>
     staging?.has(c) ? `CAST("${c}" AS VARCHAR) AS "${c}"` : `CAST(NULL AS VARCHAR) AS "${c}"`;
   const staged = staging
     ? `LEFT JOIN legacy_specimen_number lsn
          ON lsn.sample_id = sp.sample_id AND lsn.specimen_number = sp.specimen_number
-       LEFT JOIN (SELECT ${STAGED.map(column).join(", ")} FROM legacy_occurrence) lo ON lo._id = lsn._id`
+       LEFT JOIN (SELECT ${STAGED.map(column).join(", ")} FROM legacy_occurrence${ofStagedRows}) lo ON lo._id = lsn._id`
     : `LEFT JOIN (SELECT ${STAGED.map(column).join(", ")}) lo ON false`;
   const rank = (r: string) => `max(CASE WHEN a.rank = '${r}' THEN a.scientific_name END)`;
   const t = (expr: string) => `nullif(CAST(${expr} AS VARCHAR), '')`;
@@ -292,7 +299,7 @@ disagreeing AS (
          -- The plant each old row names by its lowest rank, a row naming none
          -- counting as one more (beeline-qpys).
          count(DISTINCT coalesce(${plain(namedPlant("r"))}, '')) > 1 AS plant
-  FROM legacy_specimen_number lsn JOIN ${rowSource} r ON r._id = lsn._id
+  FROM legacy_specimen_number lsn JOIN ${rowSource} r ON r._id = lsn._id${ofSamples("lsn.sample_id", "WHERE")}
   GROUP BY lsn.sample_id
 )`
     : "";
@@ -303,7 +310,7 @@ disagreeing AS (
   LEFT JOIN sample_location_override slc ON slc.sample_id = sp.sample_id
   LEFT JOIN sample_county_follows_district bcd ON bcd.sample_id = sp.sample_id
   LEFT JOIN (SELECT _id, ${[...ROW_FIELDS, ...END_FIELDS, "recordedBy", "firstName", "lastName"].map((f) => `CAST("${f}" AS VARCHAR) AS "${f}"`).join(", ")}
-             FROM ${rowSource}) lr ON lr._id = lo._id${
+             FROM ${rowSource}${ofStagedRows}) lr ON lr._id = lo._id${
                promoted
                  ? `
   LEFT JOIN legacy_person_map lpm ON lpm.fn IS NOT DISTINCT FROM nullif(trim(lr."firstName"), '')
@@ -370,8 +377,10 @@ disagreeing AS (
   const oldsPlant = `(${ownPlant} OR ${oldFiner})`;
   const plantCol = (col: string, model: string) => `CASE WHEN ${oldsPlant} THEN lo."${col}" ELSE ${model} END`;
   const rows = `
-WITH RECURSIVE up(node_id, anc_id) AS (
-  SELECT entity_id, entity_id FROM animal
+WITH RECURSIVE ${only ? `wanted_specimen(entity_id) AS (${specimens}),
+wanted_sample AS (SELECT DISTINCT sample_id FROM specimen WHERE entity_id IN (SELECT entity_id FROM wanted_specimen)),
+` : ""}up(node_id, anc_id) AS (
+  SELECT entity_id, entity_id FROM animal${only ? " WHERE entity_id IN (SELECT animal_id FROM determination WHERE specimen_id IN (SELECT entity_id FROM wanted_specimen))" : ""}
   UNION ALL
   SELECT up.node_id, a.filed_under_id FROM up JOIN animal_tree a ON a.entity_id = up.anc_id WHERE a.filed_under_id IS NOT NULL
 ),
@@ -400,7 +409,7 @@ plant_lineage AS (
          max(t.name) FILTER (WHERE t.rank = 'genus') AS genus
   FROM sample_host h
   JOIN inat_taxon_ancestor a ON a.inat_taxon_id = h.current_taxon_id
-  LEFT JOIN inat_taxon t ON t.inat_taxon_id = a.ancestor_id
+  LEFT JOIN inat_taxon t ON t.inat_taxon_id = a.ancestor_id${ofSamples("h.sample_id", "WHERE")}
   GROUP BY h.sample_id
   HAVING bool_and(t.inat_taxon_id IS NOT NULL)
 ),
@@ -409,11 +418,11 @@ plant_lineage AS (
 host_follows AS (
   SELECT DISTINCT s.entity_id AS sample_id
   FROM sample s JOIN observation_host f ON f.inat_id = s.inat_observation_id
-  WHERE f.host_taxon_id IS NOT NULL AND f.host_taxon_id = s.host_inat_taxon_id
+  WHERE f.host_taxon_id IS NOT NULL AND f.host_taxon_id = s.host_inat_taxon_id${ofSamples("s.entity_id")}
 ),
 latest AS (
   SELECT d.*, row_number() OVER (PARTITION BY d.specimen_id, d.is_expert ORDER BY d.recorded_at DESC, d.entity_id DESC) AS rn
-  FROM determination d
+  FROM determination d${ofSpecimens("d.specimen_id", "WHERE")}
 ),
 expert AS (SELECT * FROM latest WHERE is_expert AND rn = 1),
 -- Sex and caste as the newest expert determination that states them: an
@@ -424,7 +433,7 @@ stated AS (
   SELECT specimen_id,
          arg_max(sex, (recorded_at, entity_id)) FILTER (WHERE nullif(sex, '') IS NOT NULL) AS sex,
          arg_max(caste, (recorded_at, entity_id)) FILTER (WHERE nullif(caste, '') IS NOT NULL) AS caste
-  FROM determination WHERE is_expert
+  FROM determination WHERE is_expert${ofSpecimens("specimen_id")}
   GROUP BY specimen_id
 ),
 volunteer AS (SELECT * FROM latest WHERE NOT is_expert AND rn = 1),
@@ -436,13 +445,13 @@ ${history === null ? "" : `-- When each specimen's determinations last crossed i
 determination_times AS (
   SELECT d.specimen_id, max(${iso("d.recorded_at")}) AS happened_at
   FROM determination d
-  WHERE d.channel <> 'ecdysis_import'
+  WHERE d.channel <> 'ecdysis_import'${ofSpecimens("d.specimen_id")}
   GROUP BY d.specimen_id
 ),`}
 printed AS (
   SELECT pl.specimen_id, max(r.printed_at) AS printed_at
   FROM printed_label pl JOIN print_run r ON r.entity_id = pl.print_run_id
-  WHERE r.printed_at IS NOT NULL AND r.canceled_at IS NULL
+  WHERE r.printed_at IS NOT NULL AND r.canceled_at IS NULL${ofSpecimens("pl.specimen_id")}
   GROUP BY pl.specimen_id
 ),
 -- Several collectors are written the way the legacy register wrote a shared
@@ -457,7 +466,7 @@ collectors AS (
          string_agg(coalesce(${labelInitials("p")},
                              CASE WHEN nullif(p.given_name, '') IS NOT NULL THEN concat(left(p.given_name, 1), '.') ELSE '' END),
                     ' | ' ORDER BY sc.position) AS initials
-  FROM sample_collector sc JOIN person p ON p.entity_id = sc.person_id
+  FROM sample_collector sc JOIN person p ON p.entity_id = sc.person_id${ofSamples("sc.sample_id", "WHERE")}
   GROUP BY sc.sample_id
 )${disagreeing},
 rows AS (
@@ -624,7 +633,10 @@ rows AS (
     -- printing, and its sample's history of the fields the file shows.
     ${history === null ? 'CAST(NULL AS VARCHAR) AS "beelineModified"' : `greatest(${iso("sp.created_at")}, dm.happened_at, ${iso("sd.recorded_at")}, ${iso("pr.printed_at")}, hm.happened_at) AS "beelineModified"`},
     -- (the composite sort is computed from these columns below)
-    sp.entity_id AS sort_tiebreak
+    sp.entity_id AS sort_tiebreak,
+    -- The expert determination whose name and determiner the row shows (none: the old record's own text, or nothing). Not a column of
+    -- the file; an upload reads it to know which determination an edit is an edit of.
+    e.entity_id AS shown_determination
   FROM specimen sp
   JOIN sample s ON s.entity_id = sp.sample_id
   LEFT JOIN sample_primary_collector pc ON pc.sample_id = s.entity_id

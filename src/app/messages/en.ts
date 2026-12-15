@@ -2985,12 +2985,12 @@ export const en = {
   uploads: {
     title: "Edited downloads",
     headingSpecimens: "Upload edited specimens",
-    ledeSpecimens: "Upload the Excel file for editing specimens that you downloaded from Specimens and edited.",
+    ledeSpecimens: "Upload the Excel file or the CSV file for editing specimens that you downloaded from Specimens and edited.",
     headingSamples: "Upload edited samples",
-    ledeSamples: "Upload the Excel file for editing samples that you downloaded from Samples and edited.",
+    ledeSamples: "Upload the Excel file or the CSV file for editing samples that you downloaded from Samples and edited.",
     headingVolunteer: "Upload your identifications",
     introVolunteer:
-      "Upload the Excel file you downloaded from Specimens and edited. Beeline says how many of your identifications it can save, and saves them when you choose. If some can't be saved, you can download your file with a note on each row saying why.",
+      "Upload the Excel file or the CSV file you downloaded from Specimens and edited. Beeline says how many of your identifications it can save, and saves them when you choose. If some can't be saved, you can download your file with a note on each row saying why.",
     linkFromSpecimens: "Upload an edited Excel file",
     /** What applying a file changes and what it never changes, in the words of the preview page's kinds (page.changeKinds). */
     what: {
@@ -3027,6 +3027,16 @@ export const en = {
         "The grey columns.",
         "A sample's dates, method, place and coordinates. Edit those in the samples file.",
       ],
+      legacyHeading: "A file in old Beeline's format",
+      legacyIntro:
+        "Staff can also upload a file in the old Beeline's format, from a program's Data tab or the file of every occurrence, after editing it, as an Excel file or a CSV file. Beeline finds each row by fieldNumber, not by specimenId, and leaves out a row that changed in Beeline since you downloaded it.",
+      legacy: [
+        {
+          columns: "scientificName, or family, genus, subgenus and specificEpithet, with identifiedBy, sex and caste",
+          text: "Each row whose identification differs is recorded as a new determination, with no date identified. Leave beelineModified as it is.",
+        },
+        { columns: "occurrenceRemarks", text: "Shown on the next page, and not changed." },
+      ] as ReadonlyArray<{ columns: string; text: string }>,
       samplesFileLink: "Upload edited samples",
       volunteer: [
         {
@@ -3038,13 +3048,13 @@ export const en = {
     },
     form: {
       heading: "Upload a file",
-      fileLabel: "Excel file",
+      fileLabel: "Excel or CSV file",
       fileHint:
-        "The Excel file for editing specimens from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD.",
+        "The Excel file or the CSV file for editing specimens from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD. A CSV file comes back as a CSV file, with a note on each row. A file may have only the rows you changed.",
       fileHintSamples:
-        "The Excel file for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its sampleId and sampleVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD.",
+        "The Excel file or the CSV file for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its sampleId and sampleVersion columns as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD. A CSV file comes back as a CSV file, with a note on each row. A file may have only the rows you changed.",
       fileHintVolunteer:
-        "The Excel file from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them.",
+        "The Excel file or the CSV file from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them.",
       referenceLabel: "Request behind the file (optional)",
       referenceHint:
         "Where the request came from, so a change can be traced to who asked for it: an email's message id or a link to an issue, such as https://github.com/example/example/issues/1. Never an address or a name.",
@@ -3052,8 +3062,8 @@ export const en = {
     },
     /** A file posted on the page of the other kind: said once, with a link to the page it belongs on. */
     wrongPage: {
-      samplesFile: "That is the Excel file for editing samples, so Beeline did not read it here.",
-      specimensFile: "That is the Excel file for editing specimens, so Beeline did not read it here.",
+      samplesFile: "That is the file for editing samples, so Beeline did not read it here.",
+      specimensFile: "That is the file for editing specimens, so Beeline did not read it here.",
       toSamples: "Upload it on the samples upload page.",
       toSpecimens: "Upload it on the specimens upload page.",
     },
@@ -3068,7 +3078,7 @@ export const en = {
       too_large_unpacked:
         "That file needs far more memory to open than its size suggests, so Beeline did not read it. Download the Excel file again and edit that.",
       not_a_zip:
-        "Beeline reads only the Excel files it gives you to download, and this is not an Excel file. Download the Excel file, edit that, and upload it. A CSV file, or an older .xls file, is not read.",
+        "Beeline reads an Excel file or a CSV file, and this is neither. Download the Excel file, edit that, and upload it. An older .xls file is not read.",
       not_a_workbook:
         "This file is not a spreadsheet Beeline can read. Download the Excel file, edit that, and upload it.",
       unreadable:
@@ -3087,6 +3097,8 @@ export const en = {
         "This file has no sampleId column, so Beeline cannot tell which sample each row is about. Download the Excel file from Samples again and edit the new file, leaving that column in.",
       staff_only_samples:
         "Only staff can upload the Excel file for editing samples for now. Download the Excel file from Specimens and edit that to name your own bees.",
+      staff_only_legacy:
+        "Only staff can upload a file in the old Beeline's format. Download the Excel file from Specimens and edit that to name your own bees.",
       staff_file:
         "This is the file program staff download: its names are the ones Beeline keeps for each bee, an expert's among them, not yours, so Beeline did not read it. Download the Excel file from Specimens again and edit that one: it has your own identifications in it.",
     } as Record<string, string>,
@@ -3246,6 +3258,9 @@ export const en = {
       unrecognised: (columns: string) =>
         `Beeline didn't read these columns: ${columns}. Put a heading back exactly as it was in the download to have it read.`,
       probably: (header: string, meant: string) => `${header} (probably ${meant})`,
+      /** A file in old Beeline's format: most of its columns are not read, and the ones that are are named. */
+      unrecognisedLegacy: (columns: string) =>
+        `This file is in the old Beeline's format. Beeline read its fieldNumber, scientificName, family, genus, subgenus, specificEpithet, sex, caste, identifiedBy, occurrenceRemarks and beelineModified columns, and didn't read these: ${columns}.`,
       otherSheets: (tabs: string, read = "specimens") => `Beeline read only the tab named ${read}, not ${tabs}.`,
       notFound: "No such upload.",
       fileMissing: "The file this upload kept is no longer on disk, so it cannot be compared again.",
@@ -3365,6 +3380,22 @@ export const en = {
         latitude_range: "the latitude isn't between -90 and 90.",
         longitude_range: "the longitude isn't between -180 and 180.",
         uncertainty_invalid: "the coordinate uncertainty must be a whole number of meters above zero.",
+        no_field_number: "the fieldNumber cell is empty. Put back the one from your download.",
+        field_number_unknown:
+          "Beeline has no specimen with the fieldNumber {name}. If your spreadsheet rewrote it, as 1.23E+15 for a long number or without its leading zeros, put back the one from your download.",
+        field_number_shared:
+          "more than one specimen in Beeline has this fieldNumber, so Beeline can't tell which one this row is. Edit these specimens in the Excel file from Specimens.",
+        modified_unreadable:
+          "the beelineModified cell isn't a time written as the download wrote it, such as 2026-11-15T03:00:00Z, which your spreadsheet may have rewritten. Put back the one from your download.",
+        name_columns_disagree:
+          "the name columns say {parts} and scientificName says {name}, which are different names. Change one so they agree, or put one back as it was.",
+        name_parts_without_genus: "the name columns give an epithet with no genus. Fill in the genus, or edit scientificName instead.",
+        qualifier_unclear:
+          "this name has a qualifier (cf., aff. or nr.) in Beeline, and the name in your file is written without it. Beeline can't tell whether you meant to remove it. To change a qualifier, use the Excel file from Specimens.",
+        name_parts_alone:
+          "a name is made of the genus and the epithet, so changing only the subgenus or the family doesn't change it. Edit scientificName instead.",
+        history_unreadable:
+          "Beeline couldn't read the history of this sample's changes just now, so it can't tell whether this bee changed since the file was downloaded. Try the upload again in a few minutes.",
         specimen_changed_since:
           "this bee changed in Beeline after the file was downloaded, so this row's change wasn't used. Make it again on Identify specimens, or in a new download.",
         sample_changed_since:
