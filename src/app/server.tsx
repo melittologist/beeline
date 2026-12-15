@@ -145,7 +145,7 @@ import {
 import { PersonPage, Roster } from "./views/roster.js";
 import { ObserverPage, UnclaimedPage } from "./views/unclaimed.js";
 import { RegistrationsPage } from "./views/registrations.js";
-import { listRegistrations, registrationOf } from "./registrations.js";
+import { listRegistrations, parseRegistrationsQuery, registrationOf, registrationsParams, type RegistrationsQuery } from "./registrations.js";
 import { AddPersonPage } from "./views/add-person.js";
 import { accountStanding, inatProfiles, parseInatAccount, turnedAway, type InatProfile, type InatProfiles } from "./add-person.js";
 import { bindablePeople, listUnclaimed, mintNow, observerDetail, type ObserverDetail } from "./unclaimed.js";
@@ -4960,13 +4960,17 @@ export function createApp({
   // linked to. Admin-gated, and refused outright while impersonating, as
   // every staff write is. Nothing on these pages is an address or an email
   // address; Beeline holds neither.
-  const showRegistrations = async (c: Context<AppEnv>, opts: { notice?: string; problem?: string } = {}) => {
+  const showRegistrations = async (
+    c: Context<AppEnv>,
+    opts: { notice?: string; problem?: string; query?: RegistrationsQuery } = {},
+  ) => {
     const m = c.get("m");
+    const query = opts.query ?? parseRegistrationsQuery(new URL(c.req.url).searchParams);
     return c.html(
       await page(
         c,
         m.registrations.title,
-        <RegistrationsPage m={m} listing={await listRegistrations(db)} notice={opts.notice} problem={opts.problem} />,
+        <RegistrationsPage m={m} listing={await listRegistrations(db)} notice={opts.notice} problem={opts.problem} query={query} />,
       ),
       opts.problem === undefined ? 200 : 422,
     );
@@ -5022,8 +5026,10 @@ export function createApp({
     const form = await c.req.formData();
     const fromPerson = form.get("return") === "person";
     const typed = String(form.get("ideal_logic_id") ?? "").trim();
+    // The filter and order the page had, handed back so the view survives the decision.
+    const view = parseRegistrationsQuery(new URLSearchParams(String(form.get("view") ?? "")));
     const refuse = (why: string) =>
-      fromPerson ? showPerson(c, undefined, why) : showRegistrations(c, { problem: why });
+      fromPerson ? showPerson(c, undefined, why) : showRegistrations(c, { problem: why, query: view });
     if (kind === "link" && typed === "") return refuse(r.refused.blankId);
     const decided = await oneDecisionAtATime(() =>
       decideRegistration(db, {
@@ -5054,7 +5060,8 @@ export function createApp({
       );
     }
     const savedId = outcome === "linked" ? `&id=${encodeURIComponent(typed)}` : "";
-    return c.redirect(`/registrations?saved=${outcome}&for=${personId}${savedId}#collectors`);
+    const rest = registrationsParams(view).toString();
+    return c.redirect(`/registrations?saved=${outcome}&for=${personId}${savedId}${rest === "" ? "" : `&${rest}`}#collectors`);
   };
   app.post("/registrations/:id/link", decideFromScreen("link"));
   app.post("/registrations/:id/none", decideFromScreen("none"));
