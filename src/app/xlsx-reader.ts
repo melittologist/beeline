@@ -76,7 +76,7 @@ type WireReply =
   | { ok: false; refusal: Extract<XlsxRead, { ok: false }>["refusal"]; sheets?: string[] };
 
 interface WorkerInput {
-  kind: "xlsx-read";
+  kind: "xlsx-read" | "csv-read";
   bytes: Uint8Array;
   limits: ReadLimits;
 }
@@ -105,6 +105,60 @@ export async function readXlsx(bytes: Uint8Array, limits: Partial<ReadLimits> = 
     ok: true,
     sheet: { name: reply.name, rows: reply.rows.map((r): XlsxRow => ({ row: r.row, cells: new Map(r.cells.map(([c, text, type]) => [c, { text, type } satisfies XlsxCell])) })) },
     otherSheets: reply.otherSheets,
+  };
+}
+
+/**
+ * What an upload may be: an Excel workbook or a CSV file, told apart by the bytes and not by the name. A workbook is a
+ * zip. A CSV is text, and any other file that is not an old Office file and holds no zero byte is read as one, so the
+ * file that is not either fails further on for having no headings Beeline knows.
+ */
+export type SpreadsheetFormat = "xlsx" | "csv";
+export function formatOf(bytes: Uint8Array): SpreadsheetFormat | "binary" {
+  if (bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) return "xlsx";
+  if (bytes.byteLength >= OLE_HEADER.length && OLE_HEADER.every((b, i) => bytes[i] === b)) return "binary";
+  // A zero byte in the first few kilobytes is a binary file; a text file in any of the usual encodings has none.
+  const head = bytes.subarray(0, 8192);
+  return head.includes(0) ? "binary" : "csv";
+}
+
+/**
+ * Text from the bytes of a CSV: UTF-8, with or without a byte order mark; or, where the bytes are not UTF-8, Windows-1252,
+ * which is what Excel's "CSV (Comma delimited)" writes.
+ */
+export function csvText(bytes: Uint8Array): { text: string; utf8: boolean; bom: boolean } {
+  const bom = bytes.byteLength >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  try {
+    return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes), utf8: true, bom };
+  } catch {
+    return { text: new TextDecoder("windows-1252").decode(bytes), utf8: false, bom: false };
+  }
+}
+
+/**
+ * An uploaded file, whichever it is. A CSV is one sheet of text cells (`type: "text"`, whatever they look like: a
+ * CSV has no cell types, and a value a spreadsheet rewrote on the way through is read as the text it now is).
+ */
+export async function readSpreadsheet(bytes: Uint8Array, limits: Partial<ReadLimits> = {}): Promise<XlsxRead & { format: SpreadsheetFormat }> {
+  const kind = formatOf(bytes);
+  if (kind === "xlsx" || bytes.byteLength === 0 || kind === "binary") {
+    return { ...(await readXlsx(bytes, limits)), format: "xlsx" } as XlsxRead & { format: SpreadsheetFormat };
+  }
+  const all = { ...DEFAULT_READ_LIMITS, ...limits };
+  if (bytes.byteLength > all.maxBytes) return { ok: false, refusal: "too_large", format: "csv" };
+  if (all.inThread === true) return { ...readCsvHere(bytes, all), format: "csv" };
+  let reply: WireReply;
+  try {
+    reply = await inWorker({ kind: "csv-read", bytes, limits: all });
+  } catch {
+    return { ok: false, refusal: "unreadable", format: "csv" };
+  }
+  if (!reply.ok) return { ok: false, refusal: reply.refusal, format: "csv" };
+  return {
+    ok: true,
+    format: "csv",
+    sheet: { name: reply.name, rows: reply.rows.map((r): XlsxRow => ({ row: r.row, cells: new Map(r.cells.map(([c, text, type]) => [c, { text, type } satisfies XlsxCell])) })) },
+    otherSheets: [],
   };
 }
 
@@ -256,11 +310,47 @@ export function readXlsxHere(bytes: Uint8Array, limits: Partial<ReadLimits> = {}
   }
 }
 
+/**
+ * A CSV, in this thread: SheetJS reads it as text and keeps every cell as written (`raw`), so `007`, `1E+15` and
+ * `11/15/2026 3:00` come through as typed. It handles quoted commas and line breaks, and CRLF. The byte order mark is
+ * taken off first. The sheet is named `csv`.
+ */
+export function readCsvHere(bytes: Uint8Array, limits: Partial<ReadLimits> = {}): XlsxRead {
+  const { maxRows, maxCellsPerRow } = { ...DEFAULT_READ_LIMITS, ...limits };
+  try {
+    const { text } = csvText(bytes);
+    const book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true, dense: true, FS: ",", cellFormula: false, cellHTML: false, cellStyles: false, sheetRows: maxRows + 1 });
+    const name = book.SheetNames[0];
+    const sheet = name === undefined ? undefined : book.Sheets[name];
+    if (sheet === undefined) return { ok: true, sheet: { name: "csv", rows: [] }, otherSheets: [] };
+    const data = (sheet as XLSX.WorkSheet & { "!data"?: Array<Array<XLSX.CellObject | undefined> | undefined> })["!data"] ?? [];
+    const rows: XlsxRow[] = [];
+    for (let r = 0; r < data.length; r++) {
+      const line = data[r];
+      if (line === undefined) continue;
+      const cells = new Map<number, XlsxCell>();
+      for (let c = 0; c < line.length; c++) {
+        const cell = line[c];
+        if (cell === undefined || cell.v === undefined || cell.v === null) continue;
+        if (cells.size >= maxCellsPerRow) return { ok: false, refusal: "too_wide" };
+        cells.set(c, { text: String(cell.v), type: "text" });
+      }
+      if (cells.size === 0) continue;
+      if (rows.length >= maxRows) return { ok: false, refusal: "too_many_rows" };
+      rows.push({ row: r + 1, cells });
+    }
+    return { ok: true, sheet: { name: "csv", rows }, otherSheets: [] };
+  } catch {
+    return { ok: false, refusal: "unreadable" };
+  }
+}
+
 // --- The worker's half ---
 
-if (!isMainThread && parentPort !== null && (workerData as WorkerInput | null)?.kind === "xlsx-read") {
+const workerKind = (workerData as WorkerInput | null)?.kind;
+if (!isMainThread && parentPort !== null && (workerKind === "xlsx-read" || workerKind === "csv-read")) {
   const { bytes, limits } = workerData as WorkerInput;
-  const read = readXlsxHere(bytes, limits);
+  const read = workerKind === "csv-read" ? readCsvHere(bytes, limits) : readXlsxHere(bytes, limits);
   const reply: WireReply = read.ok
     ? {
         ok: true,

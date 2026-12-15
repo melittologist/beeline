@@ -51,7 +51,7 @@ export function Uploads({
         <h2>{u.form.heading}</h2>
         <form method="post" action="/uploads" enctype="multipart/form-data" class="form-column">
           <Field id="file" label={u.form.fileLabel} hint={staff ? u.form.fileHint : u.form.fileHintVolunteer}>
-            <input id="file" name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+            <input id="file" name="file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required />
           </Field>
           {staff && <TextField id="reference" name="reference" label={u.form.referenceLabel} hint={u.form.referenceHint} />}
           <p class="row">

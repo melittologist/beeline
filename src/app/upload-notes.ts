@@ -12,6 +12,7 @@ import { dateText, type DeterminationLine, type RecordedRow } from "./upload-det
 import { NOTE_COLUMN, type HeldItem, type ParsedUpload, type SeasonSplit, type UploadPlan } from "./upload-plan.js";
 import { writeXlsx, type XlsxWriterOptions } from "./xlsx.js";
 import { annotateWorkbook } from "./xlsx-annotate.js";
+import { csvText } from "./xlsx-reader.js";
 
 /**
  * What an upload's page and its file with notes say (beeline-kgyd.7, Peter, 2026-11-18: "Karla has hundreds (at
@@ -468,6 +469,8 @@ export async function notesFile(
   audience: Audience | "samples",
   reread: (bytes: Uint8Array) => Promise<ParsedUpload | null>,
 ): Promise<{ bytes: Uint8Array; copy: boolean }> {
+  // A CSV comes back as the same CSV, with the note column after the last column.
+  if (upload.format === "csv") return { bytes: csvWithNotes(original, upload, notes), copy: false };
   const existing = upload.header.indexOf(NOTE_COLUMN);
   const patched = annotateWorkbook(original, {
     sheetName: upload.sheetName,
@@ -482,6 +485,41 @@ export async function notesFile(
     if (again !== null && sameCells(upload, again)) return { bytes: patched.bytes, copy: false };
   }
   return { bytes: await notesCopy(db, m, upload, notes, audience), copy: true };
+}
+
+/** A CSV field, quoted when it holds a comma, a quote or a line break, or begins or ends with a space. */
+const csvField = (text: string): string => (/[",\r\n]|^\s|\s$/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
+
+/**
+ * The person's own CSV with the note column added after its last column, or written into the column of that name where an
+ * earlier file with notes had one. Every cell is as the person wrote it; a blank line stays a blank line. The line ends
+ * are theirs (CRLF if the file used it), and a file with a byte order mark, or one that was not UTF-8 (Excel's "CSV
+ * (Comma delimited)" is Windows-1252), comes back in UTF-8 with the mark, which Excel reads correctly.
+ */
+export function csvWithNotes(original: Uint8Array, upload: ParsedUpload, notes: ReadonlyMap<number, string>): Uint8Array {
+  const { text, utf8, bom } = csvText(original);
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const existing = upload.header.indexOf(NOTE_COLUMN);
+  const widest = Math.max(upload.header.length, ...upload.rows.map(({ cells }) => Math.max(-1, ...cells.keys()) + 1));
+  const at = existing === -1 ? widest : existing;
+  const line = (cells: ReadonlyArray<string | undefined>, note: string) => {
+    const out = Array.from({ length: Math.max(at + 1, cells.length) }, (_, i) => cells[i] ?? "");
+    out[at] = note;
+    return out.map(csvField).join(",");
+  };
+  const byRow = new Map(upload.rows.map((r) => [r.row, r]));
+  const last = Math.max(upload.headerRow, ...upload.rows.map((r) => r.row));
+  const lines: string[] = [];
+  for (let row = 1; row <= last; row++) {
+    if (row === upload.headerRow) lines.push(line(upload.header, NOTE_COLUMN));
+    else {
+      const found = byRow.get(row);
+      if (found === undefined) lines.push("");
+      else lines.push(line(Array.from({ length: Math.max(-1, ...found.cells.keys()) + 1 }, (_, i) => found.cells.get(i)?.text), notes.get(row) ?? ""));
+    }
+  }
+  const body = new TextEncoder().encode(lines.join(eol) + eol);
+  return bom || !utf8 ? Uint8Array.from([0xef, 0xbb, 0xbf, ...body]) : body;
 }
 
 /** Whether two readings of a file give every row the same cells, the note column aside. */

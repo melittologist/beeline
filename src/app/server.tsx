@@ -9,7 +9,7 @@ import {
 import { createHash } from "node:crypto";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -115,7 +115,7 @@ import { determinationPlan, recordDeterminations, recordedRows, type RecordedRow
 import { notesFile, samplesClaimedSummary, samplesNotes, staffNotes, volunteerNotes } from "./upload-notes.js";
 import { canAnnotate } from "./xlsx-annotate.js";
 import { ownIdentifications, ownVersion, withOwnIdentification } from "./own-identification.js";
-import type { ReadLimits } from "./xlsx-reader.js";
+import { formatOf, type ReadLimits, type SpreadsheetFormat } from "./xlsx-reader.js";
 import { keptName, type UploadArchive } from "./upload-archive.js";
 import {
   listRuns,
@@ -2977,7 +2977,12 @@ export function createApp({
   const layoutFor = (staff: boolean): UploadLayout => (staff ? (uploadLayout ?? SPECIMENS_LAYOUT) : VOLUNTEER_LAYOUT);
   const uploadFolder = (id: number) => join(uploadsPath, String(id));
   // Always this name: what the person called the file is kept in the store and never reaches the file system.
-  const uploadFile = (id: number) => join(uploadFolder(id), "upload.xlsx");
+  const uploadFile = (id: number, format: SpreadsheetFormat = "xlsx") => join(uploadFolder(id), format === "csv" ? "upload.csv" : "upload.xlsx");
+  /** The kept file's path, whichever kind of file it is. */
+  const keptFile = async (id: number): Promise<{ path: string; format: SpreadsheetFormat }> => {
+    const csv = uploadFile(id, "csv");
+    return (await access(csv).then(() => true, () => false)) ? { path: csv, format: "csv" } : { path: uploadFile(id), format: "xlsx" };
+  };
   const refusalText = (m: Messages, refused: Extract<Parsed, { ok: false }>) =>
     refused.refusal === "repeated_column"
       ? m.uploads.refusedRepeatedColumn(refused.detail ?? "")
@@ -3043,7 +3048,8 @@ export function createApp({
       console.error(`upload ${id} refused: its folder ${uploadFolder(id)} cannot be made (${(err as Error).message})`);
       return errorResponse(c, "failed", { err: err as Error });
     }
-    const keptAt = uploadFile(id);
+    // A CSV is kept as a CSV, so what is on disk says what it is.
+    const keptAt = uploadFile(id, formatOf(bytes) === "csv" ? "csv" : "xlsx");
     const session = c.get("session");
     // Kept in Drive once it is read and before its row is written, so a file
     // that is refused never reaches Drive, and a row never names a copy that
@@ -3140,7 +3146,7 @@ export function createApp({
     const m = c.get("m");
     let bytes: Buffer;
     try {
-      bytes = await readFile(uploadFile(row.entity_id));
+      bytes = await readFile((await keptFile(row.entity_id)).path);
     } catch {
       return { problem: c.html(await page(c, m.uploads.title, <UploadProblem m={m} message={m.uploads.page.fileMissing} />), 500) };
     }
@@ -3306,7 +3312,7 @@ export function createApp({
           samples={samples}
           determinations={determinations}
           staff={c.get("admin")}
-          notesCopy={!canAnnotate(kept.bytes, kept.upload.sheetName).ok}
+          notesCopy={kept.upload.format === "xlsx" && !canAnnotate(kept.bytes, kept.upload.sheetName).ok}
         />,
       ),
     );
@@ -3344,9 +3350,11 @@ export function createApp({
       return again.ok ? again.upload : null;
     };
     const { bytes } = await notesFile(db, c.get("m"), kept.bytes, kept.upload, outcome.noted.notes, outcome.kind === "samples" ? "samples" : outcome.kind === "staff" ? "staff" : "volunteer", reread);
+    // A CSV comes back as a CSV.
+    const csv = kept.upload.format === "csv";
     return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
-      "content-type": XLSX_CONTENT_TYPE,
-      "content-disposition": `attachment; filename="beeline-upload-${row.entity_id}-with-notes.xlsx"`,
+      "content-type": csv ? "text/csv; charset=utf-8" : XLSX_CONTENT_TYPE,
+      "content-disposition": `attachment; filename="beeline-upload-${row.entity_id}-with-notes.${csv ? "csv" : "xlsx"}"`,
     });
   });
 

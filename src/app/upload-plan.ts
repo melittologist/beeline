@@ -19,7 +19,7 @@ import { otherPrograms, type ChangedRecord, type OtherProgram } from "./upload-a
 import { ownIdentifications, ownVersion, withOwnIdentification } from "./own-identification.js";
 import { oregonToday } from "../oregon-today.js";
 import { columnName, type CellType, type XlsxCell, type XlsxRead, type XLSX_REFUSALS } from "./xlsx.js";
-import { readXlsx, type ReadLimits } from "./xlsx-reader.js";
+import { readSpreadsheet, type ReadLimits, type SpreadsheetFormat } from "./xlsx-reader.js";
 
 /**
  * The columns of the specimens download whose cells take one of a few words,
@@ -588,6 +588,8 @@ export const STAFF_VIEW: Viewpoint = { reader: STAFF_READER };
 export interface ParsedUpload {
   /** Which columns are read from the file: the specimens layout, unless a test or a later upload says otherwise. */
   layout: Layout;
+  /** An Excel workbook, or a CSV file, whose result file comes back as the same kind. */
+  format: SpreadsheetFormat;
   /** Column name to its position in a row. */
   columns: Map<string, number>;
   /** Every heading of the file by its position, "" where there is none: what the file with notes repeats. */
@@ -615,7 +617,7 @@ const squashed = (header: string) => header.replace(/\s+/g, "").toLowerCase();
  */
 export async function parseUpload(bytes: Uint8Array, limits: Partial<ReadLimits> = {}, layout: Layout = SPECIMENS_LAYOUT): Promise<Parsed> {
   // The sheet the download names, which is the one the person edits; a workbook with only one sheet is read whatever it is called.
-  const read = await readXlsx(bytes, { maxBytes: MAX_FILE_BYTES, maxRows: MAX_ROWS + 1, sheetName: layout.sheetName, ...limits });
+  const read = await readSpreadsheet(bytes, { maxBytes: MAX_FILE_BYTES, maxRows: MAX_ROWS + 1, sheetName: layout.sheetName, ...limits });
   return parseSheet(read, layout);
 }
 
@@ -626,7 +628,7 @@ export async function parseUpload(bytes: Uint8Array, limits: Partial<ReadLimits>
  * what is missing, and not that a specimen column is).
  */
 export async function parseAnyUpload(bytes: Uint8Array, limits: Partial<ReadLimits> = {}, layout: Layout = SPECIMENS_LAYOUT): Promise<Parsed> {
-  const read = await readXlsx(bytes, { maxBytes: MAX_FILE_BYTES, maxRows: MAX_ROWS + 1, sheetName: [layout.sheetName, SAMPLES_SHEET_NAME], ...limits });
+  const read = await readSpreadsheet(bytes, { maxBytes: MAX_FILE_BYTES, maxRows: MAX_ROWS + 1, sheetName: [layout.sheetName, SAMPLES_SHEET_NAME], ...limits });
   if (read.ok) {
     const headings = new Set([...(read.sheet.rows[0]?.cells.values() ?? [])].map((c) => c.text.trim()));
     if (!headings.has("specimenId") && (headings.has("sampleId") || read.sheet.name === SAMPLES_SHEET_NAME)) return parseSheet(read, SAMPLES_LAYOUT);
@@ -634,7 +636,7 @@ export async function parseAnyUpload(bytes: Uint8Array, limits: Partial<ReadLimi
   return parseSheet(read, layout);
 }
 
-function parseSheet(read: XlsxRead, layout: Layout): Parsed {
+function parseSheet(read: XlsxRead & { format: SpreadsheetFormat }, layout: Layout): Parsed {
   if (!read.ok) return { ok: false, refusal: read.refusal, ...(read.sheets === undefined ? {} : { detail: JSON.stringify(read.sheets) }) };
   const [head, ...body] = read.sheet.rows;
   const known = new Set<string>(layout.known);
@@ -670,7 +672,7 @@ function parseSheet(read: XlsxRead, layout: Layout): Parsed {
   if (rows.length > MAX_ROWS) return { ok: false, refusal: "too_many_rows" };
   if (rows.length === 0) return { ok: false, refusal: "no_rows" };
   const header = Array.from({ length: headings.length }, (_, at) => headings[at] ?? "");
-  return { ok: true, upload: { layout, columns, header, sheetName: read.sheet.name, headerRow: head?.row ?? 1, unrecognised, otherSheets: read.otherSheets.filter((n) => !(REFERENCE_TABS as readonly string[]).includes(n)), rows } };
+  return { ok: true, upload: { layout, format: read.format, columns, header, sheetName: read.sheet.name, headerRow: head?.row ?? 1, unrecognised, otherSheets: read.otherSheets.filter((n) => !(REFERENCE_TABS as readonly string[]).includes(n)), rows } };
 }
 
 // --- Reading a cell ---

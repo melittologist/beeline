@@ -2986,18 +2986,18 @@ export const en = {
     title: "Edited downloads",
     heading: "Compare an edited download",
     intro:
-      "Upload an Excel file for editing specimens that you downloaded from Specimens, or one for editing samples that you downloaded from Samples, and edited. Beeline counts what differs from what it has, and gives the file back with a note on each row. From a samples file, staff can apply the new rows as trap samples, and can tick the kinds of change to make to existing samples. From a specimens file, staff can record the changed determinations, each as a new determination. Everything else in the files is only shown, not applied.",
+      "Upload an Excel file or a CSV file for editing specimens that you downloaded from Specimens, or one for editing samples that you downloaded from Samples, and edited. Beeline counts what differs from what it has, and gives the file back with a note on each row. From a samples file, staff can apply the new rows as trap samples, and can tick the kinds of change to make to existing samples. From a specimens file, staff can record the changed determinations, each as a new determination. Everything else in the files is only shown, not applied.",
     headingVolunteer: "Upload your identifications",
     introVolunteer:
-      "Upload the Excel file you downloaded from Specimens and edited. Beeline says how many of your identifications it can save, and saves them when you choose. If some can't be saved, you can download your file with a note on each row saying why.",
+      "Upload the Excel file or the CSV file you downloaded from Specimens and edited. Beeline says how many of your identifications it can save, and saves them when you choose. If some can't be saved, you can download your file with a note on each row saying why.",
     linkFromSpecimens: "Upload an edited Excel file",
     form: {
       heading: "Upload a file",
-      fileLabel: "Excel file",
+      fileLabel: "Excel or CSV file",
       fileHint:
-        "The Excel file for editing specimens from Specimens, or for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns (sampleId and sampleVersion in the samples file) as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD.",
+        "The Excel file or the CSV file for editing specimens from Specimens, or for editing samples from Samples, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns (sampleId and sampleVersion in the samples file) as they are: Beeline finds each row by them. Keep the cells you edit formatted as text, and type a date as YYYY-MM-DD. A CSV file comes back as a CSV file, with a note on each row.",
       fileHintVolunteer:
-        "The Excel file from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them.",
+        "The Excel file or the CSV file from Specimens, up to 20 MB and 20,000 rows. Leave its specimenId and specimenVersion columns as they are: Beeline finds each row by them.",
       referenceLabel: "Request behind the file (optional)",
       referenceHint:
         "Where the request came from, so a change can be traced to who asked for it: an email's message id or a link to an issue, such as https://github.com/example/example/issues/1. Never an address or a name.",
@@ -3014,7 +3014,7 @@ export const en = {
       too_large_unpacked:
         "That file needs far more memory to open than its size suggests, so Beeline did not read it. Download the Excel file from Specimens again and edit that.",
       not_a_zip:
-        "Beeline reads only the Excel file from Specimens, and this is not an Excel file. Download the Excel file from Specimens, edit that, and upload it. A CSV file, or an older .xls file, is not read.",
+        "Beeline reads an Excel file or a CSV file, and this is neither. Download the Excel file from Specimens, edit that, and upload it. An older .xls file is not read.",
       not_a_workbook:
         "This file is not a spreadsheet Beeline can read. Download the Excel file from Specimens, edit that, and upload it.",
       unreadable:
