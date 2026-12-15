@@ -371,6 +371,22 @@ const ENDPOINTS: Endpoint[] = [
   },
   {
     method: "POST",
+    route: "/people/:id/expert",
+    summary:
+      "Mark a person as an expert determiner, or take the mark away, as the card on their page does. The id is the person's id or their iNaturalist login. A determination in a staff upload is recorded as expert only when its determiner is marked; a person nobody has marked is not one. Saying what is already so records nothing.",
+    needs: "staff key",
+    body: { expert: "true to mark the person, false to take the mark away", reason: "string of at most 200 characters, optional", reference: REFERENCE },
+    answers: "{ person_id, display_name, outcome, expert } where outcome is recorded or unchanged",
+  },
+  {
+    method: "GET",
+    route: "/experts",
+    summary: "The people who are expert determiners now, by name, with who marked them and when, the reason and the reference given.",
+    needs: "staff key",
+    answers: "{ experts: [{ person_id, display_name, decided_by, decided_at, reason, reference }] }",
+  },
+  {
+    method: "POST",
     route: "/newsletters/:slug/issues",
     summary:
       "Send one emailed issue of a newsletter, such as the communique (slug communique), to be shown on the site. Refused (403 `sender_refused`) unless the sender is one the newsletter accepts. Sending a message_id that is already kept changes nothing and answers with the issue kept. A message already kept is not checked against the sender list, so an issue can be sent again after its sender has left it. Any image file that has gone missing is written first, so sending every issue again restores the images. files_missing lists the SHA-256 names of the files the kept issue names that are still absent from disk after the request. Each image's type is found from its first bytes (PNG, JPEG, GIF or WebP; never SVG), whatever content_type says. The request may be up to 12 MB, with at most 40 images of at most 1 MB each and at most 8 MB of images (decoded) between them. The answer never carries the issue's text.",
