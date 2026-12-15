@@ -123,32 +123,49 @@ WITH named AS (
 ),
 direct AS (
   SELECT n.*,
-         coalesce(ei.is_adjustment, false) AS is_adjustment,
-         ei.occurrence_id,
          CASE WHEN n.judged_id IS NULL THEN n.source_said_expert
               ELSE u.person_id IS NOT NULL OR c.person_id IS NOT NULL END AS direct_counts
   FROM named n
   LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = n.judged_id
   LEFT JOIN expert_coverage c ON c.person_id = n.judged_id AND c.animal_id = n.animal_id
-  LEFT JOIN (SELECT determination_id, bool_or(coalesce(nomenclatural_adjustment, false)) AS is_adjustment, min(occurrence_id) AS occurrence_id
-             FROM ecdysis_identification GROUP BY determination_id) ei ON ei.determination_id = n.entity_id
 ),
--- Each run of an occurrence's identifications starts at one that is not an adjustment and holds the adjustments after it.
-run AS (
-  SELECT x.*,
-         sum(CASE WHEN x.is_adjustment THEN 0 ELSE 1 END) OVER (
-           PARTITION BY x.specimen_id, x.channel, coalesce(x.occurrence_id, '') ORDER BY x.recorded_at, x.entity_id
-           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS run_no
+-- The Ecdysis identification behind each determination, one row each. Only the adjustments, a few hundred rows, are
+-- looked at below, so nothing here costs a read of the whole determination table.
+ecdysis AS (
+  SELECT determination_id, bool_or(coalesce(nomenclatural_adjustment, false)) AS is_adjustment, min(occurrence_id) AS occurrence_id
+  FROM ecdysis_identification GROUP BY determination_id
+),
+adjustment AS (
+  SELECT x.entity_id, x.specimen_id, x.channel, x.recorded_at, x.direct_counts, coalesce(e.occurrence_id, '') AS occurrence_key
   FROM direct x
+  JOIN ecdysis e ON e.determination_id = x.entity_id AND e.is_adjustment
+),
+-- For each adjustment, the nearest earlier determination of the same specimen, channel and occurrence that is not itself
+-- an adjustment: the identification it renames.
+renamed AS (
+  SELECT a.entity_id AS adjustment_id, c.direct_counts,
+         row_number() OVER (PARTITION BY a.entity_id ORDER BY c.recorded_at DESC, c.entity_id DESC) AS nearness
+  FROM adjustment a
+  JOIN direct c ON c.specimen_id = a.specimen_id AND c.channel = a.channel
+               AND (c.recorded_at < a.recorded_at OR (c.recorded_at = a.recorded_at AND c.entity_id < a.entity_id))
+  LEFT JOIN ecdysis ce ON ce.determination_id = c.entity_id
+  WHERE coalesce(ce.is_adjustment, false) = false AND coalesce(ce.occurrence_id, '') = a.occurrence_key
+),
+-- With no earlier identification in Beeline, an adjustment follows the first adjustment of its occurrence, which is
+-- itself, so it counts as the source said or its determiner's marks decide.
+adjusted AS (
+  SELECT a.entity_id, a.specimen_id,
+         coalesce(r.direct_counts,
+                  first_value(a.direct_counts) OVER (PARTITION BY a.specimen_id, a.channel, a.occurrence_key ORDER BY a.recorded_at, a.entity_id)) AS counts_as_expert
+  FROM adjustment a
+  LEFT JOIN renamed r ON r.adjustment_id = a.entity_id AND r.nearness = 1
 )
-SELECT r.entity_id, r.specimen_id, r.animal_id, r.qualifier, r.verbatim_identification, r.sex, r.caste, r.determiner_id,
-       r.determiner_name, r.channel, r.determined_on, r.determined_on_precision, r.recorded_at, r.notes,
-       r.source_said_expert,
-       CASE WHEN r.is_adjustment
-            THEN first_value(r.direct_counts) OVER (
-                   PARTITION BY r.specimen_id, r.channel, coalesce(r.occurrence_id, ''), r.run_no ORDER BY r.recorded_at, r.entity_id)
-            ELSE r.direct_counts END AS counts_as_expert
-FROM run r;
+SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier, d.verbatim_identification, d.sex, d.caste, d.determiner_id,
+       d.determiner_name, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
+       d.source_said_expert,
+       coalesce(j.counts_as_expert, d.direct_counts) AS counts_as_expert
+FROM direct d
+LEFT JOIN adjusted j ON j.entity_id = d.entity_id AND j.specimen_id = d.specimen_id;
 COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name only one person has) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did. source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
 COMMENT ON COLUMN determination_judged.entity_id IS 'The determination, determination.entity_id.';
 COMMENT ON COLUMN determination_judged.specimen_id IS 'As determination.specimen_id.';
