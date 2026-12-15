@@ -155,7 +155,7 @@ describe("the row above the table", () => {
     expect(page).not.toContain("results-header");
     // Reachable as text in reading order, not only through the button.
     expect(row).toContain(`<p class="visually-hidden">${s.count(3)}</p>`);
-    expect(row).toContain(`href="/uploads"`);
+    expect(row).toContain(`href="/specimens/upload"`);
     expect(row).toContain(` ${d.upload}</a>`);
     expect(row).toContain(`aria-label="${en.uploads.linkFromSpecimens}"`);
     // Ahead of the table, which comes after it.
@@ -172,7 +172,7 @@ describe("the row above the table", () => {
     expect(row).toContain(`<p class="table-count">${s.count(0)}</p>`);
     expect(row).not.toContain("download-menu");
     expect(row).not.toContain("visually-hidden");
-    expect(row).toContain(`href="/uploads"`);
+    expect(row).toContain(`href="/specimens/upload"`);
   });
 
   it("while marking shows the mode's note and the count as plain text, and no buttons", async () => {
@@ -182,7 +182,7 @@ describe("the row above the table", () => {
     expect(marking).toContain(s.bulk.leave);
     expect(marking).toContain(`<p class="table-count">${s.count(3)}</p>`);
     expect(marking).not.toContain("download-menu");
-    expect(marking).not.toContain(`href="/uploads"`);
+    expect(marking).not.toContain(`href="/specimens/upload"`);
     expect(marking).not.toContain(s.bulk.start);
   });
 
@@ -200,7 +200,7 @@ describe("the row above the table", () => {
     expect(volunteer).not.toContain(d.editNote);
     // The volunteer has no bulk action, and has Upload.
     expect(volunteer).not.toContain(s.bulk.start);
-    expect(bar(volunteer)).toContain(`href="/uploads"`);
+    expect(bar(volunteer)).toContain(`href="/specimens/upload"`);
   });
 
   it("says in the panel when the filters select more rows than an upload reads, and not otherwise", () => {
@@ -233,7 +233,7 @@ describe("the samples listing keeps every download, upload and note it had", () 
     expect(panel).toContain(`</span>${d.download}</a><p class="quiet">${inPage(d.note)}</p>`);
     expect(panel).toContain(`href="/samples.xlsx?`);
     expect(panel).toContain(`</span>${d.editSamples}</a><p class="quiet">${inPage(d.editSamplesNote)}</p>`);
-    expect(row).toContain(`href="/uploads"`);
+    expect(row).toContain(`href="/samples/upload"`);
     expect(d.editSamplesNote).toContain("20,000");
     expect(d.editSamplesNote).not.toContain("beside this button");
   });
@@ -244,7 +244,7 @@ describe("the samples listing keeps every download, upload and note it had", () 
     const row = bar(page);
     expect(row).toContain(`href="/samples.csv"`);
     expect(row).not.toContain(".xlsx");
-    expect(row).not.toContain(`href="/uploads"`);
+    expect(row).not.toContain(`href="/samples/upload"`);
     expect(row).toContain(m.downloadCount(1));
   });
 });

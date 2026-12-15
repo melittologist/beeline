@@ -622,7 +622,7 @@ function ListingActions({
           <p class="table-count">{copy.count(total)}</p>
         )}
         {upload && !marking && (
-          <LinkButton href="/uploads" variant="tonal" label={m.uploads.linkFromSpecimens}>
+          <LinkButton href={`${path}/upload`} variant="tonal" label={m.uploads.linkFromSpecimens}>
             <ArrowUpTrayIcon /> {m.listings.csv.upload}
           </LinkButton>
         )}

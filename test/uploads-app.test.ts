@@ -36,7 +36,7 @@ const upload = (f: UploadFixture, file: Uint8Array | string, fileName = "edited.
   const body = new FormData();
   body.set("file", new File([file as BlobPart], fileName, { type: XLSX }));
   for (const [k, v] of Object.entries(fields)) body.set(k, v);
-  return f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN, ...(cookie === undefined ? {} : { cookie }) }, body });
+  return f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN, ...(cookie === undefined ? {} : { cookie }) }, body });
 };
 
 /** Every row a later slice would change, as text, so a before and an after can be compared. */
@@ -61,9 +61,9 @@ const kept = async (f: UploadFixture) => {
 describe("uploads: who may use them", () => {
   it("lets a volunteer upload their own file, and offers them the link (beeline-kgyd.7; test/volunteer-uploads.test.ts)", async () => {
     const f = await wideFixture("volunteer");
-    expect((await f.app.request("/uploads")).status).toBe(200);
+    expect((await f.app.request("/specimens/upload")).status).toBe(200);
     const page = await (await f.app.request("/specimens?scope=all")).text();
-    expect(page).toContain(`href="/uploads"`);
+    expect(page).toContain(`href="/specimens/upload"`);
     expect(page).toContain("/specimens.xlsx?");
     expect((await f.app.request("/specimens.xlsx?scope=all")).status).toBe(200);
   });
@@ -71,7 +71,7 @@ describe("uploads: who may use them", () => {
   it("refuses staff who are viewing Beeline as somebody else", async () => {
     const f = await wideFixture();
     const cookie = `${IMPERSONATING_COOKIE}=${encodeURIComponent("Vera Volunteer")}`;
-    const get = await f.app.request("/uploads", { headers: { cookie } });
+    const get = await f.app.request("/specimens/upload", { headers: { cookie } });
     expect(get.status).toBe(403);
     const post = await upload(f, await f.download(), "edited.xlsx", {}, cookie);
     expect(post.status).toBe(403);
@@ -83,17 +83,17 @@ describe("uploads: who may use them", () => {
   it("links staff to it from the specimens listing, beside the Excel file, and from the exports", async () => {
     const f = await wideFixture();
     const page = await (await f.app.request("/specimens?scope=all")).text();
-    expect(page).toContain(`href="/uploads"`);
+    expect(page).toContain(`href="/specimens/upload"`);
     expect(page).toContain(en.uploads.linkFromSpecimens);
     expect(page).toContain(en.listings.csv.edit);
-    expect(await (await f.app.request("/exports")).text()).toContain(`href="/uploads"`);
+    expect(await (await f.app.request("/exports")).text()).toContain(`href="/specimens/upload"`);
   });
 });
 
 describe("uploading a file", () => {
   it("shows the form, which takes an Excel file, with the example in the hint and not as a placeholder", async () => {
     const f = await wideFixture();
-    const body = await (await f.app.request("/uploads")).text();
+    const body = await (await f.app.request("/specimens/upload")).text();
     expect(body).toContain(`enctype="multipart/form-data"`);
     expect(body).toContain(`type="file"`);
     expect(body).toContain(`accept=".xlsx,${XLSX}"`);
@@ -123,18 +123,18 @@ describe("uploading a file", () => {
     expect(en.uploads.refusedNoSuchSheet("Sheet1, Notes")).toMatch(/Keep the edited rows on a tab named specimens/);
     expect(await uploadCount(f)).toBe(0);
     expect(await kept(f)).toEqual([]);
-    const none = await f.app.request("/uploads", { method: "POST", headers: { origin: ORIGIN }, body: new FormData() });
+    const none = await f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body: new FormData() });
     expect(none.status).toBe(400);
     expect(await none.text()).toContain(en.uploads.refused.noFile);
   });
 
-  it("refuses a CSV, and tells the person to download the Excel file from Specimens and edit that", async () => {
+  it("refuses a CSV, and tells the person to download the Excel file and edit that", async () => {
     const f = await wideFixture();
     const res = await upload(f, "specimenId,locality\n1,Corvallis\n", "edited.csv");
     expect(res.status).toBe(400);
     const body = await res.text();
     expect(body).toContain(esc(en.uploads.refused.not_a_zip!));
-    expect(en.uploads.refused.not_a_zip).toMatch(/Download the Excel file from Specimens, edit that/);
+    expect(en.uploads.refused.not_a_zip).toMatch(/Download the Excel file, edit that/);
     // Under any name: a CSV called .xlsx is still not a workbook.
     expect((await upload(f, "specimenId,locality\n1,Corvallis\n", "edited.xlsx")).status).toBe(400);
     expect(await uploadCount(f)).toBe(0);
@@ -161,7 +161,7 @@ describe("uploading a file", () => {
     expect(await readdir(join(f.paths.uploadsDir, String(id)))).toEqual(["upload.xlsx"]);
     expect(Buffer.compare(await readFile(join(f.paths.uploadsDir, String(id), "upload.xlsx")), Buffer.from(bytes))).toBe(0);
     // And in the person's list, as a link.
-    expect(await (await f.app.request("/uploads")).text()).toContain(`<a href="/uploads/${id}">C:\\Users\\x\\my edited file.xlsx</a>`);
+    expect(await (await f.app.request("/specimens/upload")).text()).toContain(`<a href="/uploads/${id}">C:\\Users\\x\\my edited file.xlsx</a>`);
   });
 });
 
@@ -383,7 +383,7 @@ describe("the page and the file with notes", () => {
     expect(body).toContain(p.differ(1));
     expect((await notesOf(f, `/uploads/${id}`)).get(String(f.ids.a2))).toContain('file says "missing"');
     // Not in the staff member's own list.
-    expect(await (await f.app.request("/uploads")).text()).not.toContain("theirs.xlsx");
+    expect(await (await f.app.request("/specimens/upload")).text()).not.toContain("theirs.xlsx");
   });
 
   it("says when the kept file is gone, and refuses one whose bytes are not what arrived", async () => {
@@ -418,7 +418,7 @@ describe("the page and the file with notes", () => {
     const encoded = new Response(form);
     const contentType = encoded.headers.get("content-type")!;
     const asBytes = new Uint8Array(await encoded.arrayBuffer());
-    const streamed = await f.app.request("/uploads", {
+    const streamed = await f.app.request("/specimens/upload", {
       method: "POST",
       headers: { origin: ORIGIN, "content-type": contentType },
       body: new ReadableStream({
@@ -568,7 +568,7 @@ describeInOrder("reading an upload in a worker", () => {
     expect(res.status).toBe(400);
     expect(await res.text()).toContain(esc(en.uploads.refused.too_large_unpacked!));
     expect(await uploadCount(f)).toBe(0);
-    expect((await f.app.request("/uploads")).status).toBe(200);
+    expect((await f.app.request("/specimens/upload")).status).toBe(200);
     expect((await f.app.request("/specimens?scope=all")).status).toBe(200);
   }, 60_000);
 
