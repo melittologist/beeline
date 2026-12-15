@@ -181,7 +181,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
-import { decideExpert, expertStanding } from "../expert-determiners.js";
+import { decideExpert, expertStanding, listExperts } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
 import { loadDashboard } from "./dashboard.js";
@@ -687,6 +687,8 @@ export function createApp({
         setMembership: (input) => setMembership(input),
         setRegistration: (input) => setRegistration(input),
         setMailing: (input) => setMailing(input),
+        setExpert: (input) => setExpert(input),
+        listExperts: () => listExperts(db),
       },
       read: { changesPath: samplePaths.log, origin: config.origin },
       newsletters: { filesDir: newsletterFiles },
@@ -4799,6 +4801,18 @@ export function createApp({
       });
       if (!decided.ok) return { ok: false, refusal: "not_found" };
       return { ok: true, outcome: decided.outcome, person_id: id, was: decided.was, instruction: input.instruction };
+    });
+
+  /** Mark a person as an expert determiner, or not, for the API (beeline-kgyd.17); the page's form calls decideExpert the same way. */
+  const setExpert: PeopleDeps["setExpert"] = (input) =>
+    oneDecisionAtATime(async () => {
+      const handle = parsePersonHandle(input.handle);
+      const id = handle === null ? null : await resolvePersonHandle(db, handle);
+      if (id === null) return { ok: false, refusal: "not_found" };
+      const decided = await decideExpert(db, { personId: id, isExpert: input.expert, decidedBy: input.author, reason: input.reason, reference: input.reference });
+      if (!decided.ok) return { ok: false, refusal: "not_found" };
+      const person = await db.selectFrom("person").select("display_name").where("entity_id", "=", id).executeTakeFirstOrThrow();
+      return { ok: true, outcome: decided.outcome, person_id: id, display_name: person.display_name, expert: input.expert };
     });
 
   const setMembership: PeopleDeps["setMembership"] = (input) =>

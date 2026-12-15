@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { EXPERT_REASON_MAX, type ExpertListing } from "../expert-determiners.js";
 import { isWriteConflict } from "../write-conflict.js";
 import { apiError, type ApiEnv } from "./api.js";
 import { BadBody, check, parseObject, referenceOf, smallBody } from "./api-corrections.js";
@@ -30,7 +31,19 @@ export type SetMailingResult =
   | { ok: false; refusal: "not_found" }
   | { ok: false; refusal: "invalid"; problem: string };
 
+export type SetExpertResult =
+  | { ok: true; outcome: "saved" | "unchanged"; person_id: number; display_name: string; expert: boolean }
+  | { ok: false; refusal: "not_found" };
+
 export interface PeopleDeps {
+  /**
+   * Mark a person as an expert determiner, or take the mark away
+   * (src/expert-determiners.ts), as the card on the person's page does, in the
+   * same queue of one decision at a time. The handle is found inside the turn.
+   */
+  setExpert(input: { handle: string; expert: boolean; reason: string; reference: string | null; author: string }): Promise<SetExpertResult>;
+  /** The people who are expert determiners now, by name. */
+  listExperts(): Promise<ExpertListing[]>;
   /**
    * Record whether the person's printed labels are mailed or kept in the lab
    * (src/mailing-instructions.ts). There is no note: free text could
@@ -65,6 +78,60 @@ export interface PeopleDeps {
 }
 
 export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | undefined): void {
+  // Marks of expert determiners (beeline-kgyd.17). Staff only, as the card on the person's page is.
+  api.post("/people/:id/expert", smallBody, async (c) => {
+    if (!c.get("staff")) {
+      c.set("outcome", "forbidden");
+      return apiError(c, 403, "forbidden", "This needs a staff key held by someone who is staff.");
+    }
+    if (people === undefined) {
+      c.set("outcome", "unavailable");
+      return apiError(c, 503, "unavailable", "This Beeline cannot record decisions about people.");
+    }
+    let expert: boolean;
+    let reason: string;
+    let reference: string | undefined;
+    try {
+      const body = check(parseObject(await c.req.text()), { expert: "boolean", reason: "string", reference: "string" }, ["expert"]);
+      expert = body.expert as boolean;
+      reason = typeof body.reason === "string" ? body.reason.trim() : "";
+      if (reason.length > EXPERT_REASON_MAX) throw new BadBody(`"reason" may be at most ${EXPERT_REASON_MAX} characters.`);
+      reference = referenceOf(body);
+      if (reference !== undefined && reference.length > 500) throw new BadBody('"reference" may be at most 500 characters.');
+      c.set("reference", reference);
+    } catch (err) {
+      if (!(err instanceof BadBody)) throw err;
+      c.set("outcome", "invalid_request");
+      return apiError(c, 400, "invalid_request", err.message);
+    }
+    let result: SetExpertResult;
+    try {
+      result = await people.setExpert({ handle: c.req.param("id"), expert, reason, reference: reference ?? null, author: c.get("key").login });
+    } catch (err) {
+      if (isWriteConflict(err)) {
+        c.set("outcome", "busy");
+        return apiError(c, 409, "busy", "Another write to the store got there first, and nothing was recorded. Send the same request again.");
+      }
+      throw err;
+    }
+    if (!result.ok) {
+      c.set("outcome", "not_found");
+      return apiError(c, 404, "not found", "No such person.");
+    }
+    c.set("outcome", result.outcome);
+    return c.json({ person_id: result.person_id, display_name: result.display_name, outcome: result.outcome, expert: result.expert });
+  });
+
+  // Who is an expert determiner now: a few dozen people at most.
+  api.get("/experts", async (c) => {
+    if (!c.get("staff")) {
+      c.set("outcome", "forbidden");
+      return apiError(c, 403, "forbidden", "This needs a staff key held by someone who is staff.");
+    }
+    if (people === undefined) return apiError(c, 503, "unavailable", "This Beeline cannot list expert determiners.");
+    return c.json({ experts: await people.listExperts() });
+  });
+
   api.post("/people/:id/membership", smallBody, async (c) => {
     // Part of the route, not a check ahead of it, so a refusal is recorded under this route.
     if (!c.get("staff")) {

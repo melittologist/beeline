@@ -60,7 +60,7 @@ export type ExpertDecision = { ok: true; outcome: "saved" | "unchanged"; was: bo
  */
 export async function decideExpert(
   db: Kysely<Database>,
-  input: { personId: number; isExpert: boolean; decidedBy: string; reason?: string | null },
+  input: { personId: number; isExpert: boolean; decidedBy: string; reason?: string | null; reference?: string | null },
 ): Promise<ExpertDecision> {
   return db.transaction().execute(async (trx) => {
     const person = await trx.selectFrom("person").select("entity_id").where("entity_id", "=", input.personId).executeTakeFirst();
@@ -70,8 +70,32 @@ export async function decideExpert(
     const reason = input.reason?.trim().slice(0, EXPERT_REASON_MAX);
     await trx
       .insertInto("person_expert_event")
-      .values({ person_id: input.personId, is_expert: input.isExpert, decided_by: input.decidedBy, reason: reason === undefined || reason === "" ? null : reason })
+      .values({ person_id: input.personId, is_expert: input.isExpert, decided_by: input.decidedBy, reason: reason === undefined || reason === "" ? null : reason, reference: input.reference ?? null })
       .execute();
     return { ok: true, outcome: "saved", was } as const;
   });
+}
+
+/** One expert determiner as the API lists them: the person and the mark that makes them one. */
+export interface ExpertListing {
+  person_id: number;
+  display_name: string;
+  decided_by: string;
+  decided_at: string;
+  reason: string | null;
+  reference: string | null;
+}
+
+/** The people who are expert determiners now, by name, each with their latest mark's details. */
+export async function listExperts(db: Kysely<Database>): Promise<ExpertListing[]> {
+  const r = await sql<{ person_id: number; display_name: string; decided_by: string; decided_at: Date; reason: string | null; reference: string | null }>`
+    SELECT latest.person_id, p.display_name, latest.decided_by, latest.decided_at, latest.reason, latest.reference
+    FROM (
+      SELECT e.*, row_number() OVER (PARTITION BY person_id ORDER BY entity_id DESC) AS recency
+      FROM person_expert_event e
+    ) latest
+    JOIN person p ON p.entity_id = latest.person_id
+    WHERE latest.recency = 1 AND latest.is_expert
+    ORDER BY p.display_name, latest.person_id`.execute(db);
+  return r.rows.map((x) => ({ ...x, person_id: Number(x.person_id), decided_at: x.decided_at.toISOString() }));
 }
