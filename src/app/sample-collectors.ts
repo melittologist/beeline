@@ -126,7 +126,7 @@ export interface CollectorsDeps {
   correctionsPath: string;
 }
 
-interface SampleRow {
+export interface SampleRow {
   sample_number: string;
   date_start: string;
   date_end: string;
@@ -315,16 +315,52 @@ export async function mayChangeCollectors(conn: DuckDBConnection, sampleId: numb
   );
 }
 
-export async function setStaffCollectors(deps: CollectorsDeps, sampleId: number, input: CollectorsInput): Promise<CollectorsResult> {
+/**
+ * What a dry run reads of one sample before it can say what a change of collectors would do. `sqlCollectorReads` asks
+ * the store for one sample at a time, as a save does; the samples upload's preview reads the same facts once for a
+ * whole file (src/app/samples-upload-batch.ts) and hands them to the same decision. test/samples-upload-batch.test.ts
+ * holds the two to the same answers.
+ */
+export interface CollectorReads {
+  sampleRow(sampleId: number): Promise<SampleRow | undefined>;
+  currentList(sampleId: number): Promise<MatchedCollector[]>;
+  heldByUnprintedRun(sampleId: number): Promise<boolean>;
+  observationTied(sampleId: number, sample: SampleRow, newFirst: number): Promise<boolean>;
+  numberTaken(sampleId: number, sample: SampleRow, newFirst: number): Promise<boolean>;
+  /** How many labels on paper print the old list. */
+  reprints(sampleId: number): Promise<number>;
+}
+
+/** The reads one sample at a time, on `conn`: what a save and the API's dry run use. */
+export function sqlCollectorReads(conn: DuckDBConnection): CollectorReads {
+  return {
+    sampleRow: (id) => sampleRow(conn, id),
+    currentList: (id) => currentList(conn, id),
+    heldByUnprintedRun: (id) => heldByUnprintedRun(conn, id),
+    observationTied: (id, sample, newFirst) => observationTied(conn, id, sample, newFirst),
+    numberTaken: (id, sample, newFirst) => numberTaken(conn, id, sample, newFirst),
+    reprints: async (id) => Number((await rows<{ n: number }>(conn, `SELECT count(*)::INTEGER AS n FROM specimen_on_paper WHERE sample_id = $1`, [id]))[0]?.n ?? 0),
+  };
+}
+
+/** What a dry run may be given instead of reading the store for each sample: the facts of many samples read at once, and the people read once. */
+export interface DryRunReads {
+  reads: CollectorReads;
+  people?: readonly MatchedCollector[];
+}
+
+export async function setStaffCollectors(deps: CollectorsDeps, sampleId: number, input: CollectorsInput, dry?: DryRunReads): Promise<CollectorsResult> {
   // Read on the app's connection, write on the print connection: every
   // statement on the print connection is made behind the lock, so nothing
   // read there can land inside another writer's transaction.
   const conn = deps.conn ?? deps.printWriter;
   const writer = deps.printWriter ?? deps.conn;
   if (conn === undefined || writer === undefined) return { outcome: "unavailable" };
-  const sample = await sampleRow(conn, sampleId);
+  // A dry run may be given facts read once for a file; a save always asks the store for this sample.
+  const reads = input.dryRun && dry !== undefined ? dry.reads : sqlCollectorReads(conn);
+  const sample = await reads.sampleRow(sampleId);
   if (sample === undefined) return { outcome: "not_found" };
-  const before = await currentList(conn, sampleId);
+  const before = await reads.currentList(sampleId);
   const given = input.collectors.map((n) => n.trim()).filter((n) => n !== "");
   // Before the shortcut below, which a sample with no collectors at all would otherwise take (CodeRabbit).
   if (given.length === 0) return { outcome: "invalid", problem: "At least one collector is needed." };
@@ -332,29 +368,19 @@ export async function setStaffCollectors(deps: CollectorsDeps, sampleId: number,
   if (given.length === before.length && given.every((n, i) => n === before[i]!.display_name)) {
     return { outcome: "unchanged", collectors: lines(before) };
   }
-  const matched = await matchCollectors(conn, given, { staff: input.staff !== false });
+  const matched = await matchCollectors(conn, given, { staff: input.staff !== false, ...(input.dryRun && dry?.people !== undefined ? { people: dry.people } : {}) });
   if ("problem" in matched) return { outcome: "invalid", problem: matched.problem };
   const after = matched.collectors;
   if (sameIds(before, after)) return { outcome: "unchanged", collectors: lines(before) };
 
   const firstChanged = before.length === 0 || before[0]!.person_id !== after[0]!.person_id;
-  if (firstChanged && (await observationTied(conn, sampleId, sample, after[0]!.person_id))) return { outcome: "observation_tied" };
-  if (firstChanged && (await numberTaken(conn, sampleId, sample, after[0]!.person_id))) return { outcome: "number_taken" };
-  if (await heldByUnprintedRun(conn, sampleId)) return { outcome: "in_print_run" };
+  if (firstChanged && (await reads.observationTied(sampleId, sample, after[0]!.person_id))) return { outcome: "observation_tied" };
+  if (firstChanged && (await reads.numberTaken(sampleId, sample, after[0]!.person_id))) return { outcome: "number_taken" };
+  if (await reads.heldByUnprintedRun(sampleId)) return { outcome: "in_print_run" };
 
   const recordedBy = after.map((c) => c.display_name).join(" | ");
   const reason = input.note.trim() !== "" ? input.note.trim() : "edited in Beeline";
-  const events: CorrectionEvent[] = (await oldRecords(conn, sampleId)).map((r) => ({
-    _id: r._id,
-    field: "recordedBy",
-    base_value: r.recordedBy ?? "",
-    new_value: recordedBy,
-    author: input.author,
-    reason,
-  }));
-  const reprints = Number(
-    (await rows<{ n: number }>(conn, `SELECT count(*)::INTEGER AS n FROM specimen_on_paper WHERE sample_id = $1`, [sampleId]))[0]?.n ?? 0,
-  );
+  const reprints = await reads.reprints(sampleId);
   const answer = {
     collectors: lines(after),
     first_changed: firstChanged,
@@ -363,6 +389,16 @@ export async function setStaffCollectors(deps: CollectorsDeps, sampleId: number,
     collectors_before: before.map((c) => c.person_id),
   };
   if (input.dryRun) return { outcome: "planned", ...answer };
+
+  // The old records' events are worked out only for a save, which writes them: a dry run reads none of them.
+  const events: CorrectionEvent[] = (await oldRecords(conn, sampleId)).map((r) => ({
+    _id: r._id,
+    field: "recordedBy",
+    base_value: r.recordedBy ?? "",
+    new_value: recordedBy,
+    author: input.author,
+    reason,
+  }));
 
   return withPrintRunLock(async (): Promise<CollectorsResult> => {
     // Asked again under the lock: a run may have been prepared, or the trap

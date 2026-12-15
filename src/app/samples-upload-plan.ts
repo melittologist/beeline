@@ -5,6 +5,7 @@ import type { Database } from "../model.js";
 import { oregonToday } from "../oregon-today.js";
 import { en } from "./messages/en.js";
 import type { Messages } from "./messages/index.js";
+import { readRefusalReads, type RowToPredict } from "./samples-upload-batch.js";
 import { distanceMetres, predictRefusals, type AreaValues, type ChangeUnit, type CollectorsPreview, type SampleFacts, type UnitChange } from "./samples-upload-change.js";
 import { AUTO_NUMBER_PLACEHOLDER, checkTrapSample, foldNumber, highestSeriesNumber, isProgramSeries, lookAlike, lookalikesAmong, methodCodes, readLookalikeCandidates, readNumberHolders, programOfSample, isSeriesNumber, readProgramSeriesTaken, readStatePrograms, seriesNumberProblem, type Lookalike, type LookalikeCandidate, type LookalikeFacts, type TrapSampleForm } from "../trap-sample.js";
 import { ALL, EMPTY_QUERY, STAFF_READER, alpha3Of, listSamples, type Reader } from "./listings.js";
@@ -529,6 +530,8 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
     return candidates;
   };
   const newNumbers = new Map<string, number[]>();
+  /** The rows of existing samples that differ, whose refusals are predicted once all rows are read. */
+  const toPredict: Array<{ result: SampleRowResult; queued: Array<Pick<SampleUnitDifference, "unit" | "cells" | "change" | "metres" | "compare">>; facts: SampleFacts }> = [];
   /** What each new row's look-alikes are judged by, for the comparison of the file's rows with each other once it is known which will be made. */
   const factsOf = new Map<SampleRowResult, LookalikeFacts>();
 
@@ -703,9 +706,21 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
         metres: unit === "coordinates" ? pointMoves(full) : null,
       });
     }
-    // What each correction would say to the row's changes, in the order they are applied, over the kinds ticked.
-    if (queued.length > 0) {
-      const predicted = await predictRefusals({ db, conn, messages }, known!.facts, queued.map((q) => q.change), (u) => kinds.has(u));
+    // What each correction would say to the row's changes is worked out below, once the store has been read for the whole file.
+    if (queued.length > 0) toPredict.push({ result, queued, facts: known!.facts });
+  }
+
+  // What each correction would say to each row's changes, in the order they are applied, over the kinds ticked. The
+  // store is read once for all the rows that differ (src/app/samples-upload-batch.ts), not once for each.
+  if (toPredict.length > 0) {
+    const reads = await readRefusalReads(
+      { db, conn },
+      toPredict.map((p): RowToPredict => ({ facts: p.facts, changes: p.queued.map((q) => q.change) })),
+      (u) => kinds.has(u),
+      people,
+    );
+    for (const { result, queued, facts } of toPredict) {
+      const predicted = await predictRefusals({ db, conn, messages, reads }, facts, queued.map((q) => q.change), (u) => kinds.has(u));
       for (const q of queued) {
         const p = predicted.get(q.unit as ChangeUnit);
         result.differences.push({ ...q, refusal: p?.refusal ?? null, collectors: p?.collectors, chosen: kinds.has(q.unit) });

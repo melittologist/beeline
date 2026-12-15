@@ -383,6 +383,54 @@ export async function numberHolderFor(conn: DuckDBConnection, scope: NumberScope
 }
 
 /**
+ * `startMoveHolder` for many samples at once, for a caller that asks about a file's worth (the samples upload's
+ * preview): the scope of each sample is read in one query, and who holds the numbers in one more (`readNumberHolders`),
+ * and the answer for a sample and a start day is judged in code by the same rules (`sameScope`). Returns null for a sample not asked about, which is
+ * not the same as no holder: ask `has` first.
+ */
+export async function readStartMoveHolders(
+  conn: DuckDBConnection,
+  probes: readonly { sampleId: number; dateStart: string }[],
+): Promise<{ has: (sampleId: number) => boolean; holder: (sampleId: number, dateStart: string) => NumberHolder | null }> {
+  const ids = [...new Set(probes.map((p) => p.sampleId))];
+  const asked = new Set(ids);
+  const scopes = new Map<number, NumberScope>();
+  if (ids.length > 0) {
+    const found = await rows<{ entity_id: number; sample_number: string; atlas_id: number | null; person_id: number | null; date_start: string | null }>(
+      conn,
+      `SELECT s.entity_id, s.sample_number, a.atlas_id, pc.person_id, strftime(s.date_start, '%Y-%m-%d') AS date_start
+       FROM sample s
+       LEFT JOIN sample_atlas a ON a.sample_id = s.entity_id
+       LEFT JOIN sample_primary_collector pc ON pc.sample_id = s.entity_id
+       WHERE s.entity_id IN (SELECT unnest(from_json($1::JSON, '["BIGINT"]')))
+       ORDER BY s.entity_id, pc.person_id`,
+      [JSON.stringify(ids)],
+    );
+    // As `storedNumberScope` takes the first row of its own order: the lowest primary collector, a sample with none last.
+    for (const r of found) {
+      const id = Number(r.entity_id);
+      if (scopes.has(id)) continue;
+      scopes.set(id, {
+        sampleNumber: r.sample_number,
+        programId: r.atlas_id === null ? null : Number(r.atlas_id),
+        collectorId: r.person_id === null ? null : Number(r.person_id),
+        dateStart: r.date_start,
+      });
+    }
+  }
+  const holders = await readNumberHolders(conn, [...new Set([...scopes.values()].map((sc) => sc.sampleNumber))]);
+  return {
+    has: (sampleId) => asked.has(sampleId),
+    holder: (sampleId, dateStart) => {
+      const was = scopes.get(sampleId);
+      if (was === undefined) return null;
+      const scope = { ...was, dateStart };
+      return sameScope(was, scope) ? null : holders(scope, sampleId);
+    },
+  };
+}
+
+/**
  * The holder of the number a made sample would have if only its start day moved to `dateStart`, or null. A start day
  * moves a plain number into another collector's day; the number, program and collector stay as stored.
  */
