@@ -18,7 +18,8 @@ import {
   type Actor,
   type CorrectionDeps,
 } from "./sample-corrections.js";
-import { setStaffCollectors } from "./sample-collectors.js";
+import { setStaffCollectors, sqlCollectorReads, type CollectorReads, type CollectorsResult } from "./sample-collectors.js";
+import type { MatchedCollector } from "../collector-match.js";
 import { followsItsPoint, heldByUnprintedRun } from "./sample-place.js";
 import { countyFollowsDistrict } from "../county-follows-district.js";
 
@@ -148,6 +149,50 @@ export interface PredictEnv {
   db: Kysely<Database>;
   conn: DuckDBConnection;
   messages: Messages;
+  /**
+   * How the store is asked what the corrections would say. Absent: one sample at a time, as the job asks under its lock
+   * (`sqlRefusalReads`). The preview of a whole file gives it facts read once for the file (src/app/samples-upload-batch.ts),
+   * which test/samples-upload-batch.test.ts holds to the same answers.
+   */
+  reads?: RefusalReads;
+}
+
+/** Everything `predictRefusals` asks the store, by sample, so that the same decision can be made on facts read one sample at a time or once for a file. */
+export interface RefusalReads {
+  /** The codes of the methods that may be chosen: all, or only the traps. */
+  methodCodes(trapOnly: boolean): Promise<string[]>;
+  /** Whether the listed method with this code is a trap; null where it is not a listed code. */
+  trapOfMethod(code: string): Promise<boolean | null>;
+  fromOldRecords(sampleId: number): Promise<boolean>;
+  heldByUnprintedRun(sampleId: number): Promise<boolean>;
+  isPrinted(sampleId: number): Promise<boolean>;
+  /** Whether another sample holds the number the sample would have if only its start day moved to `start` (`startMoveHolder`). */
+  startMoveHeld(sampleId: number, start: string): Promise<boolean>;
+  /** The highest number of a specimen of the sample that was not made from a request, 0 where there is none. */
+  highestSpecimenNumber(sampleId: number): Promise<number>;
+  followsItsPoint(sampleId: number): Promise<boolean>;
+  countyFollowsDistrict(sampleId: number, province: string | undefined): Promise<boolean>;
+  /** The collectors' own dry run, which refuses or says what the change does. */
+  collectorsDryRun(sampleId: number, ids: readonly number[]): Promise<CollectorsResult>;
+}
+
+/** The reads one sample at a time, as the corrections themselves make them. */
+export function sqlRefusalReads(env: Pick<PredictEnv, "db" | "conn">, collectors: CollectorReads = sqlCollectorReads(env.conn), people?: readonly MatchedCollector[]): RefusalReads {
+  const { db, conn } = env;
+  return {
+    methodCodes: (trapOnly) => readMethodCodes(db, { trapOnly }),
+    trapOfMethod: (code) => trapOfMethod(db, code),
+    fromOldRecords: (id) => fromOldRecords(db, id),
+    heldByUnprintedRun: (id) => heldByUnprintedRun(db, id),
+    isPrinted: (id) => isPrinted(db, id),
+    startMoveHeld: async (id, start) => (await startMoveHolder(conn, id, start)) !== null,
+    highestSpecimenNumber: async (id) =>
+      Number((await sql<{ h: number | null }>`SELECT max(i.specimen_number) AS h FROM individuated_specimen i WHERE i.sample_id = ${id} AND NOT EXISTS (SELECT 1 FROM specimen_from_request r WHERE r.specimen_id = i.specimen_id)`.execute(db)).rows[0]?.h ?? 0),
+    followsItsPoint: (id) => followsItsPoint(db, id),
+    countyFollowsDistrict: (id, province) => countyFollowsDistrict(db, id, province),
+    collectorsDryRun: (id, ids) =>
+      setStaffCollectors({ conn, correctionsPath: "" }, id, { collectors: ids.map(String), note: "", author: "", dryRun: true }, { reads: collectors, ...(people === undefined ? {} : { people }) }),
+  };
 }
 
 /** What the dry run of a collectors change says besides refusing: staff are warned when the first collector changes, and how many labels on paper print the old list. */
@@ -172,13 +217,14 @@ export interface Prediction {
  * carried along, since a trap count is refused on a net sample unless its method is a trap.
  */
 export async function predictRefusals(env: PredictEnv, facts: SampleFacts, changes: readonly UnitChange[], chosen: (unit: ChangeUnit) => boolean): Promise<Map<ChangeUnit, Prediction>> {
-  const { db, conn, messages } = env;
+  const { messages } = env;
+  const reads = env.reads ?? sqlRefusalReads(env);
   const out = new Map<ChangeUnit, Prediction>();
   let kind = facts.kind;
   let protocol = facts.protocol;
   let methodCode = facts.methodCode;
   const byUnit = new Map(changes.map((c) => [c.unit, c]));
-  const inRun = () => heldByUnprintedRun(db, facts.id);
+  const inRun = () => reads.heldByUnprintedRun(facts.id);
   const say = (refusal: string, unit: ChangeUnit) => refusalFor(messages, { refusal }, unit);
   for (const unit of APPLY_ORDER) {
     const change = byUnit.get(unit);
@@ -192,8 +238,8 @@ export async function predictRefusals(env: PredictEnv, facts: SampleFacts, chang
     switch (change.unit) {
       case "method_dates": {
         const problems = messages.record.sample.methodEdit.problems;
-        const offered = await readMethodCodes(db, { trapOnly: facts.entered });
-        const oldRecords = facts.entered ? false : await fromOldRecords(db, facts.id);
+        const offered = await reads.methodCodes(facts.entered);
+        const oldRecords = facts.entered ? false : await reads.fromOldRecords(facts.id);
         // A sample with an observation is written directly, like one entered in Beeline: nothing older to name (setSampleMethod).
         if (!facts.entered && !oldRecords && !facts.hasObservation) refusal = say("no_old_records", unit);
         else if (facts.entered && change.protocol.trim() === "") refusal = problems.method_required;
@@ -202,12 +248,12 @@ export async function predictRefusals(env: PredictEnv, facts: SampleFacts, chang
         else if (change.protocolDiffers && !offered.includes(change.protocol.trim())) {
           refusal = messages.record.sample.methodEdit.unlistedMethod(offered.join(", "));
         } else if (await inRun()) refusal = say("in_print_run", unit);
-        else if (change.startDiffers && /^\d{4}-\d{2}-\d{2}$/.test(change.start.trim()) && (await startMoveHolder(conn, facts.id, change.start.trim())) !== null) {
+        else if (change.startDiffers && /^\d{4}-\d{2}-\d{2}$/.test(change.start.trim()) && (await reads.startMoveHeld(facts.id, change.start.trim()))) {
           refusal = messages.record.sample.methodEdit.numberTaken(facts.number);
         }
         if (refusal === null) {
           // The sample's kind is its method's; an unlisted wording changes nothing here.
-          const trapMethod = await trapOfMethod(db, change.protocol.trim());
+          const trapMethod = await reads.trapOfMethod(change.protocol.trim());
           if (trapMethod !== null) kind = trapMethod ? "trap" : "net";
           protocol = change.protocol.trim();
           methodCode = protocol;
@@ -217,7 +263,7 @@ export async function predictRefusals(env: PredictEnv, facts: SampleFacts, chang
       case "trap_count": {
         if (change.count.trim() !== "") {
           // A count is the count of a method that is a trap: a net sample, a method that is not a trap and a sample with no method take none.
-          const trap = methodCode === null ? null : (await sql<{ is_trap: boolean }>`SELECT is_trap FROM method WHERE code = ${methodCode}`.execute(db)).rows[0]?.is_trap === true;
+          const trap = methodCode === null ? null : (await reads.trapOfMethod(methodCode)) === true;
           if (kind !== "trap") refusal = trapCountProblemFor(messages)("net");
           else if (protocol === "" || methodCode === null) refusal = trapCountProblemFor(messages)("method");
           else if (!trap) refusal = trapCountProblemFor(messages)("net");
@@ -226,16 +272,16 @@ export async function predictRefusals(env: PredictEnv, facts: SampleFacts, chang
       }
       case "specimen_count": {
         if (kind !== "trap") refusal = specimenCountProblemFor(messages)("net");
-        else if (facts.hasObservation && !(await isPrinted(db, facts.id))) refusal = specimenCountProblemFor(messages)("follows");
+        else if (facts.hasObservation && !(await reads.isPrinted(facts.id))) refusal = specimenCountProblemFor(messages)("follows");
         else {
-          const highest = Number((await sql<{ h: number | null }>`SELECT max(i.specimen_number) AS h FROM individuated_specimen i WHERE i.sample_id = ${facts.id} AND NOT EXISTS (SELECT 1 FROM specimen_from_request r WHERE r.specimen_id = i.specimen_id)`.execute(db)).rows[0]?.h ?? 0);
+          const highest = await reads.highestSpecimenNumber(facts.id);
           if (Number(change.count) < highest) refusal = specimenCountProblemFor(messages)("numbered", highest);
         }
         break;
       }
       case "collectors": {
         // The correction's own dry run, on the people the names came to.
-        const planned = await setStaffCollectors({ conn, correctionsPath: "" }, facts.id, { collectors: change.ids.map(String), note: "", author: "", dryRun: true });
+        const planned = await reads.collectorsDryRun(facts.id, change.ids);
         if (planned.outcome === "invalid") refusal = planned.problem;
         else if (planned.outcome === "in_print_run" || planned.outcome === "number_taken" || planned.outcome === "observation_tied") refusal = say(planned.outcome, unit);
         else if (planned.outcome === "planned") collectors = { firstChanged: planned.first_changed, reprint: planned.reprint_needed, warnings: planned.warnings };
@@ -243,7 +289,7 @@ export async function predictRefusals(env: PredictEnv, facts: SampleFacts, chang
       }
       case "coordinates": {
         // A point is kept against an observation, old records or an entry in Beeline, and a sample with none has nothing to keep it against.
-        if (!facts.hasObservation && !facts.entered && !(await fromOldRecords(db, facts.id))) refusal = say("no_observation", unit);
+        if (!facts.hasObservation && !facts.entered && !(await reads.fromOldRecords(facts.id))) refusal = say("no_observation", unit);
         else if (change.remove && !facts.hasObservation) refusal = NO_POINT_TO_TAKE_AWAY;
         else if (await inRun()) refusal = say("in_print_run", unit);
         break;
@@ -252,12 +298,12 @@ export async function predictRefusals(env: PredictEnv, facts: SampleFacts, chang
         // Where the point changes too, the place follows the new point and the job says so; it is not asked here.
         if (byUnit.has("coordinates") && chosen("coordinates") && out.get("coordinates")?.refusal === null) break;
         if (await inRun()) refusal = say("in_print_run", unit);
-        else if (await followsItsPoint(db, facts.id)) refusal = say("follows_point", unit);
-        else if (change.values.county !== undefined && (await countyFollowsDistrict(db, facts.id, change.values.state_province?.trim().toUpperCase()))) refusal = say("county_follows_district", unit);
+        else if (await reads.followsItsPoint(facts.id)) refusal = say("follows_point", unit);
+        else if (change.values.county !== undefined && (await reads.countyFollowsDistrict(facts.id, change.values.state_province?.trim().toUpperCase()))) refusal = say("county_follows_district", unit);
         break;
       }
       case "place": {
-        if (facts.entered && ((await inRun()) || (await isPrinted(db, facts.id)))) refusal = say("printed", unit);
+        if (facts.entered && ((await inRun()) || (await reads.isPrinted(facts.id)))) refusal = say("printed", unit);
         break;
       }
     }
