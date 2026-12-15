@@ -140,6 +140,7 @@ export interface PersonExpertEventTable {
   decided_by: string;
   decided_at: Generated<Date>;
   reason: string | null;
+  reference: string | null;
 }
 
 /** schema/181: the people who are expert determiners: those whose latest staff mark says so. */
