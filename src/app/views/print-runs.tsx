@@ -1,7 +1,7 @@
 import type { Child } from "hono/jsx";
 import type { PrintRunState } from "../../model.js";
 import type { Messages } from "../messages/index.js";
-import type { RunDetail, RunLabelRow, RunListRow, ScopeCounts } from "../print-runs.js";
+import type { ProgramReprintRow, QueueRow, QueueSummary, RunDetail, RunLabelRow, RunListRow, ScopeCounts } from "../print-runs.js";
 import { sampleHref, specimenHref } from "../record.js";
 import {
   Absent,
@@ -35,12 +35,19 @@ const TONE: Record<PrintRunState, "neutral" | "success" | "warning" | "blocking"
   canceled: "blocking",
 };
 
-export function StateChip({ m, state }: { m: Messages; state: PrintRunState }) {
-  return <Chip tone={TONE[state]}>{m.printRuns.state[state] ?? state}</Chip>;
+/** A run for one person that needed no mailing is said to be kept by the printer, not mailed. */
+export function StateChip({ m, state, kept = false }: { m: Messages; state: PrintRunState; kept?: boolean }) {
+  return <Chip tone={TONE[state]}>{kept ? m.printRuns.stateKept : (m.printRuns.state[state] ?? state)}</Chip>;
 }
 
-function Scope({ m, run }: { m: Messages; run: Pick<RunListRow, "atlas_abbreviation"> }) {
-  return run.atlas_abbreviation === null ? <Meta>{m.printRuns.scopeProgram}</Meta> : <>{run.atlas_abbreviation}</>;
+function Scope({ m, run }: { m: Messages; run: Pick<RunListRow, "atlas_abbreviation" | "for_person"> }) {
+  return run.for_person !== null ? (
+    <>{m.printRuns.run.scopePerson(run.for_person)}</>
+  ) : run.atlas_abbreviation === null ? (
+    <Meta>{m.printRuns.scopeProgram}</Meta>
+  ) : (
+    <>{run.atlas_abbreviation}</>
+  );
 }
 
 /** A date the run has not reached yet is said, never left blank. */
@@ -48,30 +55,222 @@ function When({ m, at }: { m: Messages; at: Date | null }) {
   return at === null ? <Absent label={m.printRuns.notYet} /> : <>{m.format.day(at)}</>;
 }
 
+/** The signed-in admin's print queue, with a way to put reprints back in the program's run. */
+function MyQueue({ m, queue, ready }: { m: Messages; queue: { rows: QueueRow[]; answered: number }; ready: number }) {
+  const q = m.printRuns.queue;
+  return (
+    <Card>
+      <h2>{q.heading}</h2>
+      <Meta block>{q.intro}</Meta>
+      {ready > 0 ? (
+        <form method="post" action="/print-runs" class="form-column">
+          <input type="hidden" name="atlas_id" value="queue" />
+          <Meta block>{q.prepareCount(ready)}</Meta>
+          <p class="row">
+            <Button>{q.prepare}</Button>
+          </p>
+        </form>
+      ) : (
+        <Meta block>{q.nothingReady}</Meta>
+      )}
+      {queue.rows.length === 0 ? (
+        <EmptyState>{q.empty}</EmptyState>
+      ) : (
+        <>
+          <DataTable
+            rows={queue.rows}
+            columns={[
+              {
+                label: q.backHeading,
+                hidden: true,
+                cell: (r) => (
+                  <input
+                    type="checkbox"
+                    name="request"
+                    value={String(r.reprint_request_id)}
+                    form="queue-back"
+                    disabled={r.status === "withdrawn"}
+                    aria-label={m.printRuns.queue.waiting.tick(r.field_number ?? String(r.specimen_id))}
+                  />
+                ),
+              },
+              {
+                label: q.colSpecimen,
+                align: "code",
+                cell: (r) => <a href={specimenHref(r.specimen_id)}>{r.field_number ?? m.listings.specimens.noFieldNumber}</a>,
+              },
+              { label: q.colCollector, cell: (r) => m.format.list(r.collectors) },
+              {
+                label: q.colAsked,
+                cell: (r) => (
+                  <>
+                    {m.format.day(r.requested_at)}
+                    <Meta block>{r.requested_by}</Meta>
+                    {r.reason !== null && <Meta block>{m.printRuns.reprintReason[r.reason] ?? r.reason}</Meta>}
+                  </>
+                ),
+              },
+              { label: q.colGoesTo, cell: (r) => r.goes_to ?? <Meta>{q.goesToCollector}</Meta> },
+              {
+                label: q.colStatus,
+                cell: (r) => (
+                  <>
+                    <Chip tone={r.status === "waiting" ? "success" : r.status === "held" ? "warning" : "neutral"}>
+                      {q.status[r.status] ?? r.status}
+                    </Chip>
+                    {r.status === "held" && <Meta block>{q.heldBy(r.held_rules.map((x) => m.listings.status.flag[x as keyof typeof m.listings.status.flag] ?? x), r.held_no_number, r.held_elevation)}</Meta>}
+                  </>
+                ),
+              },
+            ]}
+          />
+          <form id="queue-back" method="post" action="/print-queue/move" class="form-column">
+            <input type="hidden" name="to" value="program" />
+            <input type="hidden" name="back" value="/print-runs" />
+            <Meta block>{q.backHint}</Meta>
+            <p class="row">
+              <Button variant="outlined">{q.backButton}</Button>
+            </p>
+          </form>
+        </>
+      )}
+      {queue.answered > 0 && <Meta block>{q.answered(queue.answered)}</Meta>}
+    </Card>
+  );
+}
+
+/** Every person's queue with its counts, so an abandoned one is seen and can be put back. */
+function EveryQueue({ m, queues }: { m: Messages; queues: QueueSummary[] }) {
+  const e = m.printRuns.queue.everyone;
+  return (
+    <Card>
+      <h2>{e.heading}</h2>
+      <Meta block>{e.intro}</Meta>
+      {queues.length === 0 ? (
+        <EmptyState>{e.none}</EmptyState>
+      ) : (
+        <DataTable
+          rows={queues}
+          columns={[
+            { label: e.colPerson, cell: (r) => r.name },
+            { label: e.colWaiting, align: "number", cell: (r) => m.format.number(r.waiting) },
+            { label: e.colHeld, align: "number", cell: (r) => m.format.number(r.held) },
+            { label: e.colSince, align: "date", cell: (r) => (r.since === null ? null : m.format.day(r.since)) },
+            {
+              label: e.handBack,
+              hidden: true,
+              cell: (r) => (
+                <form method="post" action="/print-queue/hand-back">
+                  <input type="hidden" name="person_id" value={String(r.person_id)} />
+                  <Button variant="outlined">{e.handBack}</Button>
+                </form>
+              ),
+            },
+          ]}
+        />
+      )}
+      {queues.length > 0 && <Meta block>{e.handBackHint}</Meta>}
+    </Card>
+  );
+}
+
+/** Reprints waiting for the program's run, which an admin can move into their own print queue. */
+function WaitingReprints({ m, waiting }: { m: Messages; waiting: { rows: ProgramReprintRow[]; total: number } }) {
+  const w = m.printRuns.queue.waiting;
+  return (
+    <Card>
+      <h2>{w.heading}</h2>
+      <Meta block>{w.intro}</Meta>
+      {waiting.rows.length === 0 ? (
+        <EmptyState>{w.none}</EmptyState>
+      ) : (
+        <>
+          <DataTable
+            rows={waiting.rows}
+            columns={[
+              {
+                label: w.move,
+                hidden: true,
+                cell: (r) => (
+                  <input
+                    type="checkbox"
+                    name="request"
+                    value={String(r.reprint_request_id)}
+                    form="queue-move"
+                    aria-label={w.tick(r.field_number ?? String(r.specimen_id))}
+                  />
+                ),
+              },
+              {
+                label: m.printRuns.queue.colSpecimen,
+                align: "code",
+                cell: (r) => <a href={specimenHref(r.specimen_id)}>{r.field_number ?? m.listings.specimens.noFieldNumber}</a>,
+              },
+              { label: m.printRuns.queue.colCollector, cell: (r) => m.format.list(r.collectors) },
+              {
+                label: w.colAsked,
+                cell: (r) => (
+                  <>
+                    {r.requested_by}
+                    <Meta block>{m.format.day(r.requested_at)}</Meta>
+                  </>
+                ),
+              },
+              { label: w.colReason, cell: (r) => (r.reason === null ? null : (m.printRuns.reprintReason[r.reason] ?? r.reason)) },
+              { label: m.printRuns.queue.colGoesTo, cell: (r) => r.goes_to ?? <Meta>{m.printRuns.queue.goesToCollector}</Meta> },
+              { label: w.colPrintable, cell: (r) => (r.printable ? w.yes : w.held) },
+            ]}
+          />
+          {waiting.total > waiting.rows.length && <Meta block>{w.more(waiting.total - waiting.rows.length)}</Meta>}
+          <form id="queue-move" method="post" action="/print-queue/move" class="form-column">
+            <input type="hidden" name="to" value="me" />
+            <input type="hidden" name="back" value="/print-runs" />
+            <p class="row">
+              <Button variant="tonal">{w.move}</Button>
+            </p>
+          </form>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function PrintRuns({
   m,
   runs,
   scope,
   nothingPrepared = false,
+  queue = { rows: [], answered: 0 },
+  queues = [],
+  waiting = { rows: [], total: 0 },
+  moved = null,
 }: {
   m: Messages;
   runs: RunListRow[];
   scope: ScopeCounts;
   /** The last Prepare found nothing pending in its scope. */
   nothingPrepared?: boolean;
+  /** The signed-in admin's print queue (beeline-h35m). */
+  queue?: { rows: QueueRow[]; answered: number };
+  /** Every person's queue with counts. */
+  queues?: QueueSummary[];
+  /** Reprints waiting for the program's run. */
+  waiting?: { rows: ProgramReprintRow[]; total: number };
+  /** What the last move did, shown once above the queue. */
+  moved?: { moved: number; taken: number; alreadyThere: number; inOthersQueue: number; elsewhere: number } | null;
 }) {
   const p = m.printRuns;
   const covered = scope.atlases.filter((a) => !a.own).map((a) => a.abbreviation);
-  const waiting = (labels: number, samples: number, reprints: number) =>
+  const waiting_ = (labels: number, samples: number, reprints: number) =>
     labels === 0 && reprints === 0 ? p.prepare.nothingWaiting : p.prepare.waiting(labels, samples, reprints);
   const options: ReadonlyArray<readonly [string, Child]> = [
-    ["", `${p.prepare.program} — ${waiting(scope.program.labels, scope.program.samples, scope.program.reprints)}`],
+    ["", `${p.prepare.program} — ${waiting_(scope.program.labels, scope.program.samples, scope.program.reprints)}`],
     // Only an atlas that prints its own labels can be a run of its own; the
     // rest are the program's run, which the hint names (src/print-run.ts
     // refuses the others too, so this list is not the guard).
     ...scope.atlases
       .filter((a) => a.own)
-      .map((a) => [String(a.atlas_id), `${a.name} — ${waiting(a.labels, a.samples, a.reprints)}`] as const),
+      .map((a) => [String(a.atlas_id), `${a.name} — ${waiting_(a.labels, a.samples, a.reprints)}`] as const),
   ];
   return (
     <>
@@ -98,6 +297,11 @@ export function PrintRuns({
         </form>
       </Card>
 
+      {moved !== null && <Callout>{p.queue.moved(moved.moved, moved.taken, moved.alreadyThere, moved.inOthersQueue, moved.elsewhere)}</Callout>}
+      <MyQueue m={m} queue={queue} ready={scope.my_queue} />
+      <WaitingReprints m={m} waiting={waiting} />
+      <EveryQueue m={m} queues={queues} />
+
       <h2>{p.title}</h2>
       {runs.length === 0 ? (
         <EmptyState>{p.none}</EmptyState>
@@ -108,11 +312,11 @@ export function PrintRuns({
             {
               label: p.colRun,
               cell: (run) => (
-                <a href={printRunHref(run.print_run_id)}>{p.run.title(run.prepared_at, run.atlas_abbreviation)}</a>
+                <a href={printRunHref(run.print_run_id)}>{p.run.title(run.prepared_at, run.for_person === null ? run.atlas_abbreviation : p.run.titleScope(run.for_person))}</a>
               ),
             },
             { label: p.colScope, cell: (run) => <Scope m={m} run={run} /> },
-            { label: p.colState, cell: (run) => <StateChip m={m} state={run.state} /> },
+            { label: p.colState, cell: (run) => <StateChip m={m} state={run.state} kept={run.kept_by_printer} /> },
             {
               label: p.colPrepared,
               align: "date",
@@ -151,7 +355,7 @@ function NextAction({ m, run }: { m: Messages; run: RunDetail }) {
   if (next === null) {
     return (
       <Meta block>
-        {run.state === "canceled" ? r.canceledAt(m.format.dateTime(run.canceled_at!), run.note) : r.done}
+        {run.state === "canceled" ? r.canceledAt(m.format.dateTime(run.canceled_at!), run.note) : run.kept_by_printer ? r.keptByPrinter : r.done}
       </Meta>
     );
   }
@@ -201,16 +405,16 @@ export function PrintRun({
         <a href="/print-runs">{r.back}</a>
       </p>
       <PageHeader
-        title={r.title(run.prepared_at, run.atlas_abbreviation)}
+        title={r.title(run.prepared_at, run.for_person === null ? run.atlas_abbreviation : r.titleScope(run.for_person))}
         lede={
           <>
-            {run.atlas_name === null ? r.scopeProgram : r.scopeAtlas(run.atlas_name)}{" "}
+            {run.for_person !== null ? r.scopePerson(run.for_person) : run.atlas_name === null ? r.scopeProgram : r.scopeAtlas(run.atlas_name)}{" "}
             {r.counts(run.label_count, run.sample_count, run.collector_count, run.sheet_count, run.reprint_count)}
           </>
         }
         meta={
           <>
-            <StateChip m={m} state={run.state} /> {r.preparedBy(run.prepared_by, m.format.dateTime(run.prepared_at))}
+            <StateChip m={m} state={run.state} kept={run.kept_by_printer} /> {r.preparedBy(run.prepared_by, m.format.dateTime(run.prepared_at))}
           </>
         }
       />
@@ -257,12 +461,13 @@ export function PrintRun({
         )}
         {/* A POST, so that nothing prefetches it: each download spends one of
             Ideal Logic's requests for the day. */}
-        {run.state !== "canceled" && canDownloadAddresses && (
+        {run.state !== "canceled" && canDownloadAddresses && !run.all_to_printer && (
           <form method="post" action={`${printRunHref(run.print_run_id)}/addresses.csv`} class="row">
             <Button variant="tonal">{r.addresses.button}</Button>
             <Meta>{r.addresses.hint}</Meta>
           </form>
         )}
+        {run.all_to_printer && !run.kept_by_printer && <Meta block>{r.allToPrinter}</Meta>}
         <NextAction m={m} run={run} />
       </Card>
 

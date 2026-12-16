@@ -1312,7 +1312,9 @@ function SampleSpecimens({
                     {row.from_request && <Meta block>{m.record.sample.additionalSpecimens.fromRequest}</Meta>}
                     {/* Everyone who can see the page is told where a reprint is going when that is not the collector.
                         The collector's front page still does not count it as labels on their way. */}
-                    {row.reprint_to !== null ? (
+                    {row.reprint_queue !== null ? (
+                      <Meta block>{c.label.reprintInQueue(row.reprint_queue, row.reprint_to)}</Meta>
+                    ) : row.reprint_to !== null ? (
                       <Meta block>{c.label.reprintGoingTo(row.reprint_to)}</Meta>
                     ) : (
                       row.reprint_requested && row.reprint_to === null && <Meta block>{c.label.reprintRequested}</Meta>
@@ -1692,12 +1694,35 @@ function SpecimenReprintBlock({
       {pending !== null ? (
         <>
           <Meta block>
-            {t.pending(pending.requested_by, m.format.day(pending.requested_at))}
+            {reprint.queue === null
+              ? t.pending(pending.requested_by, m.format.day(pending.requested_at))
+              : t.pendingInQueue(pending.requested_by, m.format.day(pending.requested_at), reprint.queue.name, reprint.queue.mine)}
             {pending.reason !== null && <> {t.because(m.printRuns.reprintReason[pending.reason] ?? pending.reason)}</>}
           </Meta>
           {pending.note !== null && <Meta block>{t.noteSaid(pending.note)}</Meta>}
           {pending.send_to !== null && <Meta block>{t.sendsTo(pending.send_to)}</Meta>}
           {pending.waiting && <Meta block>{t.waiting}</Meta>}
+          {admin && (
+            <form method="post" action="/print-queue/move" class="form-column">
+              <input type="hidden" name="request" value={String(pending.reprint_request_id)} />
+              <input type="hidden" name="back" value={`/specimens/${specimenId}`} />
+              <Meta block>
+                {reprint.queue === null ? t.queueHint : reprint.queue.mine ? t.queueBackHint : t.queueOthersHint(reprint.queue.name)}
+              </Meta>
+              <p class="row">
+                {reprint.queue === null && (
+                  <Button name="to" value="me" variant="tonal">
+                    {t.printMyself}
+                  </Button>
+                )}
+                {reprint.queue !== null && (
+                  <Button name="to" value="program" variant="outlined">
+                    {t.backToProgram}
+                  </Button>
+                )}
+              </p>
+            </form>
+          )}
           {admin && (
             <form method="post" action={action}>
               <input type="hidden" name="withdraw" value="1" />
@@ -1796,7 +1821,7 @@ function SpecimenLabels({
               // is where a proof sheet from that run is matched to its
               // specimen (beeline-1kb.21).
               { label: c.colNumber, align: "code", cell: (l) => l.number_text },
-              { label: c.colState, cell: (l) => state[l.state] ?? l.state },
+              { label: c.colState, cell: (l) => (l.kept_by_printer ? m.printRuns.stateKept : (state[l.state] ?? l.state)) },
               {
                 label: c.colSheet,
                 align: "number",
@@ -1804,7 +1829,7 @@ function SpecimenLabels({
               },
               { label: c.colPrepared, align: "date", cell: (l) => m.format.day(l.prepared_at) },
               { label: c.colPrinted, align: "date", cell: (l) => when(l.printed_at) },
-              { label: c.colMailed, align: "date", cell: (l) => when(l.mailed_at) },
+              { label: c.colMailed, align: "date", cell: (l) => (l.kept_by_printer ? c.keptByPrinter : when(l.mailed_at)) },
             ]}
           />
         </>

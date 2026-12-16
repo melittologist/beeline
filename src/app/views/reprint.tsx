@@ -22,6 +22,7 @@ function SendTo({ m, group, people, byDefault, single }: { m: Messages; group: G
   const choices = [
     ["collector", single ? t.toCollector : t.toCollectors],
     ["me", t.toMe],
+    ["print", t.toPrint],
     ["person", t.toPerson],
   ] as const;
   return (
@@ -35,6 +36,9 @@ function SendTo({ m, group, people, byDefault, single }: { m: Messages; group: G
           </label>
         ))}
       </fieldset>
+      <div class="send-to-print-hint">
+        <Meta block>{t.toPrintHint}</Meta>
+      </div>
       <div class="send-to-person">
         <Combobox
           id={`send-to-person-${group}`}
@@ -197,6 +201,7 @@ export function ReprintDone({
       <ul class="compact" role="list">
         {result.toCollectors > 0 && <li>{one ? r.toCollectorOne : r.toCollectors(result.toCollectors)}</li>}
         {result.toMe > 0 && <li>{one ? r.toMeOne : r.toMe(result.toMe)}</li>}
+        {result.inMyQueue > 0 && <li>{one ? r.inMyQueueOne : r.inMyQueue(result.inMyQueue)}</li>}
         {result.toPeople.map((p) => (
           <li>{one ? r.toPersonOne(p.name) : r.toPerson(p.labels, p.name)}</li>
         ))}
@@ -214,6 +219,7 @@ export function ReprintDone({
       <p class="row">
         <a href={back}>{backTo === "listing" ? t.backToListing : t.backToSpecimen}</a>
         {one && !single && only !== undefined && <a href={`/specimens/${only.specimen_id}`}>{r.viewSpecimen}</a>}
+        {result.inMyQueue > 0 && <a href="/print-runs">{r.printQueueLink}</a>}
       </p>
     </>
   );

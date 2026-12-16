@@ -430,6 +430,8 @@ export interface SampleSpecimenRow {
    * `label_state` and `label_at` never count such a label.
    */
   reprint_to: string | null;
+  /** Whose print queue a waiting reprint of this label is in (beeline-h35m), when it is in one; null when it waits in the program's run. */
+  reprint_queue: string | null;
   /** Its first label was made for a request for additional specimens (specimen_from_request, beeline-3vs.10). */
   from_request: boolean;
   rank: string | null;
@@ -1050,6 +1052,8 @@ export async function listSampleSpecimens(
          JOIN person rcp ON rcp.entity_id = lr.recipient_person_id
          WHERE lr.specimen_id = sp.entity_id AND lrr.canceled_at IS NULL AND lrr.mailed_at IS NULL
          ORDER BY lrr.prepared_at DESC, lr.print_run_id DESC LIMIT 1)), '')`.as("reprint_to"),
+      sql<string | null>`(SELECT qp.display_name FROM pending_reprint_queue pq JOIN person qp ON qp.entity_id = pq.queue_person_id
+                         WHERE pq.specimen_id = sp.entity_id LIMIT 1)`.as("reprint_queue"),
       sql<boolean>`EXISTS (SELECT 1 FROM specimen_from_request fr WHERE fr.specimen_id = sp.entity_id)`.as("from_request"),
       "an.rank",
       "an.scientific_name",
@@ -1325,7 +1329,7 @@ export async function gatherSpecimen(
     determinationHistory(deps.db, specimen.specimen_id),
     recordFindings(deps.db, specimen.sample.sample_id).then((f) => visibleFindings(f, specimen.sample)),
     specimenLabels(deps.db, specimen.specimen_id),
-    specimenReprint(deps.db, specimen.specimen_id),
+    specimenReprint(deps.db, specimen.specimen_id, personId),
     // A photo of a pinned bee often shows its label, which prints the coordinates and locality, so where the
     // sample's location is withheld from this reader the photos are not even read.
     specimen.sample.location_withheld ? Promise.resolve([]) : specimenPhotos(deps.db, specimen.specimen_id),

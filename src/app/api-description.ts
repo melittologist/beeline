@@ -171,7 +171,7 @@ const ENDPOINTS: Endpoint[] = [
   {
     method: "GET",
     route: "/specimens/:id",
-    summary: "One specimen as its page shows it: the specimen, its sample, every determination ever recorded for it, the sample's findings, its labels and any reprint waiting. A reprint, and the `request` a reprinted label answered, carry `send_to`: the name of the person it goes to when that is someone other than the sample's collector, else null. A label carries `recipient`, the same for the label itself. `reprint.settled` says the sample's season has settled, which is when a reprint goes to the admin who marks it unless they choose otherwise.",
+    summary: "One specimen as its page shows it: the specimen, its sample, every determination ever recorded for it, the sample's findings, its labels and any reprint waiting. A reprint, and the `request` a reprinted label answered, carry `send_to`: the name of the person it goes to when that is someone other than the sample's collector, else null. A label carries `recipient`, the same for the label itself. A label carries `kept_by_printer`: true when its run was printed by the person it was prepared for and every label in it goes to that person, so nothing was posted. The run then counts as mailed at once, and `state` and `mailed_at` say mailed with the printing time; a reader who tells posted labels from kept ones tests this field. `reprint.settled` says the sample's season has settled, which is when a reprint goes to the admin who marks it unless they choose otherwise.",
     needs: "any key",
     answers: "{ specimen, sample, determinations, findings, labels, reprint }.",
   },

@@ -651,6 +651,9 @@ describe("one record", () => {
     expect((await rowsOf(w.keys.sam))[0].reprint_to).toBe("Bob Barnes");
     expect((await rowsOf(w.keys.alice))[0].reprint_to).toBe("Bob Barnes");
 
+    // Whose print queue it is in is not published: the field is not there.
+    expect(waiting.reprint).not.toHaveProperty("queue");
+
     // Sent to Alice herself it is the collector's: no recipient named.
     await w.conn.run(`UPDATE reprint_request SET send_to_person_id = ${w.people.alice}`);
     expect((await w.json(w.keys.alice, `/specimens/${id}`)).reprint.pending.send_to).toBeNull();

@@ -1329,6 +1329,28 @@ export interface PrintRunTable {
   note: string | null;
 }
 
+/** The runs that print one person's print queue and nobody else's (schema/035, beeline-h35m). A plain person id, no foreign key. */
+export interface PrintRunPersonTable {
+  print_run_id: number;
+  person_id: number;
+}
+
+/**
+ * One decision about whose print run prints a label (schema/035, beeline-h35m): only ever added. A reprint
+ * request's queue is its latest event, the highest entity_id; no event means the program's run. Exactly one of
+ * reprint_request_id and sample_id is set; no writer sets sample_id yet.
+ */
+export interface PrintQueueEventTable {
+  entity_id: Generated<number>;
+  /** Whose queue it is now in, or NULL for back in the program's run. */
+  person_id: number | null;
+  reprint_request_id: number | null;
+  sample_id: number | null;
+  decided_by: number;
+  decided_at: Generated<Date>;
+  note: string | null;
+}
+
 /** One row per number Beeline has minted; the PRIMARY KEY is the guarantee. */
 export interface MintedFieldNumberTable {
   field_number: string;
@@ -2435,6 +2457,43 @@ export interface PendingReprintView {
   send_to_person_id: number | null;
 }
 
+/** Reprint requests whose latest queue event names a person (schema/155). */
+export interface ReprintQueuePersonView {
+  reprint_request_id: number;
+  person_id: number;
+  decided_by: number;
+  decided_at: Date;
+  note: string | null;
+}
+
+/** Each pending reprint that is in a person's print queue. */
+export interface PendingReprintQueueView {
+  reprint_request_id: number;
+  specimen_id: number;
+  sample_id: number;
+  queue_person_id: number;
+}
+
+/** What a queued reprint has come to: waiting, held, answered or withdrawn (schema/155). */
+export type PrintQueueStatus = "waiting" | "held" | "answered" | "withdrawn";
+
+/** One reprint request in a person's print queue, with its status. */
+export interface PrintQueueView {
+  person_id: number;
+  reprint_request_id: number;
+  specimen_id: number;
+  sample_id: number;
+  field_number: string | null;
+  requested_by: number;
+  requested_at: Date;
+  reason: ReprintReason | null;
+  note: string | null;
+  send_to_person_id: number | null;
+  decided_by: number;
+  decided_at: Date;
+  status: PrintQueueStatus;
+}
+
 /** A label that goes to someone other than its sample's collector, and who. */
 export interface PrintedLabelRecipientView {
   print_run_id: number;
@@ -2481,6 +2540,18 @@ export interface SpecimenLabelView {
   canceled_at: Date | null;
   /** The run did not mint this number: a reprint. */
   reprint: boolean;
+  /** The run finished at printing because its printer kept every label: mailed_at is the printing time, nothing was posted. */
+  kept_by_printer: boolean;
+}
+
+export interface PrintRunAllToPersonView {
+  print_run_id: number;
+  person_id: number;
+}
+
+export interface PrintRunKeptByPrinterView {
+  print_run_id: number;
+  person_id: number;
 }
 
 export interface SpecimenMintedFieldNumberView {
@@ -2893,6 +2964,10 @@ export interface Database {
   pending_print_sample: PendingPrintSampleView;
   sample_awaiting_place_pending: SampleAwaitingPlacePendingView;
   print_run: PrintRunTable;
+  print_run_person: PrintRunPersonTable;
+  print_run_all_to_person: PrintRunAllToPersonView;
+  print_run_kept_by_printer: PrintRunKeptByPrinterView;
+  print_queue_event: PrintQueueEventTable;
   minted_field_number: MintedFieldNumberTable;
   printed_label: PrintedLabelTable;
   reprint_request: ReprintRequestTable;
@@ -2911,6 +2986,9 @@ export interface Database {
   printed_label_recipient: PrintedLabelRecipientView;
   printable_reprint: PendingReprintView;
   print_scope_reprint: PendingReprintView;
+  reprint_queue_person: ReprintQueuePersonView;
+  pending_reprint_queue: PendingReprintQueueView;
+  print_queue: PrintQueueView;
   print_run_state: PrintRunStateView;
   print_scope_sample: PrintScopeSampleView;
   printed_sample: PrintedSampleView;

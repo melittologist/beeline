@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { approveRun, markPrinted, prepareRun, PrintRunRefused, requestReprint } from "../src/print-run.js";
+import { createKysely } from "../src/db.js";
+import { scopeCounts } from "../src/app/print-runs.js";
 import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
 import { deriveElevations } from "../src/derive-elevation.js";
 import { tinyTiff } from "./tiff.js";
@@ -18,6 +20,7 @@ const NEXT = new Date("2026-09-22T16:00:00Z");
 const AFTER = new Date("2026-09-22T17:00:00Z");
 
 let conn: DuckDBConnection;
+let instance: Awaited<ReturnType<typeof createMemoryDb>>["instance"];
 let demDir: string;
 let ash: number;
 let seq = 0;
@@ -39,7 +42,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  ({ conn } = await createMemoryDb());
+  ({ conn, instance } = await createMemoryDb());
   const [[id]] = (await rows(conn, `INSERT INTO person (display_name, given_name, family_name) VALUES ('Ada Ash', 'Ada', 'Ash') RETURNING entity_id`)) as [[number]];
   ash = id;
 });
@@ -181,6 +184,23 @@ describe("a run and an elevation read at another point", () => {
     const second = await prepareRun(conn, { atlasId: null, personId: ash, now: AFTER, ...read(demDir) });
     expect(second).toMatchObject({ reprints: 1, heldForElevation: 0 });
     expect(await labelElevations(second!.printRunId)).toEqual([[id, 809]]);
+  });
+
+  it("reads the elevation of a queued reprint's sample when its owner prepares the run, then takes it", async () => {
+    const id = await insertCleanSample(conn, { collector_id: String(ash), specimen_count: "1", sample_number: "'93'" });
+    const first = (await prepareRun(conn, { atlasId: null, personId: ash, now: NOW, ...read(demDir) }))!.printRunId;
+    await approveRun(conn, first, { personId: ash, now: NOW });
+    await markPrinted(conn, first, { personId: ash, now: LATER });
+    const [[specimen]] = (await rows(conn, `SELECT entity_id FROM specimen WHERE sample_id = ${id}`)) as [[number]];
+    await conn.run(`UPDATE sample_location SET latitude = 44.1, longitude = -123.1 WHERE sample_id = ${id}`);
+    await requestReprint(conn, { specimenId: specimen }, { personId: ash, now: NEXT, reason: "damaged", sendTo: "print_myself" });
+    // Waiting for its elevation, which the nightly would read: the queue's button still shows, because preparing reads it.
+    expect(await rows(conn, `SELECT sample_id FROM sample_elevation_pending`)).toEqual([[id]]);
+    expect((await scopeCounts(createKysely(instance), ash)).my_queue).toBe(1);
+    const second = await prepareRun(conn, { atlasId: null, queuePersonId: ash, personId: ash, now: AFTER, ...read(demDir) });
+    expect(second).toMatchObject({ reprints: 1, heldForElevation: 0 });
+    expect(await labelElevations(second!.printRunId)).toEqual([[id, 809]]);
+    expect(await rows(conn, `SELECT sample_id FROM sample_elevation_pending`)).toEqual([]);
   });
 
   it("holds a reprint whose new point has no tile", async () => {

@@ -244,6 +244,8 @@ export const SPECIMEN_PUBLISHED: Publish<Omit<SpecimenDetail, "sample">> = {
 export const SPECIMEN_ROW_PUBLISHED: Publish<SampleSpecimenRow> = {
   specimen_id: true, specimen_number: true, field_number: true, label_state: true, label_at: true, reprint_requested: true, reprint_to: true,
   from_request: true, rank: true, scientific_name: true, authorship: true, qualifier: true, sex: true, determiner: true, counts_as_expert: true,
+  // Whose print queue a waiting reprint is in is shown on the page, and is not published (beeline-h35m).
+  reprint_queue: false,
 };
 export const FINDING_PUBLISHED: Publish<RecordFinding> = {
   rule_name: true, details: true, detail_taxon_name: true, detail_taxon_rank: true, severity: true, specimen_id: true,
@@ -256,7 +258,7 @@ export const DETERMINATION_PUBLISHED: Publish<DeterminationEvent> = {
 };
 export const LABEL_PUBLISHED: Publish<SpecimenLabelRow> = {
   print_run_id: false, number_text: true, state: true, sheet: true, cell: true, prepared_at: true, printed_at: true,
-  mailed_at: true, canceled_at: true, atlas_abbreviation: true, reprint: true, request: true, recipient: true, texts: false,
+  mailed_at: true, kept_by_printer: true, canceled_at: true, atlas_abbreviation: true, reprint: true, request: true, recipient: true, texts: false,
 };
 export const ADDITIONAL_PUBLISHED: Publish<AdditionalRequestRow> = {
   request_id: true, quantity: true, count_seen: true, through_place: true, state: true, requested_by: true, requested_at: true,
@@ -346,7 +348,8 @@ export function specimenJson(record: SpecimenRecord, origin: string) {
     determinations: record.events.map((e) => pick(e, DETERMINATION_PUBLISHED)),
     findings: record.findings.map((f) => pick(f, FINDING_PUBLISHED)),
     labels: record.labels.map((l) => pick(l, LABEL_PUBLISHED)),
-    reprint: plain(record.reprint),
+    // Whose print queue a waiting reprint is in is shown on the page and not published (beeline-h35m).
+    reprint: plain((({ queue: _queue, ...rest }) => rest)(record.reprint)),
   };
 }
 
