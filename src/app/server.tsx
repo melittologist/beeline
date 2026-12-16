@@ -128,6 +128,7 @@ import {
   reprintRecipientNames,
   runLabels,
   runPdf,
+  readPrintableReprints,
   scopeCounts,
 } from "./print-runs.js";
 import {
@@ -3914,12 +3915,14 @@ export function createApp({
     if (!c.get("admin")) return c.text("Admins only.", 403);
     const m = c.get("m");
     const me = c.get("session").personId;
+    // The printable reprints are read once (the dear view) and every count and list below derives from them (beeline-amdt.2).
+    const printable = await readPrintableReprints(db);
     const [runs, scope, queue, queues, waiting] = await Promise.all([
       listRuns(db),
-      scopeCounts(db, me),
-      personQueue(db, me),
-      queueSummaries(db),
-      programWaitingReprints(db, 200),
+      scopeCounts(db, me, printable),
+      personQueue(db, me, printable),
+      queueSummaries(db, printable),
+      programWaitingReprints(db, 200, printable),
     ]);
     const nothing = c.req.query("prepared") === "nothing";
     const count = (name: string) => {

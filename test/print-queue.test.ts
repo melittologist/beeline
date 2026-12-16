@@ -14,6 +14,8 @@ import {
   withdrawReprint,
 } from "../src/print-run.js";
 import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
+import { createKysely } from "../src/db.js";
+import { personQueue, queueSummaries, readPrintableReprints } from "../src/app/print-runs.js";
 
 // Print queues (beeline-h35m, part 1): a person's reprints print in a run of
 // their own. The clock is reprint.test.ts's.
@@ -24,6 +26,7 @@ const DAY_AFTER = new Date("2026-09-23T16:00:00Z");
 const LATE = new Date("2026-09-24T16:00:00Z");
 
 let conn: DuckDBConnection;
+let instance: Awaited<ReturnType<typeof createMemoryDb>>["instance"];
 let ash: number;
 let birch: number;
 let cora: number;
@@ -52,7 +55,7 @@ const queueOf = async (requestId: number) =>
 
 /** Ash's sample of two and Birch's of two, printed in one first run. */
 beforeEach(async () => {
-  ({ conn } = await createMemoryDb());
+  ({ conn, instance } = await createMemoryDb());
   ash = await person("Ada Ash", "Ada", "Ash");
   birch = await person("Bo Birch", "Bo", "Birch");
   cora = await person("Cy Cora", "Cy", "Cora");
@@ -323,6 +326,21 @@ describe("the print queue shows what cannot print yet, and why", () => {
     await conn.run(`UPDATE sample_location SET elevation_m = NULL, elevation_source_id = NULL, elevation_latitude = NULL, elevation_longitude = NULL WHERE sample_id = ${birchSample}`);
     expect(await rows(conn, `SELECT count(*) FROM sample_elevation_pending WHERE sample_id = ${birchSample}`)).toEqual([[1n]]);
     expect(await rows(conn, `SELECT status FROM print_queue`)).toEqual([["held"]]);
+  });
+
+  it("derives each queue row's status from one read of the printable reprints, as the print_queue view does", async () => {
+    const one = await specimenOf(birchSample, 1);
+    const two = await specimenOf(birchSample, 2);
+    await requestReprint(conn, { specimenId: one }, { ...by(cora, NEXT_DAY), sendTo: "print_myself" });
+    await requestReprint(conn, { specimenId: two }, { ...by(cora, NEXT_DAY), sendTo: "print_myself" });
+    await conn.run(`UPDATE sample_location SET elevation_m = NULL, elevation_source_id = NULL, elevation_latitude = NULL, elevation_longitude = NULL WHERE sample_id = ${birchSample}`);
+    const db = createKysely(instance);
+    const printable = await readPrintableReprints(db);
+    const viaView = await rows(conn, `SELECT reprint_request_id, status FROM print_queue ORDER BY 1`);
+    const derived = (await personQueue(db, cora, printable)).rows.map((r) => [r.reprint_request_id, r.status]).sort((a, b) => Number(a[0]) - Number(b[0]));
+    expect(derived).toEqual(viaView.map(([id, status]) => [Number(id), status]));
+    expect(derived.length).toBe(2);
+    expect((await queueSummaries(db, printable))[0]).toMatchObject({ waiting: 0, held: 2 });
   });
 
   it("shows a label with no field number as held", async () => {

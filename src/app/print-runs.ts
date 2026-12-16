@@ -112,7 +112,39 @@ export interface ScopeCounts {
   my_queue: number;
 }
 
-export async function scopeCounts(db: Kysely<Database>, personId: number | null = null): Promise<ScopeCounts> {
+/**
+ * The printable reprints, read once for a page (beeline-amdt.2, beeline-h35m):
+ * printable_reprint is the dear view, about 190 ms on the store of 2026-12-16,
+ * and the page's counts, the queue list, everyone's queues and the waiting
+ * list all need to know which reprints can print. Each takes this as an
+ * optional argument, so the route reads it once and passes it on, and a caller
+ * with no other read reads it itself.
+ */
+export interface PrintableReprints {
+  rows: Array<{ reprint_request_id: number; specimen_id: number; sample_id: number; atlas_id: number | null }>;
+  ids: Set<number>;
+}
+
+export async function readPrintableReprints(db: Kysely<Database>): Promise<PrintableReprints> {
+  const found = (
+    await sql<{ reprint_request_id: number; specimen_id: number; sample_id: number; atlas_id: number | null }>`
+      SELECT p.reprint_request_id, p.specimen_id, p.sample_id, sa.atlas_id
+      FROM printable_reprint p
+      LEFT JOIN sample_atlas sa ON sa.sample_id = p.sample_id`.execute(db)
+  ).rows.map((r) => ({
+    reprint_request_id: Number(r.reprint_request_id),
+    specimen_id: Number(r.specimen_id),
+    sample_id: Number(r.sample_id),
+    atlas_id: r.atlas_id === null ? null : Number(r.atlas_id),
+  }));
+  return { rows: found, ids: new Set(found.map((r) => r.reprint_request_id)) };
+}
+
+export async function scopeCounts(
+  db: Kysely<Database>,
+  personId: number | null = null,
+  printable?: PrintableReprints,
+): Promise<ScopeCounts> {
   // The expensive part is the chain of views under print_scope_sample and
   // print_scope_reprint (pending_print_sample, printable_reprint, and the
   // findings of every sample under them): about 200 ms and 140 ms on the
@@ -127,12 +159,15 @@ export async function scopeCounts(db: Kysely<Database>, personId: number | null 
       FROM print_scope_sample s
       LEFT JOIN sample_atlas sa ON sa.sample_id = s.sample_id`.execute(db)
   ).rows;
-  const scopeReprints = (
-    await sql<{ specimen_id: number; sample_id: number; atlas_id: number | null }>`
-      SELECT r.specimen_id, r.sample_id, sa.atlas_id
-      FROM print_scope_reprint r
-      LEFT JOIN sample_atlas sa ON sa.sample_id = r.sample_id`.execute(db)
-  ).rows;
+  // print_scope_reprint and the own-atlas reprints are filters of printable_reprint
+  // (schema/155: its rows in atlases that do not print their own labels, minus
+  // those in a person's queue), so they are taken from the one read of it.
+  const printableNow = printable ?? (await readPrintableReprints(db));
+  const queuedBy = new Map(
+    (await sql<{ reprint_request_id: number; person_id: number }>`SELECT reprint_request_id, person_id FROM reprint_queue_person`.execute(db)).rows.map(
+      (r) => [Number(r.reprint_request_id), Number(r.person_id)] as const,
+    ),
+  );
   const atlasRows = (
     await sql<Omit<ScopeOption, "samples" | "labels" | "reprints">>`
       SELECT a.entity_id AS atlas_id, a.code, coalesce(ab.abbreviation, a.code) AS abbreviation, a.name,
@@ -150,6 +185,10 @@ export async function scopeCounts(db: Kysely<Database>, personId: number | null 
   const ownIds = (await sql<{ atlas_id: number }>`SELECT atlas_id FROM atlas_printing`.execute(db)).rows.map((r) =>
     Number(r.atlas_id),
   );
+  const ownSet = new Set(ownIds);
+  const scopeReprints = printableNow.rows.filter(
+    (r) => !queuedBy.has(r.reprint_request_id) && (r.atlas_id === null || !ownSet.has(r.atlas_id)),
+  );
   const ownSamples =
     ownIds.length === 0
       ? []
@@ -160,17 +199,9 @@ export async function scopeCounts(db: Kysely<Database>, personId: number | null 
             JOIN sample_atlas sa ON sa.sample_id = p.sample_id
             WHERE sa.atlas_id IN (${sql.join(ownIds)})`.execute(db)
         ).rows;
-  const ownReprints =
-    ownIds.length === 0
-      ? []
-      : (
-          await sql<{ specimen_id: number; sample_id: number; atlas_id: number }>`
-            SELECT r.specimen_id, r.sample_id, sa.atlas_id
-            FROM printable_reprint r
-            JOIN sample_atlas sa ON sa.sample_id = r.sample_id
-            LEFT JOIN reprint_queue_person qp ON qp.reprint_request_id = r.reprint_request_id
-            WHERE sa.atlas_id IN (${sql.join(ownIds)}) AND qp.person_id IS NULL`.execute(db)
-        ).rows;
+  const ownReprints = printableNow.rows.filter(
+    (r): r is typeof r & { atlas_id: number } => r.atlas_id !== null && ownSet.has(r.atlas_id) && !queuedBy.has(r.reprint_request_id),
+  );
   // Only those with labels still to print once placed, counted as pending_print_sample
   // counts them, an open request for additional specimens included (sample_awaiting_place_pending).
   const awaiting = await sql<{ n: number }>`
@@ -184,22 +215,17 @@ export async function scopeCounts(db: Kysely<Database>, personId: number | null 
   const taken = new Set([...scopeSamples, ...scopeReprints, ...ownSamples, ...ownReprints].map((r) => Number(r.sample_id)));
   const staleElevation = wanting.filter((id) => taken.has(id)).length;
 
-  // What a run of the person's own queue would take: their queued reprints a run can print.
+  // What a run of the person's own queue would take: their queued reprints a run
+  // can print, leaving out a sample the freeze holds back for its elevation.
+  const waitingElevation = new Set(wanting);
   const mine =
     personId === null
       ? 0
-      : Number(
-          (
-            await sql<{ n: number }>`
-              SELECT CAST(count(DISTINCT p.specimen_id) AS INTEGER) AS n
-              FROM printable_reprint p
-              JOIN reprint_queue_person q ON q.reprint_request_id = p.reprint_request_id
-              JOIN specimen sp ON sp.entity_id = p.specimen_id
-              -- The freeze holds a sample waiting for its elevation out of a run (src/print-run.ts).
-              WHERE q.person_id = ${personId}
-                AND NOT EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = sp.sample_id)`.execute(db)
-          ).rows[0]?.n ?? 0,
-        );
+      : new Set(
+          printableNow.rows
+            .filter((r) => queuedBy.get(r.reprint_request_id) === personId && !waitingElevation.has(r.sample_id))
+            .map((r) => r.specimen_id),
+        ).size;
 
   const labelsOf = (rows: Array<{ pending_count: number }>) => rows.reduce((n, r) => n + Number(r.pending_count), 0);
   const distinctSpecimens = (rows: Array<{ specimen_id: number }>) => new Set(rows.map((r) => Number(r.specimen_id))).size;
@@ -850,46 +876,85 @@ export interface QueueRow {
  * since they pile up as the person prints; a withdrawn request is listed so
  * that its disappearance is explained.
  */
+/**
+ * The queue rows without printable_reprint, which is dear: print_queue's
+ * status is worked out here from its parts instead, with `live` for the rows
+ * the view calls waiting or held, and `elevation` for a sample whose elevation
+ * is being read again. printQueueStatus then decides waiting or held from the
+ * page's one read of the printable reprints. test/print-queue-app.test.ts holds
+ * the result equal to the view.
+ */
+const QUEUE_BASE = sql`
+  SELECT q.person_id, q.reprint_request_id, rq.specimen_id, sp.sample_id, sp.field_number,
+         rq.requested_by, rq.requested_at, rq.reason, rq.note, rq.send_to_person_id, q.decided_at,
+         CASE WHEN rq.withdrawn_at IS NOT NULL THEN 'withdrawn'
+              WHEN pr.specimen_id IS NULL THEN 'answered'
+              ELSE 'live' END AS base,
+         EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = sp.sample_id) AS elevation
+  FROM reprint_queue_person q
+  JOIN reprint_request rq ON rq.entity_id = q.reprint_request_id
+  JOIN specimen sp ON sp.entity_id = rq.specimen_id
+  LEFT JOIN pending_reprint pr ON pr.reprint_request_id = q.reprint_request_id`;
+
+export function printQueueStatus(row: { base: string; elevation: boolean; reprint_request_id: number }, printable: PrintableReprints): PrintQueueStatus {
+  if (row.base === "withdrawn" || row.base === "answered") return row.base;
+  return printable.ids.has(Number(row.reprint_request_id)) && !row.elevation ? "waiting" : "held";
+}
+
 export async function personQueue(
   db: Kysely<Database>,
   personId: number,
+  printable?: PrintableReprints,
 ): Promise<{ rows: QueueRow[]; answered: number }> {
+  const printableNow = printable ?? (await readPrintableReprints(db));
   const found = await sql<{
     reprint_request_id: number; specimen_id: number; field_number: string | null; sample_id: number; sample_number: string;
-    requested_by: string; requested_at: Date; reason: ReprintReason | null; note: string | null; goes_to: string | null; status: PrintQueueStatus;
-    held_rules: string | null;
-    held_elevation: boolean;
+    requested_by: string; requested_at: Date; reason: ReprintReason | null; note: string | null; goes_to: string | null; base: string;
+    elevation: boolean;
   }>`
     SELECT q.reprint_request_id, q.specimen_id, q.field_number, q.sample_id, s.sample_number,
-           p.display_name AS requested_by, q.requested_at, q.reason, q.note, q.status,
+           p.display_name AS requested_by, q.requested_at, q.reason, q.note, q.base, q.elevation,
            CASE WHEN q.send_to_person_id IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM sample_primary_collector pc WHERE pc.sample_id = q.sample_id AND pc.person_id = q.send_to_person_id)
-                THEN rcp.display_name END AS goes_to,
-           CASE WHEN q.status = 'held' THEN (
-             SELECT string_agg(DISTINCT f.rule_name, ',') FROM sample_qc_finding f
-             JOIN qc_rule_unwaivable u ON u.name = f.rule_name WHERE f.sample_id = q.sample_id) END AS held_rules,
-           (q.status = 'held' AND EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = q.sample_id)) AS held_elevation
-    FROM print_queue q
+                THEN rcp.display_name END AS goes_to
+    FROM (${QUEUE_BASE}) q
     JOIN sample s ON s.entity_id = q.sample_id
     JOIN person p ON p.entity_id = q.requested_by
     LEFT JOIN person rcp ON rcp.entity_id = q.send_to_person_id
     WHERE q.person_id = ${personId}
     ORDER BY q.field_number NULLS LAST, q.specimen_id, q.reprint_request_id`.execute(db);
   const collectors = await collectorsOf(db, found.rows.map((r) => Number(r.sample_id)));
+  const withStatus = found.rows.map(({ base, elevation, ...r }) => ({
+    ...r,
+    held_elevation: false,
+    status: printQueueStatus({ base, elevation: Boolean(elevation), reprint_request_id: r.reprint_request_id }, printableNow),
+    elevation: Boolean(elevation),
+  }));
+  // The flags that hold a row are read only for the held ones, usually none: the findings under them are dear to compute for every sample.
+  const heldSamples = [...new Set(withStatus.filter((r) => r.status === "held").map((r) => Number(r.sample_id)))];
+  const rulesOf = new Map<number, string[]>();
+  if (heldSamples.length > 0) {
+    const flagged = await sql<{ sample_id: number; rules: string }>`
+      SELECT f.sample_id, string_agg(DISTINCT f.rule_name, ',') AS rules
+      FROM sample_qc_finding f JOIN qc_rule_unwaivable u ON u.name = f.rule_name
+      WHERE f.sample_id IN (${sql.join(heldSamples)})
+      GROUP BY f.sample_id`.execute(db);
+    for (const f of flagged.rows) rulesOf.set(Number(f.sample_id), f.rules.split(","));
+  }
   // Answered ones pile up as the person prints, and withdrawn ones are gone: neither is a row to act on.
-  const listed = found.rows.filter((r) => r.status !== "answered" && r.status !== "withdrawn");
+  const listed = withStatus.filter((r) => r.status !== "answered" && r.status !== "withdrawn");
   return {
-    answered: found.rows.filter((r) => r.status === "answered").length,
-    rows: listed.map((r) => ({
+    answered: withStatus.filter((r) => r.status === "answered").length,
+    rows: listed.map(({ elevation, ...r }) => ({
       ...r,
       reprint_request_id: Number(r.reprint_request_id),
       specimen_id: Number(r.specimen_id),
       sample_id: Number(r.sample_id),
       requested_at: new Date(r.requested_at),
       collectors: (collectors.get(Number(r.sample_id)) ?? []).map((c) => c.label),
-      held_rules: r.held_rules === null ? [] : r.held_rules.split(","),
+      held_rules: r.status === "held" ? (rulesOf.get(Number(r.sample_id)) ?? []) : [],
       held_no_number: r.status === "held" && r.field_number === null,
-      held_elevation: Boolean(r.held_elevation),
+      held_elevation: r.status === "held" && elevation,
     })),
   };
 }
@@ -904,18 +969,27 @@ export interface QueueSummary {
   since: Date | null;
 }
 
-export async function queueSummaries(db: Kysely<Database>): Promise<QueueSummary[]> {
-  const found = await sql<{ person_id: number; name: string; waiting: number; held: number; since: Date | null }>`
-    SELECT q.person_id, p.display_name AS name,
-           CAST(count(*) FILTER (WHERE q.status = 'waiting') AS INTEGER) AS waiting,
-           CAST(count(*) FILTER (WHERE q.status = 'held') AS INTEGER) AS held,
-           min(q.decided_at) FILTER (WHERE q.status IN ('waiting', 'held')) AS since
-    FROM print_queue q
-    JOIN person p ON p.entity_id = q.person_id
-    GROUP BY q.person_id, p.display_name
-    HAVING count(*) FILTER (WHERE q.status IN ('waiting', 'held')) > 0
-    ORDER BY p.display_name, q.person_id`.execute(db);
-  return found.rows.map((r) => ({ ...r, person_id: Number(r.person_id), since: r.since === null ? null : new Date(r.since) }));
+export async function queueSummaries(db: Kysely<Database>, printable?: PrintableReprints): Promise<QueueSummary[]> {
+  const printableNow = printable ?? (await readPrintableReprints(db));
+  const found = (
+    await sql<{ person_id: number; name: string; reprint_request_id: number; base: string; elevation: boolean; decided_at: Date }>`
+      SELECT q.person_id, p.display_name AS name, q.reprint_request_id, q.base, q.elevation, q.decided_at
+      FROM (${QUEUE_BASE}) q
+      JOIN person p ON p.entity_id = q.person_id
+      WHERE q.base = 'live'
+      ORDER BY p.display_name, q.person_id`.execute(db)
+  ).rows;
+  const byPerson = new Map<number, QueueSummary>();
+  for (const r of found) {
+    const id = Number(r.person_id);
+    const entry = byPerson.get(id) ?? { person_id: id, name: r.name, waiting: 0, held: 0, since: null };
+    if (printQueueStatus({ ...r, elevation: Boolean(r.elevation) }, printableNow) === "waiting") entry.waiting++;
+    else entry.held++;
+    const at = new Date(r.decided_at);
+    if (entry.since === null || at < entry.since) entry.since = at;
+    byPerson.set(id, entry);
+  }
+  return [...byPerson.values()];
 }
 
 /** A reprint waiting in the program's run (or an atlas's), which an admin can move into their own queue. */
@@ -936,7 +1010,9 @@ export interface ProgramReprintRow {
 export async function programWaitingReprints(
   db: Kysely<Database>,
   limit: number,
+  printable?: PrintableReprints,
 ): Promise<{ rows: ProgramReprintRow[]; total: number }> {
+  const printableNow = printable ?? (await readPrintableReprints(db));
   const total = await sql<{ n: number }>`
     SELECT CAST(count(*) AS INTEGER) AS n
     FROM pending_reprint p LEFT JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id
@@ -950,10 +1026,9 @@ export async function programWaitingReprints(
            CASE WHEN p.send_to_person_id IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM sample_primary_collector pc WHERE pc.sample_id = p.sample_id AND pc.person_id = p.send_to_person_id)
                 THEN rcp.display_name END AS goes_to,
-           (pt.specimen_id IS NOT NULL) AS printable
+           FALSE AS printable
     FROM pending_reprint p
     LEFT JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id
-    LEFT JOIN printable_reprint pt ON pt.reprint_request_id = p.reprint_request_id
     JOIN specimen sp ON sp.entity_id = p.specimen_id
     JOIN sample s ON s.entity_id = p.sample_id
     JOIN person pe ON pe.entity_id = p.requested_by
@@ -969,7 +1044,7 @@ export async function programWaitingReprints(
       reprint_request_id: Number(r.reprint_request_id),
       specimen_id: Number(r.specimen_id),
       requested_at: new Date(r.requested_at),
-      printable: Boolean(r.printable),
+      printable: printableNow.ids.has(Number(r.reprint_request_id)),
       collectors: (collectors.get(Number(r.sample_id)) ?? []).map((c) => c.label),
     })),
   };
