@@ -18,6 +18,8 @@ export function Button({
   type = "submit",
   form,
   formaction,
+  name,
+  value,
   children,
 }: {
   variant?: ButtonVariant;
@@ -35,11 +37,17 @@ export function Button({
    * run's note goes with Approve and with Cancel alike). Native HTML.
    */
   formaction?: string;
+  /**
+   * The name and value this button sends with its form, so that two buttons of
+   * one form can say which was pressed (native HTML, no script).
+   */
+  name?: string;
+  value?: string;
   children: Child;
 }) {
   const cls = classes(variant, "");
   return (
-    <button type={type} form={form} formaction={formaction} class={cls === "" ? undefined : cls}>
+    <button type={type} form={form} formaction={formaction} name={name} value={value} class={cls === "" ? undefined : cls}>
       {children}
     </button>
   );
