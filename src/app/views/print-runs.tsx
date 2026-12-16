@@ -297,7 +297,7 @@ export function PrintRuns({
         </form>
       </Card>
 
-      {moved !== null && <Callout>{p.queue.moved(moved)}</Callout>}
+      {moved !== null && <Callout>{p.queue.moved(moved.moved, moved.taken, moved.alreadyThere, moved.inOthersQueue)}</Callout>}
       <MyQueue m={m} queue={queue} ready={scope.my_queue} />
       <WaitingReprints m={m} waiting={waiting} />
       <EveryQueue m={m} queues={queues} />

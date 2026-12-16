@@ -3952,12 +3952,13 @@ export const en = {
       backHeading: "Put back in the regular print run",
       backHint: "Ticked reprints go to the regular print run instead: the program's, or their atlas's when it prints its own labels.",
       backButton: "Put the ticked reprints back",
-      moved: (done: { moved: number; taken: number; alreadyThere: number; inOthersQueue: number }) => {
+      // Four counts rather than one object, so /design/messages can call it with its sample values.
+      moved: (moved: number, taken: number, alreadyThere: number, inOthersQueue: number) => {
         const left: string[] = [];
-        if (done.taken > 0) left.push(`${n(done.taken)} ${done.taken === 1 ? "is" : "are"} no longer waiting, because a run took ${done.taken === 1 ? "it" : "them"} or ${done.taken === 1 ? "it was" : "they were"} withdrawn`);
-        if (done.alreadyThere > 0) left.push(`${n(done.alreadyThere)} ${done.alreadyThere === 1 ? "was" : "were"} already there`);
-        if (done.inOthersQueue > 0) left.push(`${n(done.inOthersQueue)} ${done.inOthersQueue === 1 ? "is" : "are"} in another person's print queue, which only that person's run or a hand-back empties`);
-        return `${done.moved === 1 ? "1 reprint was" : `${n(done.moved)} reprints were`} moved.${left.length === 0 ? "" : ` Not moved: ${left.join("; ")}.`}`;
+        if (taken > 0) left.push(`${n(taken)} ${taken === 1 ? "is" : "are"} no longer waiting, because a run took ${taken === 1 ? "it" : "them"} or ${taken === 1 ? "it was" : "they were"} withdrawn`);
+        if (alreadyThere > 0) left.push(`${n(alreadyThere)} ${alreadyThere === 1 ? "was" : "were"} already there`);
+        if (inOthersQueue > 0) left.push(`${n(inOthersQueue)} ${inOthersQueue === 1 ? "is" : "are"} in another person's print queue, which only that person's run or a hand-back empties`);
+        return `${moved === 1 ? "1 reprint was" : `${n(moved)} reprints were`} moved.${left.length === 0 ? "" : ` Not moved: ${left.join("; ")}.`}`;
       },
       everyone: {
         heading: "Everyone's print queues",
