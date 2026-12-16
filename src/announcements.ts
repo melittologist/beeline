@@ -85,14 +85,19 @@ function withTimeout(signal: AbortSignal | undefined): AbortSignal {
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 }
 
-/** Whether a 403's body gives a rate-limit reason. The body is read for this and nothing else. */
-async function isRateLimit(res: Response): Promise<boolean> {
+/** The `reason` strings of an error answer. The body is read for these and nothing else, and is not kept. */
+async function reasons(res: Response): Promise<string[]> {
   try {
     const body = (await res.json()) as { error?: { errors?: Array<{ reason?: unknown }> } };
-    return (body.error?.errors ?? []).some((e) => typeof e.reason === "string" && RATE_LIMIT_REASONS.has(e.reason));
+    return (body.error?.errors ?? []).flatMap((e) => (typeof e.reason === "string" ? [e.reason] : []));
   } catch {
-    return false;
+    return [];
   }
+}
+
+/** Whether a 403's body gives a rate-limit reason. */
+async function isRateLimit(res: Response): Promise<boolean> {
+  return (await reasons(res)).some((r) => RATE_LIMIT_REASONS.has(r));
 }
 
 export function createGroupsClient(opts: { key: ServiceAccountKey; group: string; fetch?: FetchLike }): GroupsClient {
@@ -111,6 +116,13 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
 
   async function accessToken(signal: AbortSignal | undefined): Promise<string> {
     if (token !== null && token.expires > Date.now()) return token.value;
+    let assertion: string;
+    try {
+      assertion = signedAssertion(opts.key, SCOPE);
+    } catch {
+      // The error of a bad key can quote the key; keep none of it.
+      throw new AnnouncementsError("could not sign in: the groups key is not usable");
+    }
     const res = await send(
       opts.key.token_uri,
       {
@@ -118,12 +130,12 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-          assertion: signedAssertion(opts.key, SCOPE),
+          assertion,
         }),
       },
       signal,
     ).catch((e) => {
-      if (e instanceof NetworkTrouble) throw new AnnouncementsError("Google could not be reached to sign in");
+      if (e instanceof NetworkTrouble) throw new SignInUnreachable();
       throw e;
     });
     if (!res.ok) throw new AnnouncementsError(`Google refused the groups service account's sign-in (status ${res.status})`);
@@ -153,7 +165,13 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
     },
 
     async addMember(email, signal) {
-      const bearer = await accessToken(signal);
+      let bearer: string;
+      try {
+        bearer = await accessToken(signal);
+      } catch (e) {
+        if (e instanceof SignInUnreachable) return { kind: "stop", why: "Google could not be reached to sign in" };
+        throw e;
+      }
       let res: Response;
       try {
         // The address is in the body only, never in the URL.
@@ -171,9 +189,19 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
       }
       const { status } = res;
       if (status === 200) return { kind: "added" };
-      if (status === 409) return { kind: "already_member" };
+      if (status === 409) {
+        // Only "duplicate" means the address is already a member.
+        if ((await reasons(res)).includes("duplicate")) return { kind: "already_member" };
+        return { kind: "stop", why: "Google answered 409 for a reason other than a duplicate member" };
+      }
       if (status === 400) return { kind: "refused" };
-      if (status === 404) throw new AnnouncementsError("the announcements group was not found (status 404)");
+      if (status === 404) {
+        // Normally the group is gone. Ask once more: if the group answers, the
+        // address is what Google could not find, and it is refused; if not,
+        // the check throws its own fixed-text error and the step fails.
+        await this.checkGroup(signal);
+        return { kind: "refused" };
+      }
       if (status === 401) throw new AnnouncementsError("Google did not accept the groups service account (status 401)");
       if (status === 403) {
         if (await isRateLimit(res)) return { kind: "stop", why: "Google asked Beeline to slow down (status 403)" };
@@ -187,6 +215,13 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
 }
 
 class NetworkTrouble extends Error {}
+
+/** Google could not be reached to sign in: the check fails the step, but an addition stops and waits for the next night. */
+class SignInUnreachable extends AnnouncementsError {
+  constructor() {
+    super("Google could not be reached to sign in");
+  }
+}
 
 /** What the announcements group is set up as: the settings, with the client that talks to Google. */
 export interface AnnouncementsSettings {

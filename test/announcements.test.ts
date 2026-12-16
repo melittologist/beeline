@@ -275,6 +275,59 @@ describe("checking the group first", () => {
   });
 });
 
+describe("the group answering 404 to an addition", () => {
+  it("fails the step when the check of the group fails too", async () => {
+    await baseline([atlas("A-1")]);
+    let checks = 0;
+    const base = fakeGoogle({ add: () => 404 });
+    const google = {
+      ...base,
+      fetch: async (url: string, init?: RequestInit) => {
+        if ((init?.method ?? "GET") === "GET" && ++checks > 1) return new Response("{}", { status: 404 });
+        return base.fetch(url, init);
+      },
+    };
+    const run = await night([atlas("A-1"), atlas("N-1"), atlas("N-2")], { google });
+    expect(run.groupStepFailed).toBe(true);
+    expect(run.detail).toContain("group was not found");
+    expect(await additions()).toEqual([]);
+  });
+});
+
+describe("signing in during the additions", () => {
+  it("stops, and the rest wait, when Google cannot be reached to sign in", async () => {
+    await baseline([atlas("A-1")]);
+    // The token is cached for 50 minutes, so make it expire between the check and the first addition.
+    const base = fakeGoogle();
+    let tokens = 0;
+    const google = {
+      ...base,
+      fetch: async (url: string, init?: RequestInit) => {
+        if (url === KEY.token_uri && ++tokens > 1) throw new TypeError("offline marker@leak.example");
+        const res = await base.fetch(url, init);
+        // Once the group check has been answered, move the clock past the token's life.
+        if ((init?.method ?? "GET") === "GET") vi.setSystemTime(Date.now() + 60 * 60_000);
+        return res;
+      },
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const run = await night([atlas("A-1"), atlas("N-1")], { google });
+      expect(run.groupStepFailed).toBe(false);
+      expect(run.detail).toContain("stopped, since Google could not be reached to sign in");
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await additions()).toEqual([]);
+  });
+
+  it("fails with fixed text when the key cannot sign", async () => {
+    await baseline([atlas("A-1")]);
+    const client = createGroupsClient({ key: { ...KEY, private_key: "not a key marker@leak.example" }, group: GROUP, fetch: fakeGoogle().fetch });
+    await expect(client.checkGroup()).rejects.toThrow("could not sign in: the groups key is not usable");
+  });
+});
+
 describe("the cap", () => {
   it("fails the step and adds nobody when more than the cap are to be added", async () => {
     await baseline([atlas("A-1")]);
@@ -312,9 +365,22 @@ describe("what Google answers to an addition", () => {
   });
 
   it("records 409 as added, counted apart", async () => {
-    const { result } = await run((e) => (e === email("N-2") ? 409 : 200));
+    const { result } = await run((e) => (e === email("N-2") ? { status: 409, reason: "duplicate" } : 200));
     expect(result.detail).toContain("2 added, 1 already a member, 0 refused");
     expect(await additions()).toEqual([["N-1", "added"], ["N-2", "added"], ["N-3", "added"]]);
+  });
+
+  it("records a 409 whose reason is not a duplicate as a stop, not as added", async () => {
+    const { result } = await run((e) => (e === email("N-2") ? { status: 409, reason: "conflict" } : 200));
+    expect(result.groupStepFailed).toBe(false);
+    expect(result.detail).toContain("409 for a reason other than a duplicate");
+    expect(await additions()).toEqual([["N-1", "added"]]);
+  });
+
+  it("records a 404 as refused when the group still answers", async () => {
+    const { result } = await run((e) => (e === email("N-2") ? 404 : 200));
+    expect(result.groupStepFailed).toBe(false);
+    expect(await additions()).toEqual([["N-1", "added"], ["N-2", "refused"], ["N-3", "added"]]);
   });
 
   it("records 400 as refused, and does not try it again", async () => {
@@ -327,7 +393,6 @@ describe("what Google answers to an addition", () => {
   });
 
   it.each<[string, Reply]>([
-    ["404", 404],
     ["401", 401],
     ["403 for permission", 403],
     ["403 for another reason", { status: 403, reason: "forbidden" }],
@@ -372,16 +437,46 @@ describe("no address is kept or told", () => {
 
   it("is in no table, no run detail and no log, whatever Google answers", async () => {
     await baseline([atlas("A-1", { email: "marker-a1@leak.example" })]);
-    const newcomers = Array.from({ length: 8 }, (_, i) => atlas(`N-${i}`, { email: `marker-n${i}@leak.example` }));
-    const replies: Reply[] = [200, 409, 400, { status: 403, reason: "rateLimitExceeded" }];
-    for (const reply of [...replies, 401, 404, "throw" as const]) {
-      const google = fakeGoogle({ add: (e) => (e === "marker-n2@leak.example" ? reply : 200) });
-      await night([atlas("A-1", { email: "marker-a1@leak.example" }), ...newcomers], { google });
+    const old = atlas("A-1", { email: "marker-a1@leak.example" });
+    const replies: Array<[string, Reply, boolean]> = [
+      ["200", 200, true],
+      ["409 duplicate", { status: 409, reason: "duplicate" }, true],
+      ["409 other", { status: 409, reason: "conflict" }, true],
+      ["400", 400, true],
+      ["403 rate", { status: 403, reason: "rateLimitExceeded" }, true],
+      ["403 forbidden", { status: 403, reason: "forbidden" }, true],
+      ["401", 401, true],
+      ["404", 404, true],
+      ["throw", "throw", true],
+    ];
+    let round = 0;
+    for (const [name, reply] of replies) {
+      round++;
+      // Fresh ids and addresses each round, so each round really adds.
+      const fresh = Array.from({ length: 3 }, (_, i) => atlas(`R${round}-${i}`, { email: `marker-r${round}-${i}@leak.example` }));
+      const google = fakeGoogle({ add: (e) => (e === `marker-r${round}-1@leak.example` ? reply : 200) });
+      await night([old, ...fresh], { google });
+      expect([name, google.adds().length > 0]).toEqual([name, true]);
     }
-    const failedCheck = fakeGoogle({ check: { status: 403, reason: "forbidden" }, token: 200 });
-    await night([...newcomers], { google: failedCheck });
-    const failedSignIn = fakeGoogle({ token: 500 });
-    await night([...newcomers], { google: failedSignIn });
+    for (const [name, script] of [
+      ["check throws", { check: "throw" }],
+      ["check 403", { check: { status: 403, reason: "forbidden" } }],
+      ["sign-in 500", { token: 500 }],
+    ] as Array<[string, Parameters<typeof fakeGoogle>[0]]>) {
+      round++;
+      const fresh = Array.from({ length: 2 }, (_, i) => atlas(`R${round}-${i}`, { email: `marker-r${round}-${i}@leak.example` }));
+      const google = fakeGoogle(script);
+      await night([old, ...fresh], { google });
+      expect([name, google.calls.length > 0]).toEqual([name, true]);
+    }
+    // The catch-all of the step: a table that is gone makes the step throw something that is not ours.
+    round++;
+    await conn.run(`DROP TABLE announcement_addition`);
+    const google = fakeGoogle();
+    const broken = await night([old, atlas(`R${round}`, { email: `marker-r${round}@leak.example` })], { google });
+    expect(broken.detail).toContain("announcements: failed for a reason Beeline did not expect");
+    expect(broken.groupStepFailed).toBe(true);
+    await conn.run(`CREATE TABLE announcement_addition (ideal_logic_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, outcome TEXT NOT NULL, decided_at TIMESTAMP NOT NULL DEFAULT current_timestamp)`);
 
     const tables = (await rows(conn, `SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE'`)).map((r) => String(r[0]));
     for (const table of tables) {
