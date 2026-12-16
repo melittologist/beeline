@@ -1017,7 +1017,7 @@ function StaffHold({ m, staff, hold }: { m: Messages; staff: StaffQc; hold: Reco
  * label on paper, and whose count does not follow its observation. Where one stands, the page says who wrote it and when, and offers to
  * withdraw it.
  */
-function PrintRelease({ m, sample }: { m: Messages; sample: SampleDetail }) {
+function PrintRelease({ m, sample, queue }: { m: Messages; sample: SampleDetail; queue: string | null }) {
   const t = m.record.sample.printRelease;
   const action = `/samples/${sample.sample_id}/release-labels`;
   const latest = sample.print_release;
@@ -1029,7 +1029,7 @@ function PrintRelease({ m, sample }: { m: Messages; sample: SampleDetail }) {
         ? t.awaitingCoordinates
         : sample.awaiting_place
           ? t.awaitingPlace
-          : t.releasedHint;
+          : t.releasedHint(queue);
     return (
       <>
         <Meta block>
@@ -1068,6 +1068,46 @@ function PrintRelease({ m, sample }: { m: Messages; sample: SampleDetail }) {
       </form>
     </>
   );
+}
+
+/**
+ * Staff printing the sample's own labels themselves (beeline-h35m): its first
+ * labels and its additional specimens go in the signed-in admin's print queue
+ * and their own run prints them. Offered only where pressing it would work
+ * (the writer's own test, SAMPLE_QUEUE_BLOCKER); where it is in someone else's
+ * queue, the page says whose and offers nothing to take it.
+ */
+function PrintQueue({ m, sample, state }: { m: Messages; sample: SampleDetail; state: { queue: { name: string; mine: boolean } | null; blocker: "no_labels" | "not_released" | "printing" | null } }) {
+  const t = m.record.sample.printQueue;
+  const post = (to: "me" | "program", button: string, variant: "filled" | "outlined") => (
+    <form method="post" action="/print-queue/move" class="form-column">
+      <input type="hidden" name="to" value={to} />
+      <input type="hidden" name="sample" value={String(sample.sample_id)} />
+      <input type="hidden" name="back" value={`/samples/${sample.sample_id}`} />
+      <p class="row">
+        <Button variant={variant}>{button}</Button>
+      </p>
+    </form>
+  );
+  if (state.queue !== null) {
+    return (
+      <>
+        <Meta block>{state.queue.mine ? t.mine : t.others(state.queue.name)}</Meta>
+        {state.queue.mine && post("program", t.back, "outlined")}
+      </>
+    );
+  }
+  if (state.blocker === null) {
+    return (
+      <>
+        <Meta block>{t.hint}</Meta>
+        {post("me", t.button, "outlined")}
+      </>
+    );
+  }
+  if (state.blocker === "not_released") return <Meta block>{t.notReleased}</Meta>;
+  if (state.blocker === "printing") return <Meta block>{t.printing}</Meta>;
+  return null;
 }
 
 /** The fix-it action: upstream where there is an observation, here where
@@ -1157,7 +1197,7 @@ function LabelState({ m, state, at }: { m: Messages; state: PrintRunState | null
  * the earlier requests folded. Kept apart in words from reprinting, which
  * prints labels that exist again.
  */
-function AdditionalSpecimens({ m, sample, additional }: { m: Messages; sample: SampleDetail; additional: SampleAdditional }) {
+function AdditionalSpecimens({ m, sample, additional, queue }: { m: Messages; sample: SampleDetail; additional: SampleAdditional; queue: string | null }) {
   const t = m.record.sample.additionalSpecimens;
   const back = sampleHref(sample.sample_id);
   const action = `/samples/${sample.sample_id}/additional-specimens`;
@@ -1169,7 +1209,7 @@ function AdditionalSpecimens({ m, sample, additional }: { m: Messages; sample: S
       {open.map((r) => (
         <div class="additional-request">
           <Meta block>
-            {t.pending(r.quantity, who(r.requested_by), m.format.day(r.requested_at))}
+            {t.pending(r.quantity, who(r.requested_by), m.format.day(r.requested_at), queue)}
             {r.replaced_quantity !== null && <> {t.changedFrom(r.replaced_quantity, r.quantity)}</>}
           </Meta>
           {r.note !== null && <Meta block>{t.noteSaid(r.note)}</Meta>}
@@ -1256,11 +1296,14 @@ function SampleSpecimens({
   sample,
   page,
   additional,
+  queue = null,
 }: {
   m: Messages;
   sample: SampleDetail;
   page: SampleSpecimenPage;
   additional?: SampleAdditional;
+  /** Whose print queue the sample's labels are in, when they are in one (beeline-h35m). */
+  queue?: string | null;
 }) {
   const c = m.record.sample.specimens;
   // The number people read: the declared count, or the highest place a specimen a request made holds where that is higher (sample_specimen_total).
@@ -1272,7 +1315,7 @@ function SampleSpecimens({
       {page.total === 0 ? (
         <>
           <EmptyState>{c.none}</EmptyState>
-          {additional !== undefined && <AdditionalSpecimens m={m} sample={sample} additional={additional} />}
+          {additional !== undefined && <AdditionalSpecimens m={m} sample={sample} additional={additional} queue={queue} />}
         </>
       ) : (
         <>
@@ -1283,7 +1326,7 @@ function SampleSpecimens({
                 disagree and the page says so rather than picking one. */}
             {page.total !== total && <> {c.counted(total, page.total)}</>}
           </Meta>
-          {additional !== undefined && <AdditionalSpecimens m={m} sample={sample} additional={additional} />}
+          {additional !== undefined && <AdditionalSpecimens m={m} sample={sample} additional={additional} queue={queue} />}
           <DataTable
             rows={page.rows}
             columns={[
@@ -1373,6 +1416,8 @@ export function SamplePage({
   collectorsSaved = false,
   mayChangeCollectors = false,
   additional,
+  printQueue = { queue: null, blocker: null },
+  mayQueue = false,
 }: {
   m: Messages;
   sample: SampleDetail;
@@ -1395,6 +1440,10 @@ export function SamplePage({
   deleteHref?: string;
   /** Additional specimens (beeline-3vs.10): the requests, the number of specimens shown, and what this reader may do. */
   additional?: SampleAdditional;
+  /** Whose print queue the sample's labels are in, and why they cannot be put in one (beeline-h35m). */
+  printQueue?: { queue: { name: string; mine: boolean } | null; blocker: "no_labels" | "not_released" | "printing" | null };
+  /** The reader is staff and not impersonating: they may put the labels in their own queue. */
+  mayQueue?: boolean;
   /** Entered in Beeline, and its labels printed or frozen, so its own form no longer opens (beeline-0wbq). */
   enteredPastItsForm?: boolean;
   /** Whether the sample was entered in Beeline rather than imported (beeline-3vs.2). */
@@ -1437,7 +1486,8 @@ export function SamplePage({
           collectorsEdit={mayChangeCollectors}
         />
         <SampleActions m={m} sample={sample} trapEditHref={trapEditHref} deleteHref={deleteHref} />
-        {admin && <PrintRelease m={m} sample={sample} />}
+        {admin && <PrintRelease m={m} sample={sample} queue={printQueue.queue?.name ?? null} />}
+        {mayQueue && <PrintQueue m={m} sample={sample} state={printQueue} />}
       </Card>
       <Card>
         <WhereCollected
@@ -1463,7 +1513,7 @@ export function SamplePage({
         />
       </Card>
       <Card>
-        <SampleSpecimens m={m} sample={sample} page={specimens} additional={additional} />
+        <SampleSpecimens m={m} sample={sample} page={specimens} additional={additional} queue={printQueue.queue?.name ?? null} />
       </Card>
       {/* Last, like the person page: history is what you read after acting. */}
       <Card>

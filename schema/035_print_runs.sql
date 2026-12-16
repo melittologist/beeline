@@ -63,7 +63,7 @@ CREATE TABLE print_run_person (
   print_run_id INTEGER PRIMARY KEY REFERENCES print_run(entity_id),
   person_id    INTEGER NOT NULL
 );
-COMMENT ON TABLE print_run_person IS 'The runs that print one person''s print queue (print_queue_event) and nobody else''s: a run has a row here when the person who prepared it took only what is queued for them: the first labels and additional specimens of the samples in their queue, which it freezes and numbers as the program's run does, and the reprints in their queue. A run with no row is the program''s run or one atlas''s. Never changed after the run is prepared.';
+COMMENT ON TABLE print_run_person IS 'The runs that print one person''s print queue (print_queue_event) and nobody else''s: a run has a row here when the person who prepared it took only what is queued for them: the first labels and additional specimens of the samples in their queue, which it freezes and numbers as the program''s run does, and the reprints in their queue. A run with no row is the program''s run or one atlas''s. Never changed after the run is prepared.';
 COMMENT ON COLUMN print_run_person.print_run_id IS 'The run, which holds only labels from this person''s queue.';
 COMMENT ON COLUMN print_run_person.person_id IS 'The person whose queue the run printed, and who prints it. A person entity_id, not a foreign key, as the author columns of print_run are not. When every label in the run goes to this person, marking it printed also marks it mailed, since nothing is posted.';
 

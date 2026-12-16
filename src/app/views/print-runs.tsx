@@ -1,7 +1,7 @@
 import type { Child } from "hono/jsx";
 import type { PrintRunState } from "../../model.js";
 import type { Messages } from "../messages/index.js";
-import type { ProgramReprintRow, QueueRow, QueueSummary, RunDetail, RunLabelRow, RunListRow, ScopeCounts } from "../print-runs.js";
+import type { ProgramReprintRow, QueuedSample, QueueRow, QueueSummary, RunDetail, RunLabelRow, RunListRow, ScopeCounts } from "../print-runs.js";
 import { sampleHref, specimenHref } from "../record.js";
 import {
   Absent,
@@ -56,8 +56,22 @@ function When({ m, at }: { m: Messages; at: Date | null }) {
 }
 
 /** The signed-in admin's print queue, with a way to put reprints back in the program's run. */
-function MyQueue({ m, queue, ready }: { m: Messages; queue: { rows: QueueRow[]; answered: number }; ready: number }) {
+function MyQueue({
+  m,
+  queue,
+  samples,
+  ready,
+  readySamples,
+}: {
+  m: Messages;
+  queue: { rows: QueueRow[]; answered: number };
+  samples: QueuedSample[];
+  ready: number;
+  /** Of `ready`, how many are samples. */
+  readySamples: number;
+}) {
   const q = m.printRuns.queue;
+  const both = samples.length > 0 && queue.rows.length > 0;
   return (
     <Card>
       <h2>{q.heading}</h2>
@@ -65,7 +79,7 @@ function MyQueue({ m, queue, ready }: { m: Messages; queue: { rows: QueueRow[]; 
       {ready > 0 ? (
         <form method="post" action="/print-runs" class="form-column">
           <input type="hidden" name="atlas_id" value="queue" />
-          <Meta block>{q.prepareCount(ready)}</Meta>
+          <Meta block>{q.prepareCount(ready - readySamples, readySamples)}</Meta>
           <p class="row">
             <Button>{q.prepare}</Button>
           </p>
@@ -73,10 +87,52 @@ function MyQueue({ m, queue, ready }: { m: Messages; queue: { rows: QueueRow[]; 
       ) : (
         <Meta block>{q.nothingReady}</Meta>
       )}
-      {queue.rows.length === 0 ? (
-        <EmptyState>{q.empty}</EmptyState>
-      ) : (
+      {queue.rows.length === 0 && samples.length === 0 && <EmptyState>{q.empty}</EmptyState>}
+      {samples.length > 0 && (
         <>
+          {both && <h3>{q.samplesHeading}</h3>}
+          <DataTable
+            rows={samples}
+            columns={[
+              {
+                label: q.backHeading,
+                hidden: true,
+                cell: (r) => (
+                  <input type="checkbox" name="sample" value={String(r.sample_id)} form="queue-back" aria-label={q.waiting.tick(r.sample_number)} />
+                ),
+              },
+              { label: q.colSample, align: "code", cell: (r) => <a href={sampleHref(r.sample_id)}>{r.sample_number}</a> },
+              { label: q.colCollector, cell: (r) => m.format.list(r.collectors) },
+              { label: q.colLabels, align: "number", cell: (r) => m.format.number(r.labels) },
+              {
+                label: q.colStatus,
+                cell: (r) => (
+                  <>
+                    <Chip tone={r.status === "waiting" ? "success" : r.status === "held" ? "warning" : "neutral"}>{q.status[r.status] ?? r.status}</Chip>
+                    {r.status !== "waiting" && (
+                      <Meta block>
+                        {q.sampleHeldBy(
+                          r.held_rules.map((x) => m.listings.status.flag[x as keyof typeof m.listings.status.flag] ?? x),
+                          r.held_place,
+                          r.held_not_released,
+                          r.held_elevation,
+                          r.status === "empty",
+                        )}
+                      </Meta>
+                    )}
+                  </>
+                ),
+              },
+            ]}
+          />
+        </>
+      )}
+      {queue.rows.length === 0 && samples.length > 0 && (
+        <QueueBackForm m={m} />
+      )}
+      {queue.rows.length > 0 && (
+        <>
+          {both && <h3>{q.reprintsHeading}</h3>}
           <DataTable
             rows={queue.rows}
             columns={[
@@ -124,18 +180,26 @@ function MyQueue({ m, queue, ready }: { m: Messages; queue: { rows: QueueRow[]; 
               },
             ]}
           />
-          <form id="queue-back" method="post" action="/print-queue/move" class="form-column">
-            <input type="hidden" name="to" value="program" />
-            <input type="hidden" name="back" value="/print-runs" />
-            <Meta block>{q.backHint}</Meta>
-            <p class="row">
-              <Button variant="outlined">{q.backButton}</Button>
-            </p>
-          </form>
+          <QueueBackForm m={m} />
         </>
       )}
       {queue.answered > 0 && <Meta block>{q.answered(queue.answered)}</Meta>}
     </Card>
+  );
+}
+
+/** The one form that puts every ticked reprint and sample of the queue back in the regular print run. */
+function QueueBackForm({ m }: { m: Messages }) {
+  const q = m.printRuns.queue;
+  return (
+    <form id="queue-back" method="post" action="/print-queue/move" class="form-column">
+      <input type="hidden" name="to" value="program" />
+      <input type="hidden" name="back" value="/print-runs" />
+      <Meta block>{q.backHint}</Meta>
+      <p class="row">
+        <Button variant="outlined">{q.backButton}</Button>
+      </p>
+    </form>
   );
 }
 
@@ -241,6 +305,7 @@ export function PrintRuns({
   scope,
   nothingPrepared = false,
   queue = { rows: [], answered: 0 },
+  queueSamples = [],
   queues = [],
   waiting = { rows: [], total: 0 },
   moved = null,
@@ -252,12 +317,24 @@ export function PrintRuns({
   nothingPrepared?: boolean;
   /** The signed-in admin's print queue (beeline-h35m). */
   queue?: { rows: QueueRow[]; answered: number };
+  /** The samples in the signed-in admin's print queue. */
+  queueSamples?: QueuedSample[];
   /** Every person's queue with counts. */
   queues?: QueueSummary[];
   /** Reprints waiting for the program's run. */
   waiting?: { rows: ProgramReprintRow[]; total: number };
   /** What the last move did, shown once above the queue. */
-  moved?: { moved: number; taken: number; alreadyThere: number; inOthersQueue: number; elsewhere: number } | null;
+  moved?: {
+    moved: number;
+    taken: number;
+    alreadyThere: number;
+    inOthersQueue: number;
+    elsewhere: number;
+    samplesMoved: number;
+    noLabels: number;
+    notReleased: number;
+    inRun: number;
+  } | null;
 }) {
   const p = m.printRuns;
   const covered = scope.atlases.filter((a) => !a.own).map((a) => a.abbreviation);
@@ -297,8 +374,8 @@ export function PrintRuns({
         </form>
       </Card>
 
-      {moved !== null && <Callout>{p.queue.moved(moved.moved, moved.taken, moved.alreadyThere, moved.inOthersQueue, moved.elsewhere)}</Callout>}
-      <MyQueue m={m} queue={queue} ready={scope.my_queue} />
+      {moved !== null && <Callout>{p.queue.moved(moved.moved, moved.taken, moved.alreadyThere, moved.inOthersQueue, moved.elsewhere, moved.samplesMoved, moved.noLabels, moved.notReleased, moved.inRun)}</Callout>}
+      <MyQueue m={m} queue={queue} samples={queueSamples} ready={scope.my_queue} readySamples={scope.my_queue_samples} />
       <WaitingReprints m={m} waiting={waiting} />
       <EveryQueue m={m} queues={queues} />
 

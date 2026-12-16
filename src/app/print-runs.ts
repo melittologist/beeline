@@ -1,10 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sql, type Kysely } from "kysely";
-import type { Database, OutOfDateField, PrintQueueStatus, PrintRunState, ReprintReason } from "../model.js";
+import type { Database, OutOfDateField, PrintQueueSampleStatus, PrintQueueStatus, PrintRunState, ReprintReason } from "../model.js";
 import { sha256, type LabelRow, type LabelTexts } from "../label-pdf.js";
 import { renderLabelsPdfOffThread } from "../label-pdf-worker.js";
-import { REPRINT_BLOCKER, type ReprintBlocker } from "../print-run.js";
+import { REPRINT_BLOCKER, SAMPLE_QUEUE_BLOCKER, type ReprintBlocker, type SampleQueueBlocker } from "../print-run.js";
 import { collectorsOf } from "./listings.js";
 
 /**
@@ -108,8 +108,44 @@ export interface ScopeCounts {
    * most a run can leave out for it.
    */
   stale_elevation: number;
-  /** The reprints that can print now in the signed-in person's queue, as a run of their own would take them. */
+  /**
+   * What a run of the signed-in person's queue would work on: their queued
+   * reprints that can print and their queued samples with labels that can
+   * (my_queue_samples of the total).
+   */
   my_queue: number;
+  my_queue_samples: number;
+}
+
+/**
+ * The pending samples, read once for a page (beeline-amdt.2, beeline-h35m):
+ * pending_print_sample is the other dear view, and the page's counts, the
+ * queued samples' statuses and everyone's queues all need to know which
+ * samples can print and whose queue each is in. Each takes this as an optional
+ * argument, as it takes the printable reprints. print_scope_sample's rule is
+ * restated in scopeCounts from these rows (a pending sample in no person's
+ * queue under an atlas that does not print its own labels); test/print-
+ * queue-samples.test.ts holds the two equal.
+ */
+export interface PendingSamples {
+  rows: Array<{ sample_id: number; pending_count: number; atlas_id: number | null; queue_person_id: number | null }>;
+  ids: Set<number>;
+}
+
+export async function readPendingSamples(db: Kysely<Database>): Promise<PendingSamples> {
+  const found = (
+    await sql<{ sample_id: number; pending_count: number; atlas_id: number | null; queue_person_id: number | null }>`
+      SELECT p.sample_id, p.pending_count, sa.atlas_id, qp.person_id AS queue_person_id
+      FROM pending_print_sample p
+      LEFT JOIN sample_atlas sa ON sa.sample_id = p.sample_id
+      LEFT JOIN sample_queue_person qp ON qp.sample_id = p.sample_id`.execute(db)
+  ).rows.map((r) => ({
+    sample_id: Number(r.sample_id),
+    pending_count: Number(r.pending_count),
+    atlas_id: r.atlas_id === null ? null : Number(r.atlas_id),
+    queue_person_id: r.queue_person_id === null ? null : Number(r.queue_person_id),
+  }));
+  return { rows: found, ids: new Set(found.map((r) => r.sample_id)) };
 }
 
 /**
@@ -144,6 +180,7 @@ export async function scopeCounts(
   db: Kysely<Database>,
   personId: number | null = null,
   printable?: PrintableReprints,
+  pending?: PendingSamples,
 ): Promise<ScopeCounts> {
   // The expensive part is the chain of views under print_scope_sample and
   // print_scope_reprint (pending_print_sample, printable_reprint, and the
@@ -153,12 +190,7 @@ export async function scopeCounts(
   // those rows. The program's counts are those views' rows as they come, the
   // freeze's own definition (schema/155), and no part of what is pending or
   // printable is written again here (beeline-amdt.2).
-  const scopeSamples = (
-    await sql<{ sample_id: number; pending_count: number; atlas_id: number | null }>`
-      SELECT s.sample_id, s.pending_count, sa.atlas_id
-      FROM print_scope_sample s
-      LEFT JOIN sample_atlas sa ON sa.sample_id = s.sample_id`.execute(db)
-  ).rows;
+  const pendingNow = pending ?? (await readPendingSamples(db));
   // print_scope_reprint and the own-atlas reprints are filters of printable_reprint
   // (schema/155: its rows in atlases that do not print their own labels, minus
   // those in a person's queue), so they are taken from the one read of it.
@@ -189,16 +221,12 @@ export async function scopeCounts(
   const scopeReprints = printableNow.rows.filter(
     (r) => !queuedBy.has(r.reprint_request_id) && (r.atlas_id === null || !ownSet.has(r.atlas_id)),
   );
-  const ownSamples =
-    ownIds.length === 0
-      ? []
-      : (
-          await sql<{ sample_id: number; pending_count: number; atlas_id: number }>`
-            SELECT p.sample_id, p.pending_count, sa.atlas_id
-            FROM pending_print_sample p
-            JOIN sample_atlas sa ON sa.sample_id = p.sample_id
-            WHERE sa.atlas_id IN (${sql.join(ownIds)})`.execute(db)
-        ).rows;
+  // The program's samples are print_scope_sample's rows (schema/155) and an own atlas's are
+  // pending_print_sample's rows under it, each without the samples in a person's queue.
+  const scopeSamples = pendingNow.rows.filter((r) => r.queue_person_id === null && (r.atlas_id === null || !ownSet.has(r.atlas_id)));
+  const ownSamples = pendingNow.rows.filter(
+    (r): r is typeof r & { atlas_id: number } => r.queue_person_id === null && r.atlas_id !== null && ownSet.has(r.atlas_id),
+  );
   const ownReprints = printableNow.rows.filter(
     (r): r is typeof r & { atlas_id: number } => r.atlas_id !== null && ownSet.has(r.atlas_id) && !queuedBy.has(r.reprint_request_id),
   );
@@ -212,17 +240,19 @@ export async function scopeCounts(
   const wanting = (await sql<{ sample_id: number }>`SELECT sample_id FROM sample_elevation_pending`.execute(db)).rows.map(
     (r) => Number(r.sample_id),
   );
-  const taken = new Set([...scopeSamples, ...scopeReprints, ...ownSamples, ...ownReprints].map((r) => Number(r.sample_id)));
+  const mySamples = personId === null ? [] : pendingNow.rows.filter((r) => r.queue_person_id === personId);
+  const taken = new Set([...scopeSamples, ...scopeReprints, ...ownSamples, ...ownReprints, ...mySamples].map((r) => Number(r.sample_id)));
   const staleElevation = wanting.filter((id) => taken.has(id)).length;
 
   // What a run of the person's own queue would work on: their queued reprints a
   // run can print. Those whose sample waits for its elevation are counted too:
   // preparing the run reads that elevation first (samplesNeedingElevation) and
   // then takes them, so the button has to show for them.
-  const mine =
+  const myReprints =
     personId === null
       ? 0
       : new Set(printableNow.rows.filter((r) => queuedBy.get(r.reprint_request_id) === personId).map((r) => r.specimen_id)).size;
+  const mine = myReprints + mySamples.length;
 
   const labelsOf = (rows: Array<{ pending_count: number }>) => rows.reduce((n, r) => n + Number(r.pending_count), 0);
   const distinctSpecimens = (rows: Array<{ specimen_id: number }>) => new Set(rows.map((r) => Number(r.specimen_id))).size;
@@ -230,6 +260,7 @@ export async function scopeCounts(
     awaiting_place: Number(awaiting.rows[0]?.n ?? 0),
     stale_elevation: staleElevation,
     my_queue: mine,
+    my_queue_samples: mySamples.length,
     program: {
       samples: scopeSamples.length,
       labels: labelsOf(scopeSamples),
@@ -969,8 +1000,13 @@ export interface QueueSummary {
   since: Date | null;
 }
 
-export async function queueSummaries(db: Kysely<Database>, printable?: PrintableReprints): Promise<QueueSummary[]> {
+export async function queueSummaries(
+  db: Kysely<Database>,
+  printable?: PrintableReprints,
+  queuedSamples?: QueuedSample[],
+): Promise<QueueSummary[]> {
   const printableNow = printable ?? (await readPrintableReprints(db));
+  const sampleRows = queuedSamples ?? (await readQueuedSamples(db));
   const found = (
     await sql<{ person_id: number; name: string; reprint_request_id: number; base: string; elevation: boolean; decided_at: Date }>`
       SELECT q.person_id, p.display_name AS name, q.reprint_request_id, q.base, q.elevation, q.decided_at
@@ -989,7 +1025,15 @@ export async function queueSummaries(db: Kysely<Database>, printable?: Printable
     if (entry.since === null || at < entry.since) entry.since = at;
     byPerson.set(id, entry);
   }
-  return [...byPerson.values()];
+  // The queued samples count with the reprints: a sample that can print is waiting, any other (held, or nothing left to print) is held back.
+  for (const r of sampleRows) {
+    const entry = byPerson.get(r.person_id) ?? { person_id: r.person_id, name: r.person_name, waiting: 0, held: 0, since: null };
+    if (r.status === "waiting") entry.waiting++;
+    else entry.held++;
+    if (entry.since === null || r.decided_at < entry.since) entry.since = r.decided_at;
+    byPerson.set(r.person_id, entry);
+  }
+  return [...byPerson.values()].sort((a, b) => a.name.localeCompare(b.name) || a.person_id - b.person_id);
 }
 
 /** A reprint waiting in the program's run (or an atlas's), which an admin can move into their own queue. */
@@ -1058,4 +1102,130 @@ export async function specimenQueuePerson(db: Kysely<Database>, specimenId: numb
     WHERE q.specimen_id = ${specimenId}`.execute(db);
   const row = found.rows[0];
   return row === undefined ? null : { person_id: Number(row.person_id), name: row.name };
+}
+
+/**
+ * One sample in a person's print queue, as the queue's page lists it
+ * (print_queue_sample, schema/171, worked out here from its parts so the page
+ * reads pending_print_sample once; test/print-queue-samples.test.ts holds the
+ * two equal).
+ */
+export interface QueuedSample {
+  person_id: number;
+  person_name: string;
+  sample_id: number;
+  sample_number: string;
+  collectors: string[];
+  decided_at: Date;
+  /** How many labels the sample has waiting (sample_labels_waiting). */
+  labels: number;
+  /** waiting: the person's next run freezes it. held: a flag, its place, its release or its elevation stops it. empty: no labels are waiting for it any more. */
+  status: PrintQueueSampleStatus;
+  /** For a held or empty row: the rules of the flags that block printing (qc_rule names), and the other reasons. */
+  held_rules: string[];
+  /** Released, but the nightly update has not worked out its county and state yet (sample_awaiting_place). */
+  held_place: boolean;
+  /** From a settled season that staff have not released (settled_unreleased_sample). */
+  held_not_released: boolean;
+  /** Its elevation is being read again (sample_elevation_pending); the run reads it when it is prepared. */
+  held_elevation: boolean;
+}
+
+/** waiting, held or empty, from the queue's parts and the page's one read of the pending samples; print_queue_sample states the same rule. */
+export function queuedSampleStatus(row: { labels: number; elevation: boolean; sample_id: number }, pending: PendingSamples): PrintQueueSampleStatus {
+  if (row.labels === 0) return "empty";
+  return pending.ids.has(Number(row.sample_id)) && !row.elevation ? "waiting" : "held";
+}
+
+/**
+ * Every queued sample, whoever's queue it is in. Read from the queueing
+ * events (sample_queue_person), which are few, so the dear views are asked
+ * only about these samples: how many labels each has waiting, and, for those
+ * that cannot print, why. The flags are read only for those.
+ */
+export async function readQueuedSamples(db: Kysely<Database>, pending?: PendingSamples): Promise<QueuedSample[]> {
+  const queued = await sql<{ person_id: number; person_name: string; sample_id: number; sample_number: string; decided_at: Date; elevation: boolean }>`
+    SELECT q.person_id, p.display_name AS person_name, q.sample_id, s.sample_number, q.decided_at,
+           EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = q.sample_id) AS elevation
+    FROM sample_queue_person q
+    JOIN sample s ON s.entity_id = q.sample_id
+    JOIN person p ON p.entity_id = q.person_id
+    ORDER BY p.display_name, q.person_id, s.sample_number, q.sample_id`.execute(db);
+  if (queued.rows.length === 0) return [];
+  const ids = queued.rows.map((r) => Number(r.sample_id));
+  const pendingNow = pending ?? (await readPendingSamples(db));
+  const waiting = new Map(
+    (await sql<{ sample_id: number; waiting: number }>`SELECT sample_id, waiting FROM sample_labels_waiting WHERE sample_id IN (${sql.join(ids)})`.execute(db)).rows.map(
+      (r) => [Number(r.sample_id), Number(r.waiting)] as const,
+    ),
+  );
+  const rows = queued.rows.map((r) => {
+    const labels = waiting.get(Number(r.sample_id)) ?? 0;
+    return { ...r, sample_id: Number(r.sample_id), person_id: Number(r.person_id), labels, elevation: Boolean(r.elevation), status: queuedSampleStatus({ labels, elevation: Boolean(r.elevation), sample_id: Number(r.sample_id) }, pendingNow) };
+  });
+  // The reasons are read only for the rows that cannot print, usually none.
+  const stuck = rows.filter((r) => r.status !== "waiting").map((r) => r.sample_id);
+  const rulesOf = new Map<number, string[]>();
+  const placeOf = new Set<number>();
+  const unreleased = new Set<number>();
+  if (stuck.length > 0) {
+    const flagged = await sql<{ sample_id: number; rules: string }>`
+      SELECT f.sample_id, string_agg(DISTINCT f.rule_name, ',') AS rules
+      FROM sample_qc_finding f JOIN qc_rule r ON r.name = f.rule_name AND r.severity = 'blocking'
+      WHERE f.sample_id IN (${sql.join(stuck)})
+      GROUP BY f.sample_id`.execute(db);
+    for (const f of flagged.rows) rulesOf.set(Number(f.sample_id), f.rules.split(","));
+    for (const r of (await sql<{ sample_id: number }>`SELECT sample_id FROM sample_awaiting_place WHERE sample_id IN (${sql.join(stuck)})`.execute(db)).rows) placeOf.add(Number(r.sample_id));
+    for (const r of (await sql<{ sample_id: number }>`SELECT sample_id FROM settled_unreleased_sample WHERE sample_id IN (${sql.join(stuck)})`.execute(db)).rows) unreleased.add(Number(r.sample_id));
+  }
+  const collectors = await collectorsOf(db, ids);
+  return rows.map((r) => ({
+    person_id: r.person_id,
+    person_name: r.person_name,
+    sample_id: r.sample_id,
+    sample_number: r.sample_number,
+    collectors: (collectors.get(r.sample_id) ?? []).map((c) => c.label),
+    decided_at: new Date(r.decided_at),
+    labels: r.labels,
+    status: r.status,
+    held_rules: rulesOf.get(r.sample_id) ?? [],
+    held_place: placeOf.has(r.sample_id),
+    held_not_released: unreleased.has(r.sample_id),
+    held_elevation: r.status !== "waiting" && r.elevation,
+  }));
+}
+
+/** The queued samples of one person, for their queue's section of /print-runs. */
+export async function personQueueSamples(db: Kysely<Database>, personId: number, queued?: QueuedSample[]): Promise<QueuedSample[]> {
+  return (queued ?? (await readQueuedSamples(db))).filter((r) => r.person_id === personId);
+}
+
+/**
+ * The sample page's side of the queue (beeline-h35m): whose queue the sample's
+ * labels are in, if any, and, when they are in none, why they cannot be put in
+ * one (SAMPLE_QUEUE_BLOCKER, the writer's own test), so the control is offered
+ * exactly where pressing it would work. One sample, by its key.
+ */
+export interface SampleQueueState {
+  queue: { name: string; mine: boolean } | null;
+  blocker: SampleQueueBlocker | null;
+}
+
+export async function sampleQueueState(
+  db: Kysely<Database>,
+  sampleId: number,
+  viewerId: number,
+  /** Only for a reader who may queue: everyone else is told whose queue the labels are in, and nothing more. */
+  withBlocker: boolean,
+): Promise<SampleQueueState> {
+  const found = await sql<{ person_id: number; name: string }>`
+    SELECT q.person_id, p.display_name AS name
+    FROM sample_queue_person q JOIN person p ON p.entity_id = q.person_id
+    WHERE q.sample_id = ${sampleId}`.execute(db);
+  const row = found.rows[0];
+  if (row !== undefined) return { queue: { name: row.name, mine: Number(row.person_id) === viewerId }, blocker: null };
+  if (!withBlocker) return { queue: null, blocker: null };
+  const blocker = await sql<{ blocker: SampleQueueBlocker | null }>`
+    SELECT ${sql.raw(SAMPLE_QUEUE_BLOCKER(String(Number(sampleId))))} AS blocker`.execute(db);
+  return { queue: null, blocker: blocker.rows[0]?.blocker ?? null };
 }

@@ -125,6 +125,10 @@ import {
   personQueue,
   programWaitingReprints,
   queueSummaries,
+  personQueueSamples,
+  readPendingSamples,
+  readQueuedSamples,
+  sampleQueueState,
   reprintRecipientNames,
   runLabels,
   runPdf,
@@ -1524,6 +1528,8 @@ export function createApp({
     const decisions = { hold: record.hold, waivers: record.waivers };
     // What this reader may do about additional specimens (beeline-3vs.10): the button, and Take back and Change.
     const additional = await sampleAdditional(corrective, actorOf(c), sample.sample_id, record.additional);
+    // Whose print queue its labels are in, and for staff whether they may put them in their own (beeline-h35m).
+    const printQueue = await sampleQueueState(db, sample.sample_id, c.get("acting").personId, c.get("admin") && !c.get("acting").impersonating);
     // A locality this person set is theirs to change again (beeline-7i6).
     const ownsLocality =
       sample.locality_override !== null &&
@@ -1565,6 +1571,8 @@ export function createApp({
           mayChangeCollectors={mayChangeCollectorsHere}
           collectorsSaved={c.req.query("collectors") === "saved"}
           additional={additional}
+          printQueue={printQueue}
+          mayQueue={c.get("admin") && !c.get("acting").impersonating}
         />,
       ),
     );
@@ -3917,11 +3925,14 @@ export function createApp({
     const me = c.get("session").personId;
     // The printable reprints are read once (the dear view) and every count and list below derives from them (beeline-amdt.2).
     const printable = await readPrintableReprints(db);
+    // The pending samples likewise: pending_print_sample is the other dear view (beeline-h35m, part 2).
+    const pendingSamples = await readPendingSamples(db);
+    const queuedSamples = await readQueuedSamples(db, pendingSamples);
     const [runs, scope, queue, queues, waiting] = await Promise.all([
       listRuns(db),
-      scopeCounts(db, me, printable),
+      scopeCounts(db, me, printable, pendingSamples),
       personQueue(db, me, printable),
-      queueSummaries(db, printable),
+      queueSummaries(db, printable, queuedSamples),
       programWaitingReprints(db, 200, printable),
     ]);
     const nothing = c.req.query("prepared") === "nothing";
@@ -3929,7 +3940,20 @@ export function createApp({
       const v = Number(c.req.query(name) ?? 0);
       return Number.isSafeInteger(v) && v > 0 ? v : 0;
     };
-    const moved = c.req.query("moved") === undefined ? null : { moved: count("moved"), taken: count("taken"), alreadyThere: count("there"), inOthersQueue: count("others"), elsewhere: count("elsewhere") };
+    const moved =
+      c.req.query("moved") === undefined
+        ? null
+        : {
+            moved: count("moved"),
+            taken: count("taken"),
+            alreadyThere: count("there"),
+            inOthersQueue: count("others"),
+            elsewhere: count("elsewhere"),
+            samplesMoved: count("samples"),
+            noLabels: count("nolabels"),
+            notReleased: count("notreleased"),
+            inRun: count("inrun"),
+          };
     return c.html(
       await page(
         c,
@@ -3940,6 +3964,7 @@ export function createApp({
           scope={scope}
           nothingPrepared={nothing}
           queue={queue}
+          queueSamples={await personQueueSamples(db, me, queuedSamples)}
           queues={queues}
           waiting={waiting}
           moved={moved}
@@ -4200,7 +4225,7 @@ export function createApp({
   // the request itself is not changed, only whose run prints it. Admins only,
   // as marking a reprint is. The way back is a path under /print-runs or a
   // specimen's page, so the field cannot send anyone elsewhere.
-  const queueBack = (raw: string) => (/^\/(print-runs|specimens\/\d+)(\?|$)/.test(raw) ? raw : "/print-runs");
+  const queueBack = (raw: string) => (/^\/(print-runs|specimens\/\d+|samples\/\d+)(\?|$)/.test(raw) ? raw : "/print-runs");
   const withCounts = (back: string, done: QueueMove) => {
     if (!back.startsWith("/print-runs")) return back;
     const url = new URL(back, "http://beeline.invalid");
@@ -4209,6 +4234,10 @@ export function createApp({
     url.searchParams.set("there", String(done.alreadyThere));
     url.searchParams.set("others", String(done.inOthersQueue));
     url.searchParams.set("elsewhere", String(done.elsewhere));
+    // Counts about samples are added only when there are some, so a move of reprints alone reads as it always did.
+    for (const [name, value] of [["samples", done.samplesMoved], ["nolabels", done.noLabels], ["notreleased", done.notReleased], ["inrun", done.inRun]] as const) {
+      if (value > 0) url.searchParams.set(name, String(value));
+    }
     return `${url.pathname}${url.search}`;
   };
   app.post("/print-queue/move", (c) =>
@@ -4216,10 +4245,12 @@ export function createApp({
       const form = await c.req.formData();
       const back = queueBack(String(form.get("back") ?? ""));
       const ids = [...new Set(form.getAll("request").map((v) => Number(v)))];
-      if (ids.length === 0 || ids.length > 10_000 || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) return back;
+      const sampleIds = [...new Set(form.getAll("sample").map((v) => Number(v)))];
+      if (ids.length + sampleIds.length === 0 || ids.length > 10_000 || sampleIds.length > 10_000) return back;
+      if (!ids.every((id) => Number.isSafeInteger(id) && id > 0) || !sampleIds.every((id) => Number.isSafeInteger(id) && id > 0)) return back;
       const to = String(form.get("to") ?? "");
       if (to !== "me" && to !== "program") throw new BadReprintChoice("Unknown choice of where the reprints go.");
-      const done = await moveReprintsToQueue(printWriter!, ids, { toPersonId: to === "me" ? personId : null, decidedBy: personId });
+      const done = await moveReprintsToQueue(printWriter!, ids, { toPersonId: to === "me" ? personId : null, decidedBy: personId, sampleIds });
       return withCounts(back, done);
     }),
   );
@@ -4236,8 +4267,9 @@ export function createApp({
         .where("status", "in", ["waiting", "held"])
         .execute();
       const ids = found.map((r) => Number(r.reprint_request_id));
-      if (ids.length === 0) return "/print-runs";
-      return withCounts("/print-runs", await moveReprintsToQueue(printWriter!, ids, { toPersonId: null, decidedBy: personId, fromPersonId: queuePerson }));
+      const sampleIds = (await db.selectFrom("sample_queue_person").select("sample_id").where("person_id", "=", queuePerson).execute()).map((r) => Number(r.sample_id));
+      if (ids.length + sampleIds.length === 0) return "/print-runs";
+      return withCounts("/print-runs", await moveReprintsToQueue(printWriter!, ids, { toPersonId: null, decidedBy: personId, fromPersonId: queuePerson, sampleIds }));
     }),
   );
   app.post("/print-runs/:id/approve", (c) =>

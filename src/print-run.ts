@@ -1207,8 +1207,10 @@ export const withdrawReprint = (conn: DuckDBConnection, target: ReprintTarget, o
 
 /** What a move did: how many were moved, and how many were left, by the reason. */
 export interface QueueMove {
-  /** Reprints and samples moved together. */
+  /** Reprints moved. */
   moved: number;
+  /** Samples moved (their own labels, not reprints). */
+  samplesMoved: number;
   /** Not waiting for a run: a run has taken it, or it was withdrawn. */
   taken: number;
   /** Already where the move would put it. */
@@ -1282,7 +1284,7 @@ export const moveReprintsToQueue = (
     const at = (opts.now ?? new Date()).toISOString();
     await conn.run("BEGIN TRANSACTION");
     try {
-      const result: QueueMove = { moved: 0, taken: 0, alreadyThere: 0, inOthersQueue: 0, elsewhere: 0, noLabels: 0, notReleased: 0, inRun: 0 };
+      const result: QueueMove = { moved: 0, samplesMoved: 0, taken: 0, alreadyThere: 0, inOthersQueue: 0, elsewhere: 0, noLabels: 0, notReleased: 0, inRun: 0 };
       // Where something is and whether it may go to `toPersonId`: counted into the reason it cannot.
       const decide = (queue: number | null): "move" | null => {
         if (opts.fromPersonId !== undefined && queue !== opts.fromPersonId) result.elsewhere++;
@@ -1340,7 +1342,7 @@ export const moveReprintsToQueue = (
              WHERE CAST(s.entity_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
             [samplesToMove.join(","), opts.toPersonId, opts.decidedBy, at, opts.note ?? null],
           );
-          result.moved += samplesToMove.length;
+          result.samplesMoved = samplesToMove.length;
         }
       }
       await conn.run("COMMIT");
