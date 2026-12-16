@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
-import { expertFor, expertKey } from "../expert-determiners.js";
+import { linesCountingAsExpert } from "../expert-determiners.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
 /**
@@ -408,8 +408,11 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   await namesOf([...new Set(wanted)]);
   for (const l of lines) l.name = nodeNames.get(l.animalId) ?? l.verbatim;
   // Expert, if and only if the determiner is marked for the name given (src/expert-determiners.ts; Peter, 2026-12-14 and 2026-12-15).
-  const experts = await expertFor(db, lines.flatMap((l) => (l.determinerId === null ? [] : [[l.determinerId, l.animalId] as const])));
-  for (const l of lines) l.isExpert = l.determinerId !== null && experts.has(expertKey(l.determinerId, l.animalId));
+  // A line with no linked person is judged as the saved row will be: by the person the alias table gives its written name.
+  const counting = await linesCountingAsExpert(db, lines);
+  lines.forEach((l, i) => {
+    l.isExpert = counting.has(i);
+  });
 
   // A row that says what any determination of the specimen already says (a determiner written as an alias of the person Beeline names, say) is the same as Beeline has.
   const counts = structuredClone(compared.counts);
@@ -481,8 +484,8 @@ export const provenanceId = (uploadId: number) => `upload:${uploadId}`;
  * or when a determiner's marks no longer give what the plan used for the name a line gives (staff marked or unmarked them since).
  */
 export async function recordDeterminations(trx: Transaction<Database>, lines: readonly DeterminationLine[], rec: Recording): Promise<boolean> {
-  const experts = await expertFor(trx, lines.flatMap((l) => (l.determinerId === null ? [] : [[l.determinerId, l.animalId] as const])));
-  if (lines.some((l) => (l.determinerId !== null && experts.has(expertKey(l.determinerId, l.animalId))) !== l.isExpert)) return false;
+  const counting = await linesCountingAsExpert(trx, lines);
+  if (lines.some((l, i) => counting.has(i) !== l.isExpert)) return false;
   const now = await recordOf(trx, lines.map((l) => l.specimenId));
   if (lines.some((l) => (now.get(l.specimenId) ?? null) !== l.standingId)) return false;
   // Another upload may have recorded the same thing without changing the record (a non-expert row under an expert one).

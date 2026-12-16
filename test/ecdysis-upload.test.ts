@@ -36,7 +36,7 @@ import {
 } from "../src/app/ecdysis-upload.js";
 /** Four trap methods, as fixed words: what is asserted below is written for these, and must not move when the `method` table gains one. */
 const TRAP_METHODS = ["vane trap", "pan trap", "malaise trap", "trap nest"] as const;
-import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample, rows } from "./helpers.js";
+import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample, rows, unmarkEveryName } from "./helpers.js";
 import { BC, BC_OFFERED_YEARS_IN_CODE, fixture, HOUR, WABA } from "./ecdysis-upload-fixture.js";
 
 /**
@@ -495,6 +495,16 @@ describe("the upload archive", () => {
     expect(name.map((c) => a.occurrence.cell(row(expert.id), c))).toEqual(["Bombus mixtus", "Cresson, 1878", "cf.", "Eva Expert", "2026-06-02", "female", "worker"]);
     expect(name.map((c) => a.occurrence.cell(row(volunteer.id), c))).toEqual(["", "", "", "", "", "", ""]);
     expect(name.map((c) => a.occurrence.cell(row(nobody.id), c))).toEqual(["", "", "", "", "", "", ""]);
+  });
+
+  it("does not name the record from a determination the source called expert when staff have not marked its determiner (beeline-jwjf)", async () => {
+    const f = await fixture();
+    const s = await f.specimen({ field: "2500006" });
+    await f.determine(s.id, "Bombus mixtus", { person: f.eva }, true, { on: "2026-06-02" });
+    await unmarkEveryName(f.conn, f.eva);
+    const a = await archiveOf(f, [s.id]);
+    expect(["scientificName", "identifiedBy"].map((c) => a.occurrence.cell(0, c))).toEqual(["", ""]);
+    expect(a.identification.body.map((r) => [r[a.identification.header.indexOf("scientificName")], r[a.identification.header.indexOf("identificationIsCurrent")]])).toEqual([["Bombus mixtus", "0"]]);
   });
 
   it("names the record from an expert's determination whose determiner has no name", async () => {

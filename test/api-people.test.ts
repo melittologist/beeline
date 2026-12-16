@@ -387,6 +387,21 @@ describe("POST /api/v1/people/:id/expert and GET /api/v1/experts", () => {
     }
   });
 
+  it("never reads an empty or blank taxon as an every-name mark, alone or inside marks", async () => {
+    const w = await world();
+    const blank = [
+      { taxon: "", taxon_rank: "" },
+      { taxon: "  ", taxon_rank: " " },
+      { taxon: "", taxon_rank: "genus" },
+      { taxon: "Bombus" },
+    ];
+    for (const extra of blank) {
+      expect((await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, ...extra })).status).toBe(400);
+      expect((await w.sendExpert(w.keys.staff, w.people.ada, { marks: [{ expert: true, ...extra }] } as never)).status).toBe(400);
+    }
+    expect(await rows(w.conn, "SELECT count(*) FROM person_expert_event")).toEqual([[0n]]);
+  });
+
   it("marks a person for one taxon, lists the mark with its taxon, narrows it, and refuses a rank that can be refiled", async () => {
     const w = await world();
     await w.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('family', 'Apidae'), ('genus', 'Bombus'), ('subfamily', 'Apinae')`);

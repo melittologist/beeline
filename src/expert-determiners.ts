@@ -66,6 +66,36 @@ export async function expertFor(
   return out;
 }
 
+/** One line to judge: the determination's determiner as stored, and the name it gives. */
+export interface JudgedLine {
+  determinerId: number | null;
+  determinerName: string | null;
+  animalId: number;
+}
+
+/**
+ * Which of these lines would count as an expert's once saved: the same rule determination_judged applies. The determiner
+ * is the person linked, or, where none is, the person the curated alias table (`determiner_alias`) binds the written name
+ * to; that person must be marked for the name the line gives. A line with neither is not expert here (the staff upload
+ * stores false for it). Returns the indexes of the lines that count.
+ */
+export async function linesCountingAsExpert(db: Kysely<Database> | Transaction<Database>, lines: readonly JudgedLine[]): Promise<Set<number>> {
+  const keys = [...new Set(lines.filter((l) => l.determinerId === null && l.determinerName !== null).map((l) => l.determinerName!.trim().toLowerCase()))];
+  const bound = new Map<string, number>();
+  for (let i = 0; i < keys.length; i += CHUNK) {
+    const r = await sql<{ alias_key: string; person_id: number }>`
+      SELECT alias_key, person_id FROM determiner_alias WHERE person_id IS NOT NULL AND alias_key IN (${sql.join(keys.slice(i, i + CHUNK))})`.execute(db);
+    for (const a of r.rows) bound.set(a.alias_key, Number(a.person_id));
+  }
+  const who = lines.map((l) => l.determinerId ?? (l.determinerName === null ? null : (bound.get(l.determinerName.trim().toLowerCase()) ?? null)));
+  const experts = await expertFor(db, who.flatMap((p, i) => (p === null ? [] : [[p, lines[i]!.animalId] as const])));
+  const out = new Set<number>();
+  who.forEach((p, i) => {
+    if (p !== null && experts.has(expertKey(p, lines[i]!.animalId))) out.add(i);
+  });
+  return out;
+}
+
 /** One live mark as the person's page and the API show it. */
 export interface LiveMark {
   /** The node, or null where the mark covers every name. */

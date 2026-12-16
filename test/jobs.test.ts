@@ -920,3 +920,19 @@ describe("the nightly and the stored methods (beeline-ni5m.15)", () => {
     expect(run.detail).not.toContain("SECRET-7");
   });
 });
+
+describe("the closing checks on expert marks", () => {
+  it("turn a failure of the name check into a message, but never a stopped run", async () => {
+    const { closingExpertChecks } = await import("../src/app/jobs/registry.js");
+    const conn = {} as never;
+    const ok = async () => null;
+    const boom = async () => {
+      throw new Error("disk full");
+    };
+    expect(await closingExpertChecks(conn, undefined, { coverage: ok, names: boom })).toBe("determiner names not checked (disk full)");
+    expect(await closingExpertChecks(conn, new AbortController().signal, { coverage: async () => "repaired", names: ok })).toBe("repaired");
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(closingExpertChecks(conn, stopped.signal, { coverage: ok, names: boom })).rejects.toThrow("disk full");
+  });
+});

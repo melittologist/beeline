@@ -911,7 +911,7 @@ export async function determinationHistory(
     LEFT JOIN person p ON p.entity_id = d.determiner_id
     LEFT JOIN determination_of_record dor ON dor.entity_id = d.entity_id
     WHERE d.specimen_id = ${specimenId}
-    ORDER BY d.recorded_at DESC, d.entity_id DESC`.execute(db);
+    ORDER BY d.outranked ASC, d.recorded_at DESC, d.entity_id DESC`.execute(db);
   return found.rows.map((r) => ({
     ...r,
     entity_id: Number(r.entity_id),

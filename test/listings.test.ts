@@ -48,7 +48,7 @@ import { writeProgramArchives } from "../src/app/program-archives.js";
 import { refreshPlantCommonNames } from "../src/plant-common-names.js";
 import { GENUS_ORDINAL, SPECIES_ORDINAL, rankBand } from "../src/app/listings.js";
 import { oregonToday } from "../src/oregon-today.js";
-import { createMemoryDb, insertCleanSample, CURRENT_SEASON, rows, scratchPaths, setMethodText, markStoredExperts } from "./helpers.js";
+import { createMemoryDb, insertCleanSample, CURRENT_SEASON, rows, scratchPaths, setMethodText, markStoredExperts, unmarkEveryName } from "./helpers.js";
 
 /** A sample's number on /samples: plain text in the cell after the button's, with its source on a line below (beeline-8jj2.2). */
 const SAMPLE_CELL_A_TO_C = /<td class="align-code">(?:<span[^>]*>)?([A-C]-\d)</g;
@@ -1999,6 +1999,24 @@ describe("Darwin Core archives, by program and year", () => {
     // And the tab says what the archives are for, and what they are not.
     expect(page).toContain("Do not upload these to Ecdysis, GBIF or anywhere else");
     expect(await get(app, "/specimens?scope=OBA")).not.toContain(".zip");
+  });
+
+  it("counts the archive's determination and the checklist's specimen as an expert's only where staff have marked the determiner (beeline-jwjf)", async () => {
+    const fx = await exportsFixture();
+    const { app, db, conn } = await listingApp("staffer", { dir: fx.dir });
+    const [[bob]] = (await rows(conn, `SELECT determiner_id FROM determination WHERE verbatim_identification = 'Bombus cf. vosnesenskii'`)) as [[number]];
+    await unmarkEveryName(conn, bob);
+    // What the source said is unchanged: the stored flag still reads expert.
+    expect(await rows(conn, `SELECT is_expert FROM determination WHERE verbatim_identification = 'Bombus cf. vosnesenskii'`)).toEqual([[true]]);
+    await writeProgramArchives(db, fx.dir);
+    const archive = unpack(new Uint8Array(await (await app.request("/programs/OBA/data/dwca/OBA-2026.zip")).arrayBuffer()));
+    const [header, ...ident] = table(archive["identification.tsv"]!);
+    const named = ident.filter((r) => r[header!.indexOf("verbatimIdentification")] === "Bombus cf. vosnesenskii");
+    expect(named.map((r) => r[header!.indexOf("identifiedByExpert")])).toEqual(["false"]);
+    const checklist = table(unpack(new Uint8Array(await (await app.request("/programs/OBA/data/dwca/OBA-checklist.zip")).arrayBuffer()))["taxon.tsv"]!);
+    const names = checklist[0]!;
+    const species = checklist.slice(1).find((r) => r[names.indexOf("scientificName")] === "Bombus vosnesenskii")!;
+    expect([species[names.indexOf("specimens")], species[names.indexOf("specimensByExperts")]]).toEqual(["1", "0"]);
   });
 
   it("writes each program a checklist of the names its specimens are identified to (beeline-024a)", async () => {

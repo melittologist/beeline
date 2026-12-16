@@ -67,8 +67,8 @@ export async function ownIdentifications(
       determined AS (
         SELECT specimen_id, animal_id, NULL AS ecdysis_tid, name, rank, authorship, sex, caste, false AS draft FROM (
           SELECT d.specimen_id, d.animal_id, a.scientific_name AS name, a.rank, a.authorship, d.sex, d.caste,
-                 row_number() OVER (PARTITION BY d.specimen_id ORDER BY d.recorded_at DESC, d.entity_id DESC) AS rn
-          FROM determination_by_source d
+                 row_number() OVER (PARTITION BY d.specimen_id ORDER BY d.outranked ASC, d.recorded_at DESC, d.entity_id DESC) AS rn
+          FROM determination_judged d
           JOIN animal a ON a.entity_id = d.animal_id
           -- The collector's own entry: what the source said was a volunteer's, whether or not staff have marked them as an
           -- expert since, so a marked person still sees their own identifications here (beeline-jwjf).

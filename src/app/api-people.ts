@@ -119,7 +119,10 @@ export function registerPeopleRoutes(api: Hono<ApiEnv>, people: PeopleDeps | und
     const change = (body: Record<string, unknown>) => {
       const name = typeof body.taxon === "string" ? body.taxon.trim() : "";
       const rank = typeof body.taxon_rank === "string" ? body.taxon_rank.trim() : "";
-      if ((name === "") !== (rank === "")) throw new BadBody('"taxon" and "taxon_rank" go together: send both, or neither for every name.');
+      // An every-name mark is sent by leaving both fields out. A field that is present must say something, so an empty
+      // or blank one (a form that posted its empty box) is refused rather than read as "every name".
+      const present = body.taxon !== undefined || body.taxon_rank !== undefined;
+      if (present && (name === "" || rank === "")) throw new BadBody('"taxon" and "taxon_rank" go together: send both, filled in, or neither for every name.');
       return { expert: body.expert as boolean, taxon: name === "" ? null : { rank, name } };
     };
     try {

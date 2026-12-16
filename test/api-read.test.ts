@@ -28,7 +28,7 @@ import { createApp } from "../src/app/server.js";
 import { duckdbReader } from "../src/person-change.js";
 import { recordSampleChanges } from "../src/sample-change.js";
 import { refreshPlantCommonNames } from "../src/plant-common-names.js";
-import { CURRENT_SEASON, createMemoryDb, insertCleanSample, rows, SETTLED_SEASON, scratchPaths, markStoredExperts } from "./helpers.js";
+import { CURRENT_SEASON, createMemoryDb, insertCleanSample, rows, SETTLED_SEASON, scratchPaths, markStoredExperts, unmarkEveryName } from "./helpers.js";
 
 /**
  * Reading through the API (beeline-pnqr.2): that a key sees what its person
@@ -674,6 +674,17 @@ describe("one record", () => {
     // The route's description says so.
     const description = await w.json(w.keys.alice, "");
     expect(JSON.stringify(description)).toContain("send_to");
+  });
+
+  it("says a determination the source called expert does not count when staff have not marked its determiner (beeline-jwjf)", async () => {
+    const w = await world();
+    const id = (await w.json(w.keys.alice, `/samples/${w.ids.a1}`)).specimens.rows[0].id;
+    expect((await w.json(w.keys.alice, `/specimens/${id}`)).determinations[0]).toMatchObject({ counts_as_expert: true });
+    const [[bob]] = (await rows(w.conn, `SELECT determiner_id FROM determination WHERE verbatim_identification = 'Bombus sp.'`)) as [[number]];
+    await unmarkEveryName(w.conn, bob);
+    const body = await w.json(w.keys.alice, `/specimens/${id}`);
+    expect(body.determinations[0]).toMatchObject({ scientific_name: "Bombus", counts_as_expert: false });
+    expect(await rows(w.conn, `SELECT is_expert FROM determination WHERE verbatim_identification = 'Bombus sp.'`)).toEqual([[true]]);
   });
 
   it("includes a specimen's determinations, labels and sample", async () => {

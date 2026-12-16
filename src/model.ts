@@ -180,6 +180,7 @@ export interface DeterminerAliasTable {
   alias: string;
   person: string;
   person_id: number | null;
+  released: boolean;
 }
 
 /** schema/109: determination with is_expert under the name source_said_expert and nothing judged. */

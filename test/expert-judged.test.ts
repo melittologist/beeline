@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { createKysely } from "../src/db.js";
-import { loadDeterminerAliases, unaliasedDeterminerNames } from "../src/determiner-aliases.js";
+import { loadDeterminerAliases, releasedDeterminerAliases, unaliasedDeterminerNames } from "../src/determiner-aliases.js";
 import { checkExpertCoverage, rebuildExpertCoverage } from "../src/expert-coverage.js";
 import { applyExpertMarks, decideExpert, expertFor, expertKey } from "../src/expert-determiners.js";
 import { nameDeterminations } from "../src/app/listings.js";
@@ -205,11 +205,37 @@ describe("a determination whose determiner is unknown or unlinked", () => {
     await t.mark(ed, t.ids.bombus, false);
     expect(await t.counts(d)).toBe(false);
     expect(await t.counts(await t.determine(s, t.ids.impatiens, { name: "Ed Expert", expert: false }))).toBe(false);
-    // A second person with the display name leaves the alias resolving to nobody, once the table is loaded again.
+    // A second person with the display name makes it ambiguous: the alias is released, once the table is loaded again.
     await t.person("Ed Expert");
     await aliases(t, ["Ed Expert,Ed Expert"]);
-    expect(await rows(t.conn, "SELECT person_id FROM determiner_alias")).toEqual([[null]]);
+    expect(await rows(t.conn, "SELECT person_id, released FROM determiner_alias")).toEqual([[null, true]]);
     expect(await t.counts(d)).toBe(true);
+  });
+
+  it("keeps the person a name was bound to: a renamed person releases it, a later holder of the name never gets it, and the file rebinds", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    const d = await t.determine(await t.specimen(), t.ids.impatiens, { name: "Ed Expert", expert: true, channel: "ecdysis_import" });
+    await t.mark(ed, t.ids.bombus);
+    await aliases(t, ["Ed Expert,Ed Expert"]);
+    expect(await t.counts(d)).toBe(true);
+    // The person is renamed: the next load releases the alias, and the name is judged on the source's word.
+    await t.conn.run(`UPDATE person SET display_name = 'Edward Expert' WHERE entity_id = ${ed}`);
+    await aliases(t, ["Ed Expert,Ed Expert"]);
+    expect(await rows(t.conn, "SELECT person_id, released FROM determiner_alias")).toEqual([[null, true]]);
+    expect(await releasedDeterminerAliases(t.conn)).toEqual(["Ed Expert (written for Ed Expert)"]);
+    // A second person takes the old name, and is marked: they are not given the earlier person's determinations.
+    const other = await t.person("Ed Expert");
+    await t.mark(other, t.ids.apis);
+    await aliases(t, ["Ed Expert,Ed Expert"]);
+    expect(await rows(t.conn, "SELECT person_id, released FROM determiner_alias")).toEqual([[null, true]]);
+    expect(await t.counts(d)).toBe(true);
+    // The curator rebinds by changing the person in the file.
+    await aliases(t, ["Ed Expert,Edward Expert"]);
+    expect(await rows(t.conn, "SELECT person_id = " + ed + ", released FROM determiner_alias")).toEqual([[true, false]]);
+    expect(await t.counts(d)).toBe(true);
+    await t.mark(ed, t.ids.bombus, false);
+    expect(await t.counts(d)).toBe(false);
   });
 
   it("is loaded level with its file, and a later check lists a name that belongs to one person and is not in it", async () => {

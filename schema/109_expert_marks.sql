@@ -67,22 +67,26 @@ COMMENT ON COLUMN expert_coverage.animal_id IS 'A node a mark of that person cov
 -- src/determiner-aliases.ts (loaded on db:build, db:reseed, every boot and in the nightly check, as the plant list is).
 -- determination_judged reads a determination with no determiner_id as the person its name belongs to through this table and
 -- nothing else, so a name never becomes a person's merely because someone with that display name appears. The file names
--- the person by display name and each load works out person_id again (exactly one person with that display name, else
--- NULL), so renaming a person unlinks the alias until the file is edited, and a different person who later takes the old
--- name would receive it. Five names on production
+-- the person by display name; a row binds to the person who has that name when it is first resolved and keeps that person.
+-- If that person is renamed, or someone else takes the name, the row is released (person_id NULL, released TRUE) and not
+-- bound again by a load, so the names are judged on the source's word and a later holder of the display name is not
+-- given the earlier person's determinations (CONTEXT.md: name-keyed logic falls silent when a name is reused). The nightly
+-- check lists released rows; a curator binds one again by changing the person in the file. Five names on production
 -- (350 expert Ecdysis determinations, 2026-12-15) were loaded before the person existed in Beeline: they are in the file
 -- so they are judged as that person (Peter, 2026-12-15). The loaders' own resolution of a name at load time is unchanged.
 CREATE TABLE determiner_alias (
   alias_key TEXT PRIMARY KEY,
   alias     TEXT NOT NULL,
   person    TEXT NOT NULL,
-  person_id INTEGER
+  person_id INTEGER,
+  released  BOOLEAN NOT NULL DEFAULT FALSE
 );
 COMMENT ON TABLE determiner_alias IS 'The names a determiner is written under, one row for each name once case and the space around it are ignored, copied from ingest/determiner-aliases.csv by src/determiner-aliases.ts. determination_judged judges a determination whose determiner_id is NULL as the person its determiner_name has here. Not an entity (ADR 0002): a copy of a curated file, level with it after every load.';
 COMMENT ON COLUMN determiner_alias.alias_key IS 'The name, trimmed and in lower case: what a determination''s determiner_name is matched against.';
 COMMENT ON COLUMN determiner_alias.alias IS 'The name as the file spells it.';
 COMMENT ON COLUMN determiner_alias.person IS 'The display name of the person it belongs to, as the file gives it.';
-COMMENT ON COLUMN determiner_alias.person_id IS 'That person (person.entity_id) when exactly one person has the display name, else NULL, and then the name judges nothing. Resolved again at each load by display name.';
+COMMENT ON COLUMN determiner_alias.person_id IS 'The person (person.entity_id) the name was first resolved to, when exactly one person had the display name. Kept: a display name can be reused, so a later person who takes the name is not given the earlier person''s determinations. NULL when no one had the name yet, or when released; then the name judges nothing.';
+COMMENT ON COLUMN determiner_alias.released IS 'True when the person the row was bound to no longer has the display name the file gives: person_id was set to NULL and is not bound again by a load. A curator binds it again by changing person in the file (the nightly check lists released rows).';
 
 -- Every determination with what its source said about expertise, and nothing judged (beeline-jwjf): determination with
 -- is_expert under the name source_said_expert, so no view has a column named is_expert. For the readers that mean "the

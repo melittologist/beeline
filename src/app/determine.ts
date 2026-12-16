@@ -164,9 +164,10 @@ async function loadRows(
   const result = await sql<RawRow>`
     WITH vol AS (
       SELECT specimen_id, animal_id, sex, caste, determined_on, channel FROM (
-        SELECT d.*, row_number() OVER (PARTITION BY d.specimen_id ORDER BY d.recorded_at DESC, d.entity_id DESC) AS rn
-        FROM determination_by_source d
+        SELECT d.*, row_number() OVER (PARTITION BY d.specimen_id ORDER BY d.outranked ASC, d.recorded_at DESC, d.entity_id DESC) AS rn
+        FROM determination_judged d
         JOIN specimen sp ON sp.entity_id = d.specimen_id
+        -- Newest first in the one order of a specimen's determinations (outranked, recorded_at, entity_id; schema/109).
         -- A volunteer's own entry, by what its source said, not by whether staff have marked its determiner since (beeline-jwjf).
         WHERE NOT d.source_said_expert AND sp.sample_id IN ${reach(personId)}
       ) ranked WHERE rn = 1

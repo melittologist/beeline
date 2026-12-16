@@ -13,26 +13,50 @@ const sqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
  */
 export const DETERMINER_ALIASES_PATH = fileURLToPath(new URL("../ingest/determiner-aliases.csv", import.meta.url));
 
-/** Brings `determiner_alias` level with the CSV, resolving each person by exactly one display name. Returns how many rows the table held before. */
+/**
+ * Brings `determiner_alias` level with the CSV. A row binds to the person whose display name it gives, when exactly one
+ * person has that name, and keeps that person: a display name is reused (CONTEXT.md), and a name that later belongs to
+ * someone else must not hand them the old person's determinations. When the person the row was bound to is no longer the one person
+ * with the name (renamed, or shared with someone), the row is released: `person_id` becomes NULL, the names it covers are judged on the source's word, and it
+ * is not bound again by this load. A curator rebinds by changing the `person` in the CSV, which resolves the new name
+ * afresh. A row that was never bound (no one had the name yet) binds when someone does. Returns how many rows the table
+ * held before.
+ */
 export async function loadDeterminerAliases(conn: DuckDBConnection, path: string = DETERMINER_ALIASES_PATH): Promise<number> {
   // One row for each name once case and surrounding space are ignored; a name given two people resolves to nobody.
   const source = `
-    SELECT a.alias_key, min(a.alias) AS alias, min(a.person) AS person,
-           CASE WHEN count(DISTINCT a.person) = 1
-                 AND (SELECT count(*) FROM person p WHERE p.display_name = min(a.person)) = 1
-                THEN (SELECT min(p.entity_id) FROM person p WHERE p.display_name = min(a.person)) END AS person_id
-    FROM (SELECT lower(trim(alias)) AS alias_key, trim(alias) AS alias, trim(person) AS person
-          FROM read_csv(${sqlString(path)}, header = true, all_varchar = true)
-          WHERE trim(coalesce(alias, '')) <> '' AND trim(coalesce(person, '')) <> '') a
-    GROUP BY a.alias_key`;
+    SELECT g.alias_key, g.alias, g.person, g.person_id,
+           o.person_id AS old_id
+    FROM (
+      SELECT a.alias_key, min(a.alias) AS alias, min(a.person) AS person,
+             CASE WHEN count(DISTINCT a.person) = 1
+                   AND (SELECT count(*) FROM person p WHERE p.display_name = min(a.person)) = 1
+                  THEN (SELECT min(p.entity_id) FROM person p WHERE p.display_name = min(a.person)) END AS person_id
+      FROM (SELECT lower(trim(alias)) AS alias_key, trim(alias) AS alias, trim(person) AS person
+            FROM read_csv(${sqlString(path)}, header = true, all_varchar = true)
+            WHERE trim(coalesce(alias, '')) <> '' AND trim(coalesce(person, '')) <> '') a
+      GROUP BY a.alias_key) g
+    LEFT JOIN determiner_alias o ON o.alias_key = g.alias_key`;
   const before = Number(((await (await conn.run("SELECT count(*) FROM determiner_alias")).getRows()) as [[bigint]])[0][0]);
   await conn.run(`
     MERGE INTO determiner_alias t USING (${source}) s ON t.alias_key = s.alias_key
-    WHEN MATCHED AND (t.alias IS DISTINCT FROM s.alias OR t.person IS DISTINCT FROM s.person OR t.person_id IS DISTINCT FROM s.person_id)
-      THEN UPDATE SET alias = s.alias, person = s.person, person_id = s.person_id
-    WHEN NOT MATCHED THEN INSERT (alias_key, alias, person, person_id) VALUES (s.alias_key, s.alias, s.person, s.person_id)
+    WHEN MATCHED AND t.person IS DISTINCT FROM s.person
+      THEN UPDATE SET alias = s.alias, person = s.person, person_id = s.person_id, released = FALSE
+    WHEN MATCHED AND s.old_id IS NOT NULL AND s.person_id IS DISTINCT FROM s.old_id
+      THEN UPDATE SET alias = s.alias, person_id = NULL, released = TRUE
+    WHEN MATCHED AND s.old_id IS NULL AND NOT t.released AND s.person_id IS NOT NULL
+      THEN UPDATE SET alias = s.alias, person_id = s.person_id
+    WHEN MATCHED AND t.alias IS DISTINCT FROM s.alias
+      THEN UPDATE SET alias = s.alias
+    WHEN NOT MATCHED THEN INSERT (alias_key, alias, person, person_id, released) VALUES (s.alias_key, s.alias, s.person, s.person_id, FALSE)
     WHEN NOT MATCHED BY SOURCE THEN DELETE`);
   return before;
+}
+
+/** The aliases released because the person they were written for no longer has the name: "alias (written for person)". */
+export async function releasedDeterminerAliases(conn: DuckDBConnection): Promise<string[]> {
+  const r = await conn.run("SELECT alias, person FROM determiner_alias WHERE released ORDER BY alias_key");
+  return ((await r.getRows()) as Array<[string, string]>).map((x) => `${x[0]} (written for ${x[1]})`);
 }
 
 /**
@@ -54,8 +78,11 @@ export async function unaliasedDeterminerNames(conn: DuckDBConnection): Promise<
 export async function checkDeterminerNames(conn: DuckDBConnection): Promise<string | null> {
   await loadDeterminerAliases(conn);
   const names = await unaliasedDeterminerNames(conn);
-  if (names.length === 0) return null;
-  return `expert determinations name people without an alias, so they are judged on the source's word: ${names.join(", ")} (add them to ingest/determiner-aliases.csv)`;
+  const released = await releasedDeterminerAliases(conn);
+  const said: string[] = [];
+  if (names.length > 0) said.push(`expert determinations name people without an alias, so they are judged on the source's word: ${names.join(", ")} (add them to ingest/determiner-aliases.csv)`);
+  if (released.length > 0) said.push(`these aliases no longer name the person they were written for, so they are judged on the source's word: ${released.join(", ")} (change the person in ingest/determiner-aliases.csv to bind them again)`);
+  return said.length === 0 ? null : said.join("; ");
 }
 
 /** At boot: a list that cannot be read costs the judgement of those names, not the service, so it is reported and the boot goes on. */

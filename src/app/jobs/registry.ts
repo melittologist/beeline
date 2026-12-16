@@ -642,6 +642,31 @@ export function authoredFiles(
   return files;
 }
 
+/**
+ * The nightly's closing checks on staff's expert marks (beeline-jwjf): the nodes the marks cover are made level with their
+ * definition, then the alias table is made level with its file and names that belong to one person yet are not in it are
+ * listed. Reports only: a failure of the second becomes a message, but a stopped run (an aborted signal) is never turned into
+ * one, so it cannot be recorded as succeeded. Returns what to add to the run's detail, or null.
+ */
+export async function closingExpertChecks(
+  conn: DuckDBConnection,
+  signal: AbortSignal | undefined,
+  checks: { coverage: (conn: DuckDBConnection) => Promise<string | null>; names: (conn: DuckDBConnection) => Promise<string | null> } = {
+    coverage: checkExpertCoverage,
+    names: checkDeterminerNames,
+  },
+): Promise<string | null> {
+  const messages = [await checks.coverage(conn)];
+  try {
+    messages.push(await checks.names(conn));
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    messages.push(`determiner names not checked (${err instanceof Error ? err.message : String(err)})`);
+  }
+  const said = messages.filter((m): m is string => m !== null);
+  return said.length === 0 ? null : said.join("; ");
+}
+
 /** Fetch places, promote, elevation, areas and localities, shared by both sync jobs. Exported for its test. */
 export async function pipelineTail(
   ctx: JobContext,
@@ -798,18 +823,7 @@ export async function pipelineTail(
   // The nodes staff's expert marks cover (beeline-jwjf): a writer of the tree that forgot to rebuild the table leaves it out
   // of step, which this repairs and reports. Never fails the run: the table is derived, and rebuilding it is the repair.
   try {
-    const repaired = await ctx.step("check expert coverage", async () => {
-      const messages = [await checkExpertCoverage(ctx.conn)];
-      // The same closing step: the alias table is made level with its file, and names that belong to one person yet are
-      // not in it are listed, so a future case is seen. Reports only.
-      try {
-        messages.push(await checkDeterminerNames(ctx.conn));
-      } catch (err) {
-        messages.push(`determiner names not checked (${err instanceof Error ? err.message : String(err)})`);
-      }
-      const said = messages.filter((m): m is string => m !== null);
-      return said.length === 0 ? null : said.join("; ");
-    });
+    const repaired = await ctx.step("check expert coverage", () => closingExpertChecks(ctx.conn, ctx.signal));
     if (repaired !== null) parts.push(repaired);
   } catch (err) {
     if (ctx.signal?.aborted) throw err;

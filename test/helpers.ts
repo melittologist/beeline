@@ -378,6 +378,14 @@ export async function markEveryName(conn: DuckDBConnection, personId: number): P
 }
 
 /**
+ * Staff mark this person as competent in no name (beeline-jwjf), after a mark for every name. Their determinations that the source
+ * called expert then stay `source_said_expert` and stop being `counts_as_expert`: the combination a per-reader test needs.
+ */
+export async function unmarkEveryName(conn: DuckDBConnection, personId: number): Promise<void> {
+  await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (${personId}, false, 'test')`);
+}
+
+/**
  * Staff marks, for every name, each person a stored-expert determination names as its determiner by id (beeline-jwjf). A fixture written before determinations counted as an expert's by staff's marks says
  * "expert" in the determination, and this gives that its old meaning. Call it after the determinations are inserted, and
  * again after more are. Use it only in a test that is not about who counts as an expert: it makes the stored flag stand
