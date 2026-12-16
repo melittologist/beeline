@@ -631,14 +631,15 @@ describe("setSpecimenCount", () => {
     ]);
   });
 
-  it("names the person whose print queue holds the labels, so the answer says whose run prints them (beeline-h35m)", async () => {
+  it("answers with no queue field for a queued sample: whose queue holds a sample is not published (beeline-h35m)", async () => {
     const { moveReprintsToQueue } = await import("../src/print-run.js");
     const s = await setup();
     const id = await trapSample(s);
     const [[samId]] = (await rows(s.conn, `SELECT entity_id FROM person WHERE display_name = 'Sam Staff'`)) as [[number]];
-    expect(await set(s, id, "4")).toMatchObject({ ok: true, pending: 4, queue: null });
     await moveReprintsToQueue(s.conn, [], { toPersonId: samId, decidedBy: samId, sampleIds: [id], now: new Date() });
-    expect(await set(s, id, "6")).toMatchObject({ ok: true, outcome: "saved", pending: 6, queue: "Sam Staff" });
+    const saved = await set(s, id, "6");
+    expect(saved).toMatchObject({ ok: true, outcome: "saved", pending: 6 });
+    expect(Object.keys(saved)).not.toContain("queue");
   });
 
   it("answers unchanged for the count it already has, and records nothing", async () => {
@@ -848,20 +849,20 @@ describe("releaseLabels", () => {
     const s = await setup();
     const id = await settledSample(s);
     expect(await pending(s, id)).toEqual([]);
-    expect(await release(s, id, "bottle is unlabelled")).toEqual({ ok: true, outcome: "saved", pending: 3, queue: null, released: true, awaiting_place: false });
+    expect(await release(s, id, "bottle is unlabelled")).toEqual({ ok: true, outcome: "saved", pending: 3, released: true, awaiting_place: false });
     expect(await events(s)).toEqual([[id, "release", "bottle is unlabelled"]]);
     expect(await pending(s, id)).toEqual([[3]]);
-    expect(await release(s, id, "again")).toEqual({ ok: true, outcome: "unchanged", pending: 3, queue: null, released: false, awaiting_place: false });
+    expect(await release(s, id, "again")).toEqual({ ok: true, outcome: "unchanged", pending: 3, released: false, awaiting_place: false });
     expect(await events(s)).toEqual([[id, "release", "bottle is unlabelled"]]);
   });
 
   it("keeps a row for each release and withdrawal, and answers unchanged for a withdrawal that withdraws nothing", async () => {
     const s = await setup();
     const id = await settledSample(s);
-    expect(await release(s, id, "", true)).toEqual({ ok: true, outcome: "unchanged", pending: 0, queue: null, released: false, awaiting_place: false });
+    expect(await release(s, id, "", true)).toEqual({ ok: true, outcome: "unchanged", pending: 0, released: false, awaiting_place: false });
     expect(await events(s)).toEqual([]);
     await release(s, id, "first");
-    expect(await release(s, id, "no longer wanted", true)).toEqual({ ok: true, outcome: "removed", pending: 0, queue: null, released: false, awaiting_place: false });
+    expect(await release(s, id, "no longer wanted", true)).toEqual({ ok: true, outcome: "removed", pending: 0, released: false, awaiting_place: false });
     expect(await standing(s)).toEqual([]);
     expect(await rows(s.conn, `SELECT count(*) FROM settled_unreleased_sample WHERE sample_id = ${id}`)).toEqual([[1n]]);
     expect(await pending(s, id)).toEqual([]);
@@ -911,7 +912,7 @@ describe("releaseLabels", () => {
     const s = await setup();
     const id = await settledSample(s);
     await s.conn.run(`INSERT INTO sample_entry (sample_id) VALUES (${id})`);
-    expect(await release(s, id)).toEqual({ ok: true, outcome: "saved", pending: 0, queue: null, released: true, awaiting_place: true });
+    expect(await release(s, id)).toEqual({ ok: true, outcome: "saved", pending: 0, released: true, awaiting_place: true });
   });
 
   it("allows a withdrawal once the run has printed, since the labels are on paper then", async () => {
