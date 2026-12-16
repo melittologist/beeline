@@ -3919,10 +3919,6 @@ export const en = {
         } it cannot read ${samples === 1 ? "is" : "are"} left out of the run until the nightly update has.`,
       /** The POST found nothing pending, so no run was made. */
       nothingToPrepare: "Nothing was waiting to print in that scope, so no run was prepared.",
-      /** The choice of preparing a run from the signed-in person's own print queue. */
-      myQueue: "My print queue",
-      myQueueWaiting: (reprints: number) =>
-        reprints === 0 ? "nothing waiting" : `${n(reprints)} ${reprints === 1 ? "reprint" : "reprints"} waiting`,
     },
     /** Print queues (beeline-h35m): reprints a person prints themselves, in a run of their own. */
     queue: {
@@ -3941,8 +3937,13 @@ export const en = {
         withdrawn: "Request taken back",
         answered: "Already in a run",
       } as Record<string, string>,
-      /** Why a held reprint cannot print yet. */
-      heldWhy: "A flag that blocks printing, or a missing field number, holds it back until that is fixed.",
+      /** Why this label cannot print yet: the flags that hold it, named as the sample's flags are, or that it has no number. */
+      heldBy: (flags: readonly string[], noNumber: boolean) =>
+        `Cannot print: ${list([...flags, ...(noNumber ? ["no field number"] : [])])}.`,
+      /** In the queue's own section: the button, and the sentence said instead while nothing can print. */
+      prepare: "Prepare a run of my print queue",
+      prepareCount: (reprints: number) => `${n(reprints)} ${reprints === 1 ? "reprint is" : "reprints are"} ready to print.`,
+      nothingReady: "Nothing in your print queue can print yet.",
       goesToCollector: "its collector",
       answered: (count: number) => `${n(count)} more ${count === 1 ? "is" : "are"} already in a run, printed or not.`,
       backHeading: "Put back in the program's print run",
@@ -4042,7 +4043,7 @@ export const en = {
       /** What a run's title says in place of an atlas's code, for a run of one person's queue. */
       titleScope: (name: string) => `${name}'s queue`,
       /** Said on such a run's page once nothing needs posting. */
-      keptByPrinter: "Every label in this run goes to the person who printed it, so nothing was posted. Printing finished it.",
+      keptByPrinter: "Every label in this run goes to the person who printed it, so nothing was posted.",
       allToPrinter: "Every label in this run goes to the person who prints it, so there are no addresses to download and nothing to mail.",
       /** Said on a run's page when its Prepare left samples out (beeline-trl9). */
       heldForElevation: (samples: number) =>
@@ -4050,7 +4051,9 @@ export const en = {
           samples === 1 ? "its" : "their"
         } present place just now. ${samples === 1 ? "It waits" : "They wait"} for the nightly update.`,
       counts: (labels: number, samples: number, collectors: number, sheets: number, reprints = 0) =>
-        `${n(labels)} ${labels === 1 ? "label" : "labels"} for ${n(samples)} ${samples === 1 ? "sample" : "samples"} from ${n(collectors)} ${collectors === 1 ? "collector" : "collectors"}, on ${n(sheets)} ${sheets === 1 ? "sheet" : "sheets"}.` +
+        reprints === labels && labels > 0
+          ? `${n(labels)} ${labels === 1 ? "reprint" : "reprints"} for ${n(samples)} ${samples === 1 ? "sample" : "samples"} from ${n(collectors)} ${collectors === 1 ? "collector" : "collectors"}, on ${n(sheets)} ${sheets === 1 ? "sheet" : "sheets"}.`
+          : `${n(labels)} ${labels === 1 ? "label" : "labels"} for ${n(samples)} ${samples === 1 ? "sample" : "samples"} from ${n(collectors)} ${collectors === 1 ? "collector" : "collectors"}, on ${n(sheets)} ${sheets === 1 ? "sheet" : "sheets"}.` +
         (reprints === 0
           ? ""
           : ` ${n(reprints)} of the labels ${reprints === 1 ? "is a reprint" : "are reprints"}, after the new ones.`),

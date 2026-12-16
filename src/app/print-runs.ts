@@ -835,6 +835,9 @@ export interface QueueRow {
   note: string | null;
   /** Who the label goes to when that is someone other than the sample's collector; null when it goes to the collector. */
   goes_to: string | null;
+  /** For a held row: the rules of the flags that hold it (qc_rule names, as the sample's flags are named), and whether it has no field number. */
+  held_rules: string[];
+  held_no_number: boolean;
   /** waiting: the next run takes it. held: a flag or a missing number stops it. withdrawn, answered: nothing more to print. */
   status: PrintQueueStatus;
 }
@@ -853,12 +856,16 @@ export async function personQueue(
   const found = await sql<{
     reprint_request_id: number; specimen_id: number; field_number: string | null; sample_id: number; sample_number: string;
     requested_by: string; requested_at: Date; reason: ReprintReason | null; note: string | null; goes_to: string | null; status: PrintQueueStatus;
+    held_rules: string | null;
   }>`
     SELECT q.reprint_request_id, q.specimen_id, q.field_number, q.sample_id, s.sample_number,
            p.display_name AS requested_by, q.requested_at, q.reason, q.note, q.status,
            CASE WHEN q.send_to_person_id IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM sample_primary_collector pc WHERE pc.sample_id = q.sample_id AND pc.person_id = q.send_to_person_id)
-                THEN rcp.display_name END AS goes_to
+                THEN rcp.display_name END AS goes_to,
+           CASE WHEN q.status = 'held' THEN (
+             SELECT string_agg(DISTINCT f.rule_name, ',') FROM sample_qc_finding f
+             JOIN qc_rule_unwaivable u ON u.name = f.rule_name WHERE f.sample_id = q.sample_id) END AS held_rules
     FROM print_queue q
     JOIN sample s ON s.entity_id = q.sample_id
     JOIN person p ON p.entity_id = q.requested_by
@@ -876,6 +883,8 @@ export async function personQueue(
       sample_id: Number(r.sample_id),
       requested_at: new Date(r.requested_at),
       collectors: (collectors.get(Number(r.sample_id)) ?? []).map((c) => c.label),
+      held_rules: r.held_rules === null ? [] : r.held_rules.split(","),
+      held_no_number: r.status === "held" && r.field_number === null,
     })),
   };
 }

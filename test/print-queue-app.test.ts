@@ -96,16 +96,20 @@ describe("print queues in the app", () => {
     const body = await (await app.request("/print-runs")).text();
     expect(body).toContain("Your print queue");
     expect(body).toContain("Held back");
-    expect(body).toContain("A flag that blocks printing, or a missing field number, holds it back until that is fixed.");
+    expect(body).toContain("Cannot print: held by staff.");
+    expect(body).not.toContain("Prepare a run of my print queue");
     // Only the lead's own reprint is in the lead's list; the other admin's queue is in the count of everyone's.
     expect(body).toContain("Everyone&#39;s print queues");
     const everyone = body.slice(body.indexOf("Everyone&#39;s print queues"));
     expect(everyone).toContain("Lee Lead");
     expect(everyone).toContain("Sam Staff");
     // The Prepare form offers the lead's own queue, with nothing printable now.
-    expect(body).toContain("My print queue — nothing waiting");
+    expect(body).toContain("Nothing in your print queue can print yet.");
+    await conn.run(`UPDATE specimen SET field_number = NULL WHERE entity_id = ${specimens[0]}`);
+    expect(await (await app.request("/print-runs")).text()).toContain("Cannot print: held by staff and no field number.");
+    await conn.run(`UPDATE specimen SET field_number = '26999999' WHERE entity_id = ${specimens[0]}`);
     await conn.run(`DELETE FROM sample_hold`);
-    expect(await (await app.request("/print-runs")).text()).toContain("My print queue — 1 reprint waiting");
+    expect(await (await app.request("/print-runs")).text()).toContain("1 reprint is ready to print.");
   });
 
   it("moves a waiting reprint into your queue and back, from the specimen page and from the list", async () => {
@@ -154,6 +158,9 @@ describe("print queues in the app", () => {
     const app = appFor("lead");
     await post(app, "/specimens/reprint", { back: "/specimens", send_to_active: "print", specimen_active: String(specimens[0]) });
     const mintedBefore = await rows(conn, `SELECT count(*) FROM minted_field_number`);
+    const before = await (await app.request("/print-runs")).text();
+    expect(before).toContain("Prepare a run of my print queue");
+    expect(before).not.toContain("My print queue");
     const prepared = await post(app, "/print-runs", { atlas_id: "queue" });
     expect(prepared.status).toBe(302);
     const runId = Number(prepared.headers.get("location")!.split("/").pop());
@@ -161,7 +168,8 @@ describe("print queues in the app", () => {
     expect(await rows(conn, `SELECT count(*) FROM minted_field_number`)).toEqual(mintedBefore);
     const run = await (await app.request(`/print-runs/${runId}`)).text();
     expect(run).toContain("Lee Lead&#39;s print queue.");
-    expect(run).toContain("1 label for 1 sample");
+    expect(run).toContain("1 reprint for 1 sample");
+    expect(run).not.toContain("after the new ones");
 
     // The program's run offers the addresses; this one, whose every label goes to its printer, does not.
     expect(await (await app.request(`/print-runs/${firstRun}`)).text()).toContain("Download the mailing addresses (CSV)");
@@ -173,10 +181,11 @@ describe("print queues in the app", () => {
     expect(kept).toContain("Printed, kept by the printer");
     expect(kept).toContain("Every label in this run goes to the person who printed it, so nothing was posted.");
     expect(kept).not.toContain("Mark mailed");
+    expect(kept).not.toContain("This run is finished.");
     const list = await (await app.request("/print-runs")).text();
     expect(list).toContain("Printed, kept by the printer");
     // Nothing waits any more.
-    expect(await (await app.request("/print-runs")).text()).toContain("My print queue — nothing waiting");
+    expect(await (await app.request("/print-runs")).text()).toContain("Nothing in your print queue can print yet.");
     expect((await post(app, "/print-runs", { atlas_id: "queue" })).headers.get("location")).toBe("/print-runs?prepared=nothing");
   });
 });

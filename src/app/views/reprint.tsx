@@ -36,7 +36,9 @@ function SendTo({ m, group, people, byDefault, single }: { m: Messages; group: G
           </label>
         ))}
       </fieldset>
-      <Meta block>{t.toPrintHint}</Meta>
+      <div class="send-to-print-hint">
+        <Meta block>{t.toPrintHint}</Meta>
+      </div>
       <div class="send-to-person">
         <Combobox
           id={`send-to-person-${group}`}

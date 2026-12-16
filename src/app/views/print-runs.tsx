@@ -56,12 +56,23 @@ function When({ m, at }: { m: Messages; at: Date | null }) {
 }
 
 /** The signed-in admin's print queue, with a way to put reprints back in the program's run. */
-function MyQueue({ m, queue }: { m: Messages; queue: { rows: QueueRow[]; answered: number } }) {
+function MyQueue({ m, queue, ready }: { m: Messages; queue: { rows: QueueRow[]; answered: number }; ready: number }) {
   const q = m.printRuns.queue;
   return (
     <Card>
       <h2>{q.heading}</h2>
       <Meta block>{q.intro}</Meta>
+      {ready > 0 ? (
+        <form method="post" action="/print-runs" class="form-column">
+          <input type="hidden" name="atlas_id" value="queue" />
+          <Meta block>{q.prepareCount(ready)}</Meta>
+          <p class="row">
+            <Button>{q.prepare}</Button>
+          </p>
+        </form>
+      ) : (
+        <Meta block>{q.nothingReady}</Meta>
+      )}
       {queue.rows.length === 0 ? (
         <EmptyState>{q.empty}</EmptyState>
       ) : (
@@ -107,7 +118,7 @@ function MyQueue({ m, queue }: { m: Messages; queue: { rows: QueueRow[]; answere
                     <Chip tone={r.status === "waiting" ? "success" : r.status === "held" ? "warning" : "neutral"}>
                       {q.status[r.status] ?? r.status}
                     </Chip>
-                    {r.status === "held" && <Meta block>{q.heldWhy}</Meta>}
+                    {r.status === "held" && <Meta block>{q.heldBy(r.held_rules.map((x) => m.listings.status.flag[x as keyof typeof m.listings.status.flag] ?? x), r.held_no_number)}</Meta>}
                   </>
                 ),
               },
@@ -254,7 +265,6 @@ export function PrintRuns({
     labels === 0 && reprints === 0 ? p.prepare.nothingWaiting : p.prepare.waiting(labels, samples, reprints);
   const options: ReadonlyArray<readonly [string, Child]> = [
     ["", `${p.prepare.program} — ${waiting_(scope.program.labels, scope.program.samples, scope.program.reprints)}`],
-    ["queue", `${p.prepare.myQueue} — ${p.prepare.myQueueWaiting(scope.my_queue)}`],
     // Only an atlas that prints its own labels can be a run of its own; the
     // rest are the program's run, which the hint names (src/print-run.ts
     // refuses the others too, so this list is not the guard).
@@ -288,7 +298,7 @@ export function PrintRuns({
       </Card>
 
       {moved !== null && <Callout>{p.queue.moved(moved.moved, moved.notMoved)}</Callout>}
-      <MyQueue m={m} queue={queue} />
+      <MyQueue m={m} queue={queue} ready={scope.my_queue} />
       <WaitingReprints m={m} waiting={waiting} />
       <EveryQueue m={m} queues={queues} />
 
@@ -345,7 +355,7 @@ function NextAction({ m, run }: { m: Messages; run: RunDetail }) {
   if (next === null) {
     return (
       <Meta block>
-        {run.state === "canceled" ? r.canceledAt(m.format.dateTime(run.canceled_at!), run.note) : r.done}
+        {run.state === "canceled" ? r.canceledAt(m.format.dateTime(run.canceled_at!), run.note) : run.kept_by_printer ? r.keptByPrinter : r.done}
       </Meta>
     );
   }
@@ -457,7 +467,7 @@ export function PrintRun({
             <Meta>{r.addresses.hint}</Meta>
           </form>
         )}
-        {run.all_to_printer && <Meta block>{run.kept_by_printer ? r.keptByPrinter : r.allToPrinter}</Meta>}
+        {run.all_to_printer && !run.kept_by_printer && <Meta block>{r.allToPrinter}</Meta>}
         <NextAction m={m} run={run} />
       </Card>
 
