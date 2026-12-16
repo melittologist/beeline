@@ -4244,8 +4244,10 @@ export function createApp({
     url.searchParams.set("others", String(done.inOthersQueue));
     url.searchParams.set("elsewhere", String(done.elsewhere));
     // Counts about samples are added only when there are some, so a move of reprints alone reads as it always did.
+    // A zero removes any count the way back already carried, so an old notice never outlives its move.
     for (const [name, value] of [["samples", done.samplesMoved], ["nolabels", done.noLabels], ["notreleased", done.notReleased], ["inrun", done.inRun]] as const) {
       if (value > 0) url.searchParams.set(name, String(value));
+      else url.searchParams.delete(name);
     }
     return `${url.pathname}${url.search}`;
   };

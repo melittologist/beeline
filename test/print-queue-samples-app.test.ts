@@ -98,6 +98,10 @@ describe("a sample's labels in a print queue, in the app", () => {
     // And it goes back from the page.
     await post(appFor("lead"), "/print-queue/move", { to: "program", sample: String(sample), back: `/samples/${sample}` });
     expect(await rows(conn, `SELECT person_id FROM sample_queue_person`)).toEqual([]);
+    // A way back that already carries sample counts loses them when this move moved no sample,
+    // so the notice never reports a move that did not happen.
+    const again = await post(appFor("lead"), "/print-queue/move", { to: "program", sample: String(sample), back: `/samples/${sample}?samples=5&inrun=2` });
+    expect(again.headers.get("location")).not.toMatch(/[?&](samples|inrun)=/);
   });
 
   it("lists the queued sample on /print-runs with the labels waiting, and one that cannot print with its reason", async () => {
