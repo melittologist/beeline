@@ -192,6 +192,19 @@ describe("the Expert determiner card on a person's page", () => {
       body: new URLSearchParams(body),
     });
 
+  it("offers both adds in one form, so the reason typed goes with either, and keeps it for every name", async () => {
+    const f = await uploadFixture();
+    const nia = await person(f, "Nia Newcomer");
+    const html = await (await f.app.request(`/people/${nia}`)).text();
+    const form = /<form[^>]*id="expert-add"[\s\S]*?<\/form>/.exec(html)![0];
+    expect(form).toContain('name="scope" value="taxon"');
+    expect(form).toContain('name="scope" value="all"');
+    expect(form).toContain('name="reason"');
+    expect(html).not.toContain('id="expert-add-all"');
+    await post(f, "staffer", `/people/${nia}/expert`, { expert: "yes", scope: "all", reason: "Trained at the lab" });
+    expect(await rows(f.conn, `SELECT reason FROM person_expert_event WHERE person_id = ${nia}`)).toEqual([["Trained at the lab"]]);
+  });
+
   it("lists the live marks, adds one for a taxon or every name, and removes one", async () => {
     const f = await uploadFixture();
     const old = await person(f, "Ed Expert", true);

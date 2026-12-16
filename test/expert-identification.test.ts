@@ -280,6 +280,23 @@ describe("identifications in batches (Your bees, and the front page)", () => {
     ]);
   });
 
+  it("compares people as persons: a name the alias table binds is the person it stands for (beeline-jwjf)", async () => {
+    const { conn, ada, lin, spec, expert } = await fixture();
+    await markEveryName(conn, ada);
+    await markEveryName(conn, lin);
+    await conn.run(`INSERT INTO determiner_alias (alias_key, alias, person, person_id) VALUES ('a. adams', 'A. Adams', 'Ada Adams', ${ada})`);
+    // Ada written as an alias, then Ada by id: one person, so one stretch.
+    const same = await spec("26000101");
+    await expert(same, "Bombus mixtus", "ecdysis_import", "2026-03-02 08:00:00Z", { enteredAt: "2026-03-01 10:00:00", byName: "A. Adams" });
+    await expert(same, "Bombus mixtus", "ecdysis_import", "2026-10-02 08:00:00Z", { enteredAt: "2026-10-01 10:00:00", by: ada });
+    expect(await rows(conn, `SELECT count(*) FROM expert_identification WHERE specimen_id = ${same}`)).toEqual([[1n]]);
+    // Ada by alias, then Lin by id confirming the same name: two persons, two stretches.
+    const other = await spec("26000102");
+    await expert(other, "Bombus mixtus", "ecdysis_import", "2026-03-02 08:00:00Z", { enteredAt: "2026-03-01 10:00:00", byName: "A. Adams" });
+    await expert(other, "Bombus mixtus", "ecdysis_import", "2026-10-02 08:00:00Z", { enteredAt: "2026-10-01 10:00:00", by: lin });
+    expect(await rows(conn, `SELECT count(*) FROM expert_identification WHERE specimen_id = ${other}`)).toEqual([[2n]]);
+  });
+
   it("still sees the confirmation when a repeat naming nobody comes between", async () => {
     const { db, ada, spec, expert, lin } = await fixture();
     const s = await spec("26000101");

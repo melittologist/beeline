@@ -383,14 +383,14 @@ const ENDPOINTS: Endpoint[] = [
       reason: "string of at most 200 characters, optional",
       reference: REFERENCE,
     },
-    answers: "{ person_id, display_name, outcome, expert, taxon } where outcome is saved or unchanged and taxon is { rank, name } or null for every name; where marks was sent, expert says whether the person has any mark now, taxon is null and marks repeats the changes",
+    answers: "{ person_id, display_name, outcome, expert, taxon } where outcome is saved or unchanged and taxon is { rank, name } or null for every name; where marks was sent, expert says whether the person has any mark now, taxon is null and marks lists the changes as made, each { expert, taxon } with taxon as { rank, name } or null for every name",
   },
   {
     method: "GET",
     route: "/experts",
     summary: "The live expert marks now, by person and then taxon (every name first), each with who made it and when, the reason and the reference given.",
     needs: "staff key",
-    answers: "{ experts: [{ person_id, display_name, taxon, decided_by, decided_at, reason, reference }] } where taxon is { rank, name } or null for every name",
+    answers: "{ experts: [{ person_id, display_name, animal_id, taxon, taxon_gone, decided_by, decided_at, reason, reference }] } where taxon is { rank, name }, or null for every name (animal_id null too) or for a mark whose taxon has left the tree (animal_id is its old id, taxon_gone true)",
   },
   {
     method: "POST",

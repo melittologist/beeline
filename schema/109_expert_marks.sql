@@ -125,24 +125,30 @@ COMMENT ON COLUMN determination_by_source.source_said_expert IS 'As determinatio
 -- is recorded, so a later mark changes it. The column is_expert of determination, kept as stored, is what the source or
 -- channel said, and is read only by the loaders and the comparison with the old Beeline's export (a test holds the list
 -- of files). No view has a column named is_expert, so every reader chooses between the two meanings.
+-- (That test is an IN rather than a join: it builds its side once without the distinct step, which saved 10 ms of the
+-- view's 32 on production's store, 2026-12-15.)
 -- Each determination is judged in one pass: the subject of the rule is the determination itself, or for an adjustment
 -- the determination it renames, and no part of the view is read twice.
 CREATE VIEW determination_judged AS
 SELECT s.entity_id, s.specimen_id, s.animal_id, s.qualifier, s.verbatim_identification, s.sex, s.caste, s.determiner_id,
        s.determiner_name, s.channel, s.determined_on, s.determined_on_precision, s.recorded_at, s.notes,
        s.source_said_expert,
+       -- The person the determination's determiner is: determiner_id, or where that is NULL the person the alias table binds the
+       -- written name to. For a reader that compares people (a collector's own identification, a change of person).
+       s.determiner_person_id,
        -- The old Beeline's volunteer-field name, on a specimen that also has its expert-field name: the second is the name
        -- the old Beeline knew the specimen by, whatever order the two rows were imported in (Peter). Only that, so a volunteer's
        -- later old-Beeline name, which the nightly import still records until 31 December, is not demoted where no expert-field
        -- row stands beside it. THE ORDER OF A SPECIMEN'S DETERMINATIONS, oldest to newest, is defined here once: outranked
        -- first, then recorded_at, then entity_id; every reader of "the newest" orders by those three, newest first reversed.
-       (s.channel = 'legacy_import' AND NOT s.source_said_expert AND le.specimen_id IS NOT NULL) AS outranked,
+       (s.channel = 'legacy_import' AND NOT s.source_said_expert
+        AND s.specimen_id IN (SELECT specimen_id FROM determination_by_source WHERE channel = 'legacy_import' AND source_said_expert)) AS outranked,
        CASE WHEN s.subject_person_id IS NULL THEN s.subject_source_said
             ELSE u.person_id IS NOT NULL OR c.person_id IS NOT NULL END AS counts_as_expert
 FROM (
   SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier, d.verbatim_identification, d.sex, d.caste, d.determiner_id,
          d.determiner_name, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
-         d.source_said_expert,
+         d.source_said_expert, coalesce(d.determiner_id, nd.person_id) AS determiner_person_id,
          CASE WHEN r.determination_id IS NULL THEN coalesce(d.determiner_id, nd.person_id) ELSE r.person_id END AS subject_person_id,
          CASE WHEN r.determination_id IS NULL THEN d.animal_id ELSE r.animal_id END AS subject_animal_id,
          CASE WHEN r.determination_id IS NULL THEN d.source_said_expert ELSE r.source_said_expert END AS subject_source_said
@@ -157,7 +163,6 @@ FROM (
   ) r ON r.determination_id = d.entity_id
   LEFT JOIN determiner_alias nd ON d.determiner_id IS NULL AND nd.alias_key = lower(trim(d.determiner_name))
 ) s
-LEFT JOIN (SELECT DISTINCT specimen_id FROM determination_by_source WHERE channel = 'legacy_import' AND source_said_expert) le ON le.specimen_id = s.specimen_id
 LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = s.subject_person_id
 LEFT JOIN expert_coverage c ON c.person_id = s.subject_person_id AND c.animal_id = s.subject_animal_id;
 COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name in the alias table, determiner_alias) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did. source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
@@ -169,6 +174,7 @@ COMMENT ON COLUMN determination_judged.verbatim_identification IS 'As determinat
 COMMENT ON COLUMN determination_judged.sex IS 'As determination.sex.';
 COMMENT ON COLUMN determination_judged.caste IS 'As determination.caste.';
 COMMENT ON COLUMN determination_judged.determiner_id IS 'As determination.determiner_id: NULL where Beeline did not link a person, even where a name in determiner_alias makes it judge the determination as theirs.';
+COMMENT ON COLUMN determination_judged.determiner_person_id IS 'The person the determiner is: determiner_id, or where that is NULL the person determiner_alias binds determiner_name to; NULL where neither names a person.';
 COMMENT ON COLUMN determination_judged.determiner_name IS 'As determination.determiner_name.';
 COMMENT ON COLUMN determination_judged.channel IS 'As determination.channel.';
 COMMENT ON COLUMN determination_judged.determined_on IS 'As determination.determined_on.';

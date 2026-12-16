@@ -2425,7 +2425,7 @@ export function genusAgreement(): RawBuilder<unknown> {
     ),
     newest AS (
       SELECT x.specimen_id, min(x.recorded_at) AS first_at,
-             arg_max(struct_pack(recorded_at := x.recorded_at, animal_id := x.animal_id, determiner_id := x.determiner_id),
+             arg_max(struct_pack(recorded_at := x.recorded_at, animal_id := x.animal_id, determiner_id := x.determiner_person_id),
                      struct_pack(o := NOT x.outranked, r := x.recorded_at, i := x.entity_id)) AS expert
       FROM determination_judged x
       WHERE x.counts_as_expert AND x.entity_id NOT IN (SELECT i.determination_id FROM ecdysis_identification i WHERE i.nomenclatural_adjustment)
@@ -3010,10 +3010,19 @@ export async function listSpecimens(
     .orderBy("sp.specimen_number")
     .limit(limit)
     .offset(offset);
+  // The page's keys first, then its rows by those keys. Where a filter reads the name of record, that view is worked out
+  // for every specimen to choose the page, so the total is counted in the same statement (a window over the
+  // filtered rows) rather than by a second one that works it out again; and the rows' own name of record is read for
+  // the page's specimens alone, given as literal keys the view's window can be filtered by (beeline-jwjf).
+  const countWithKeys = opts.withTotal !== false && joinsNeeded(query, "specimen").has("determination");
+  const keyed = await (countWithKeys ? pageKeys.select(sql<number>`count(*) OVER ()`.as("total")) : pageKeys).execute();
+  const pageIds = keyed.map((k) => Number(k.specimen_id));
   const [rows, count] = await Promise.all([
-    db
-      .selectFrom(pageKeys.as("pg"))
-      .innerJoin("specimen as sp", "sp.entity_id", "pg.specimen_id")
+    pageIds.length === 0
+      ? Promise.resolve([])
+      : db
+      .selectFrom("specimen as sp")
+      .where("sp.entity_id", "in", pageIds)
       .innerJoin("sample as s", "s.entity_id", "sp.sample_id")
       // These joins repeat filteredSpecimens's: a change to a join's condition must be made in both.
       .leftJoin("host_name_taxon_cache as hnt", (join) =>
@@ -3029,7 +3038,7 @@ export async function listSpecimens(
       .leftJoin("sample_location as loc", "loc.sample_id", "s.entity_id")
       .leftJoin("sample_method as smt", "smt.sample_id", "s.entity_id")
       .leftJoin("method as mth", "mth.code", "smt.method_code")
-      .leftJoin("determination_of_record as d", "d.specimen_id", "sp.entity_id")
+      .leftJoin(db.selectFrom("determination_of_record").selectAll().where("specimen_id", "in", pageIds).as("d"), (join) => join.onRef("d.specimen_id", "=", "sp.entity_id"))
       .leftJoin("animal as an", "an.entity_id", "d.animal_id")
       .leftJoin("person as det", "det.entity_id", "d.determiner_id")
       .leftJoin("person_orcid_of_record as det_orcid", "det_orcid.person_id", "d.determiner_id")
@@ -3095,8 +3104,12 @@ export async function listSpecimens(
       .orderBy("sp.sample_id")
       .orderBy("sp.specimen_number")
       .execute(),
-    // A streamed download pages through everything and never shows a total.
-    opts.withTotal === false ? Promise.resolve(undefined) : base.select(({ fn }) => fn.countAll().as("n")).executeTakeFirst(),
+    // A streamed download pages through everything and never shows a total. A page past the end has no window to read it from.
+    opts.withTotal === false
+      ? Promise.resolve(undefined)
+      : countWithKeys && keyed.length > 0
+        ? Promise.resolve({ n: (keyed[0] as unknown as { total: number }).total })
+        : base.select(({ fn }) => fn.countAll().as("n")).executeTakeFirst(),
   ]);
   const specimenRows = rows as unknown as SpecimenRow[];
   await nameHosts(db, specimenRows, opts.hostNames ?? "all");

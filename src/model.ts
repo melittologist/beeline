@@ -196,6 +196,8 @@ export interface DeterminationBySourceView extends Omit<DeterminationTable, "is_
 export interface DeterminationJudgedView extends Omit<DeterminationTable, "is_expert" | "entity_id"> {
   entity_id: number;
   source_said_expert: boolean;
+  /** determiner_id, or the person the alias table binds the written name to (schema/109). */
+  determiner_person_id: number | null;
   counts_as_expert: boolean;
   /** The old Beeline's volunteer-field name beside an expert-field one: first in the one order of a specimen's determinations (schema/109). */
   outranked: boolean;

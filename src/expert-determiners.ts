@@ -236,11 +236,16 @@ export async function markableNode(db: Kysely<Database>, rank: string, name: str
   return r.rows[0] === undefined ? null : Number(r.rows[0].entity_id);
 }
 
-/** One live mark as the API lists it: the person, the node (null for every name) and who made it. */
+/**
+ * One live mark as the API lists it: the person, the node and who made it. `taxon` is null for a mark for every name
+ * (`animal_id` is null too) and for a mark whose node has left the tree (`animal_id` is the old id, `taxon_gone` true).
+ */
 export interface ExpertListing {
   person_id: number;
   display_name: string;
+  animal_id: number | null;
   taxon: { rank: string; name: string } | null;
+  taxon_gone: boolean;
   decided_by: string;
   decided_at: string;
   reason: string | null;
@@ -249,8 +254,8 @@ export interface ExpertListing {
 
 /** The live marks now, by person and then taxon, every name first. */
 export async function listExperts(db: Kysely<Database>): Promise<ExpertListing[]> {
-  const r = await sql<{ person_id: number; display_name: string; rank: string | null; scientific_name: string | null; decided_by: string; decided_at: Date; reason: string | null; reference: string | null }>`
-    SELECT m.person_id, p.display_name, a.rank, a.scientific_name, m.decided_by, m.decided_at, m.reason, m.reference
+  const r = await sql<{ person_id: number; display_name: string; animal_id: number | null; rank: string | null; scientific_name: string | null; decided_by: string; decided_at: Date; reason: string | null; reference: string | null }>`
+    SELECT m.person_id, p.display_name, m.animal_id, a.rank, a.scientific_name, m.decided_by, m.decided_at, m.reason, m.reference
     FROM expert_determiner m
     JOIN person p ON p.entity_id = m.person_id
     LEFT JOIN animal a ON a.entity_id = m.animal_id
@@ -258,7 +263,9 @@ export async function listExperts(db: Kysely<Database>): Promise<ExpertListing[]
   return r.rows.map((x) => ({
     person_id: Number(x.person_id),
     display_name: x.display_name,
+    animal_id: x.animal_id === null ? null : Number(x.animal_id),
     taxon: x.rank === null || x.scientific_name === null ? null : { rank: x.rank, name: x.scientific_name },
+    taxon_gone: x.animal_id !== null && x.scientific_name === null,
     decided_by: x.decided_by,
     decided_at: x.decided_at.toISOString(),
     reason: x.reason,

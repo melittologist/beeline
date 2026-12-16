@@ -636,24 +636,18 @@ function ExpertCard({ m, expert, action }: { m: Messages; expert: ExpertStanding
         </ul>
       )}
       <h3>{p.expertAddHeading}</h3>
+      {/* One form, so the reason typed once goes with either button: the pressed button says which (scope). */}
       <form method="post" action={`${action}/expert`} class="form-column" id="expert-add">
         <input type="hidden" name="expert" value="yes" />
-        <input type="hidden" name="scope" value="taxon" />
         <TaxonFilterField id="expert_taxon" name="taxon" rankName="taxon_rank" label={p.expertTaxon} text="" pickedRank="" hint={p.expertTaxonHint} />
         <TextField id="expert_reason" name="reason" label={p.expertReason} hint={p.expertReasonHint} maxLength={EXPERT_REASON_MAX} />
         <p class="row">
-          <Button>{p.expertMarkTaxon}</Button>
+          <Button name="scope" value="taxon">{p.expertMarkTaxon}</Button>
+          {!everyNameLive && (
+            <Button variant="outlined" name="scope" value="all">{p.expertMarkEveryName}</Button>
+          )}
         </p>
       </form>
-      {!everyNameLive && (
-        <form method="post" action={`${action}/expert`} class="form-column" id="expert-add-all">
-          <input type="hidden" name="expert" value="yes" />
-          <input type="hidden" name="scope" value="all" />
-          <p class="row">
-            <Button variant="outlined">{p.expertMarkEveryName}</Button>
-          </p>
-        </form>
-      )}
       {expert.marks.length > 0 && (
         <>
           <h3>{p.expertMarksHeading}</h3>

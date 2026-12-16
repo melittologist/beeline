@@ -18,6 +18,8 @@ export function Button({
   type = "submit",
   form,
   formaction,
+  name,
+  value,
   children,
 }: {
   variant?: ButtonVariant;
@@ -35,11 +37,14 @@ export function Button({
    * run's note goes with Approve and with Cancel alike). Native HTML.
    */
   formaction?: string;
+  /** With `value`, what this button adds to the form's fields when it is the one pressed: two buttons that choose between two actions on the same fields. Native HTML. */
+  name?: string;
+  value?: string;
   children: Child;
 }) {
   const cls = classes(variant, "");
   return (
-    <button type={type} form={form} formaction={formaction} class={cls === "" ? undefined : cls}>
+    <button type={type} form={form} formaction={formaction} name={name} value={value} class={cls === "" ? undefined : cls}>
       {children}
     </button>
   );

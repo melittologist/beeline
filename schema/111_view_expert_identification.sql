@@ -60,7 +60,7 @@
 CREATE VIEW expert_identification AS
 WITH evidence AS (
   SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier,
-         d.determiner_id, d.determiner_name, d.recorded_at, d.outranked,
+         d.determiner_id, d.determiner_name, d.determiner_person_id AS person_id, d.recorded_at, d.outranked,
          coalesce(ei.nomenclatural_adjustment, false) AS is_adjustment,
          CASE
            WHEN d.determined_on IS NOT NULL AND d.determined_on_precision IS NULL
@@ -109,12 +109,14 @@ name_runs AS (
 -- determination, within the run of that name: so a repeat naming nobody
 -- between a volunteer's name and an expert's confirmation of it does not hide
 -- the change of person, and a person who gave an earlier name is never
--- compared with one who gives the next. Portable without IGNORE NULLS: a
+-- compared with one who gives the next. People are compared as persons: a determination whose determiner is a name
+-- the alias table binds to a person is that person's (determination_judged.determiner_person_id), so the same person
+-- written two ways stays in one stretch. Portable without IGNORE NULLS: a
 -- running count of determinations that name somebody groups each with the
 -- last one that did, which heads its group.
 known_run AS (
   SELECT r.*,
-         count(r.determiner_id) OVER (
+         count(r.person_id) OVER (
            PARTITION BY r.specimen_id, r.name_run ORDER BY r.outranked DESC, r.recorded_at, r.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS known_seq
@@ -122,7 +124,7 @@ known_run AS (
 ),
 known AS (
   SELECT k.*,
-         first_value(k.determiner_id) OVER (
+         first_value(k.person_id) OVER (
            PARTITION BY k.specimen_id, k.name_run, k.known_seq ORDER BY k.outranked DESC, k.recorded_at, k.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS last_known_id
@@ -133,8 +135,8 @@ marked AS (
          CASE WHEN lag(e.entity_id) OVER w IS NOT NULL
                 AND lag(e.animal_id) OVER w IS NOT DISTINCT FROM e.animal_id
                 AND lag(e.qualifier) OVER w IS NOT DISTINCT FROM e.qualifier
-                AND (lag(e.last_known_id) OVER w IS NULL OR e.determiner_id IS NULL
-                     OR lag(e.last_known_id) OVER w = e.determiner_id)
+                AND (lag(e.last_known_id) OVER w IS NULL OR e.person_id IS NULL
+                     OR lag(e.last_known_id) OVER w = e.person_id)
               THEN 0 ELSE 1 END AS starts_stretch
   FROM known e
   WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.outranked DESC, e.recorded_at, e.entity_id)

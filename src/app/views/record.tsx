@@ -1574,7 +1574,10 @@ export function Determinations({ m, events, admin = false }: { m: Messages; even
       </>
     );
   }
-  const recordIsNewest = events[0]!.of_record;
+  // Newest by when it was recorded, not by the list's order: the list puts the old Beeline's outranked names last, so its
+  // first row can be older than another that was recorded after it.
+  const newest = events.reduce((a, b) => (b.recorded_at > a.recorded_at || (+b.recorded_at === +a.recorded_at && b.entity_id > a.entity_id) ? b : a));
+  const recordIsNewest = newest.of_record;
   return (
     <>
       <h2>{d.heading}</h2>
