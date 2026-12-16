@@ -10,7 +10,7 @@ import { mayEnterTrapSamples } from "../trap-sample.js";
 import type { Messages } from "./messages/index.js";
 import { withPromotionLock } from "./promotion-lock.js";
 import type { Actor, CorrectionDeps } from "./sample-corrections.js";
-import { onSample } from "./sample-queue.js";
+import { onSample, queueOwnerName } from "./sample-queue.js";
 
 /**
  * Additional specimens from the sample page and the API (beeline-3vs.10): who
@@ -44,6 +44,8 @@ export type AdditionalAnswer =
       request_id: number | null;
       /** How many labels the next print run would print for this sample. */
       pending: number;
+      /** Whose print queue the labels are in, when one has them (their own run prints them); null: the regular run. */
+      queue: string | null;
     }
   | AdditionalRefusal;
 
@@ -154,7 +156,7 @@ export async function askForAdditionalSpecimens(
           return invalid(result.refusal);
       }
     }
-    return { ok: true, outcome: "saved", sample_id: sampleId, request_id: result.requestId, pending: await pendingNow(deps.db, sampleId) };
+    return { ok: true, outcome: "saved", sample_id: sampleId, request_id: result.requestId, pending: await pendingNow(deps.db, sampleId), queue: await queueOwnerName(deps.db, sampleId) };
   });
 }
 
@@ -175,7 +177,7 @@ export async function withdrawAdditionalRequest(deps: CorrectionDeps, actor: Act
       if (result.refusal === "closed") return refused("request_closed");
       return refused("not_found");
     }
-    return { ok: true, outcome: "removed", sample_id: sampleId, request_id: null, pending: await pendingNow(deps.db, sampleId) };
+    return { ok: true, outcome: "removed", sample_id: sampleId, request_id: null, pending: await pendingNow(deps.db, sampleId), queue: await queueOwnerName(deps.db, sampleId) };
   });
 }
 

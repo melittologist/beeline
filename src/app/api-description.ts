@@ -278,10 +278,10 @@ const ENDPOINTS: Endpoint[] = [
     method: "POST",
     route: "/samples/:id/specimen-count",
     summary:
-      "Set how many specimens a trap sample holds, printed or not. Raising it makes the next print run number the extra bees; lowering it below the highest field-numbered specimen is refused, as is a sample whose count still follows its iNaturalist observation (change it there). `pending` is how many labels the next run would print. 0 can mean the sample is not released (a settled season's sample prints only once released), is released and waiting for the nightly update to work out its county and state (`awaiting_place` is then true), or is held back by a flag. `released` is true when this request wrote a release. A count that changes also releases the sample for printing, in any season (an active season's sample prints without one, but may settle before a run takes it); a count equal to the one it has does not, so to release without changing the count use `release-labels`.",
+      "Set how many specimens a trap sample holds, printed or not. Raising it makes the next print run number the extra bees; lowering it below the highest field-numbered specimen is refused, as is a sample whose count still follows its iNaturalist observation (change it there). `pending` is how many labels the next run that takes the sample would print, and `queue` is the name of the person whose print queue holds them, who prints them in their own run (null: the regular run prints them). 0 can mean the sample is not released (a settled season's sample prints only once released), is released and waiting for the nightly update to work out its county and state (`awaiting_place` is then true), or is held back by a flag. `released` is true when this request wrote a release. A count that changes also releases the sample for printing, in any season (an active season's sample prints without one, but may settle before a run takes it); a count equal to the one it has does not, so to release without changing the count use `release-labels`.",
     needs: "staff key",
     body: { count: "whole number, 0 or more, as text or number", note: "string", reference: REFERENCE },
-    answers: "{ sample_id, outcome, specimen_count, pending, released, awaiting_place }",
+    answers: "{ sample_id, outcome, specimen_count, pending, queue, released, awaiting_place }",
   },
   {
     method: "POST",
@@ -290,16 +290,16 @@ const ENDPOINTS: Endpoint[] = [
       "Say that a sample from a settled season may print its labels, or with `withdraw` take that back. A settled season's sample prints only once released; one from an active season prints without, and may still be released ahead of 1 March so that it keeps printing once its season settles. Releasing one whose count still follows its iNaturalist observation is refused (`count_follows_observation`). A changed specimen count releases it as well (see `specimen-count`), as does a staff entry. A release is a row of its own, kept with who and when. Releasing one already released, and withdrawing one that is not, change nothing and answer `unchanged`. A released sample from a settled season whose county and state follow its coordinates is not pending until the nightly update has worked them out; one that does not follow its coordinates, and one from an active season, is pending at once. A withdrawal is refused (`labels_in_run`) while the sample's labels are in a print run that has not printed: cancel the run first, or let it print. A write that lost a conflict answers `busy` and did nothing. `pending` is how many labels the next run would print (0 while the sample waits to be placed, is not released, or is held back by a flag). `released` is true when this request wrote a release, and `awaiting_place` is true when the sample is released and waits for the nightly update to work out its county and state.",
     needs: "staff key",
     body: { note: "string, the reason", withdraw: "true to take a release away", reference: REFERENCE },
-    answers: "{ sample_id, outcome, pending, released, awaiting_place }",
+    answers: "{ sample_id, outcome, pending, queue, released, awaiting_place }",
   },
   {
     method: "POST",
     route: "/samples/:id/additional-specimens",
     summary:
-      "Ask for labels for additional specimens of a trap sample: bees found after it was counted. The next print run prints a label for each, numbered after the sample's last specimen, whatever its season, once nothing blocks printing; the declared `specimen_count` is not changed. `seen` is the sample's `specimen_total` as last read, and a request is refused (`count_changed`) when it is no longer that, which also stops the same request being sent twice. A sample has one open request at a time (`already_asked`), and takes none while any of its new labels, declared or requested, are in a run that has not printed (`printing`); send `replaces` with that request's id, and no `seen`, to change how many it asks for, which takes it back and asks again. Refused (422) for a sample that is not a trap sample, that declares no specimens, or whose declared specimens are not all numbered yet: change its specimen count instead. The request's places are the ones after `seen`, whatever the specimen count does afterwards: if the count rises over them before a run takes them, they still print as the request's, and nothing is numbered past the last of them. A sample with specimens numbered past its count, other than by a request, is refused too (422): correct its count first. Open to staff and anyone who may enter trap samples. `pending` is how many labels the next run would print for the sample.",
+      "Ask for labels for additional specimens of a trap sample: bees found after it was counted. The next print run that takes the sample (the regular run, or the run of the person whose print queue holds it: `queue` names them, null for the regular run) prints a label for each, numbered after the sample's last specimen, whatever its season, once nothing blocks printing; the declared `specimen_count` is not changed. `seen` is the sample's `specimen_total` as last read, and a request is refused (`count_changed`) when it is no longer that, which also stops the same request being sent twice. A sample has one open request at a time (`already_asked`), and takes none while any of its new labels, declared or requested, are in a run that has not printed (`printing`); send `replaces` with that request's id, and no `seen`, to change how many it asks for, which takes it back and asks again. Refused (422) for a sample that is not a trap sample, that declares no specimens, or whose declared specimens are not all numbered yet: change its specimen count instead. The request's places are the ones after `seen`, whatever the specimen count does afterwards: if the count rises over them before a run takes them, they still print as the request's, and nothing is numbered past the last of them. A sample with specimens numbered past its count, other than by a request, is refused too (422): correct its count first. Open to staff and anyone who may enter trap samples. `pending` is how many labels the next run would print for the sample.",
     needs: "edit key",
     body: { quantity: "whole number, 1 or more", seen: "the sample's specimen_total, as a number", note: "string", replaces: "the id of the open request to change", reference: REFERENCE },
-    answers: "{ sample_id, outcome, request_id, pending }",
+    answers: "{ sample_id, outcome, request_id, pending, queue }",
   },
   {
     method: "POST",
@@ -308,7 +308,7 @@ const ENDPOINTS: Endpoint[] = [
       "Take back an open request for additional specimens. Refused (`in_print_run`) once a print run that has not printed holds its labels: cancel the run, which puts the request back. A request already printed, taken back, or whose places were all numbered already answers `closed`.",
     needs: "edit key",
     body: { reference: REFERENCE },
-    answers: "{ sample_id, request_id, outcome, pending }",
+    answers: "{ sample_id, request_id, outcome, pending, queue }",
   },
   {
     method: "POST",

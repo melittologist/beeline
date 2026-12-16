@@ -363,18 +363,68 @@ describe("the queue lists its samples, and why one cannot print", () => {
   });
 });
 
-describe("a queued sample with nothing left to print is in no queue", () => {
-  it("drops a sample whose count was lowered to nothing, or whose season settled with no release, and the 'empty' state with it", async () => {
-    const lowered = await sample(1, 2, ash);
-    const settles = await sample(2, 2, ash);
-    await queueTo(cora, [lowered, settles], 1);
-    expect(await ids(`SELECT sample_id FROM sample_queue_person`)).toEqual([lowered, settles]);
-    await conn.run(`UPDATE sample SET specimen_count = 0 WHERE entity_id = ${lowered}`);
-    await conn.run(`UPDATE sample SET date_start = DATE '${SETTLED_SEASON}-07-14', date_end = DATE '${SETTLED_SEASON}-07-14' WHERE entity_id = ${settles}`);
-    expect(await ids(`SELECT sample_id FROM sample_queue_person`)).toEqual([]);
+describe("a queued sample with nothing left to print is out of the queue until labels wait again", () => {
+  const inQueue = (id: number) => ids(`SELECT sample_id FROM sample_queue_person WHERE sample_id = ${id} AND person_id = ${cora}`);
+  const inRegular = (id: number) => ids(`SELECT sample_id FROM print_scope_sample WHERE sample_id = ${id}`);
+  /** The two scopes never take the same sample, whatever state it is in. */
+  const disjoint = async () => expect(await count(`SELECT count(*) FROM print_scope_sample p JOIN sample_queue_person q ON q.sample_id = p.sample_id`)).toBe(0);
+  const settle = (id: number) =>
+    conn.run(`UPDATE sample SET date_start = DATE '${SETTLED_SEASON}-07-14', date_end = DATE '${SETTLED_SEASON}-07-14' WHERE entity_id = ${id}`);
+
+  it("count lowered to nothing: out of the queue and not in the regular run; raised again: back in the same person's queue, not the regular run", async () => {
+    const one = await sample(1, 2, ash);
+    await queueTo(cora, [one], 1);
+    expect(await inQueue(one)).toEqual([one]);
+    await conn.run(`UPDATE sample SET specimen_count = 0 WHERE entity_id = ${one}`);
+    expect(await inQueue(one)).toEqual([]);
+    expect(await inRegular(one)).toEqual([]);
     expect(await count(`SELECT count(*) FROM print_queue_sample`)).toBe(0);
-    expect(await count(`SELECT count(*) FROM print_scope_sample`)).toBe(0);
     expect(await readQueuedSamples(createKysely(instance))).toEqual([]);
+    await disjoint();
+    await conn.run(`UPDATE sample SET specimen_count = 3 WHERE entity_id = ${one}`);
+    expect(await inQueue(one)).toEqual([one]);
+    expect(await inRegular(one)).toEqual([]);
+    expect(await rows(conn, `SELECT labels, status FROM print_queue_sample`)).toEqual([[3, "waiting"]]);
+    await disjoint();
+    // The regular run takes nothing for it; the person's own run takes all three.
+    expect(await prepareRun(conn, { atlasId: null, personId: ash, now: at(2) })).toBeNull();
+    expect(await prepareRun(conn, { atlasId: null, queuePersonId: cora, personId: cora, now: at(3) })).toMatchObject({ labels: 3, samples: 1 });
+  });
+
+  it("season settles unreleased: out of the queue; released: back in the same person's queue", async () => {
+    const one = await sample(1, 2, ash);
+    await queueTo(cora, [one], 1);
+    await settle(one);
+    expect(await inQueue(one)).toEqual([]);
+    expect(await inRegular(one)).toEqual([]);
+    expect(await count(`SELECT count(*) FROM print_queue_sample`)).toBe(0);
+    await disjoint();
+    expect(await prepareRun(conn, { atlasId: null, personId: ash, now: at(2) })).toBeNull();
+    await conn.run(`INSERT INTO sample_print_release_event (sample_id, action, person_id) VALUES (${one}, 'release', ${cora})`);
+    expect(await inQueue(one)).toEqual([one]);
+    expect(await inRegular(one)).toEqual([]);
+    await disjoint();
+    expect(await prepareRun(conn, { atlasId: null, personId: ash, now: at(3) })).toBeNull();
+    expect(await prepareRun(conn, { atlasId: null, queuePersonId: cora, personId: cora, now: at(4) })).toMatchObject({ labels: 2, samples: 1 });
+  });
+
+  it("an additional-specimen request on a sample with nothing else waiting puts it back in the person's queue", async () => {
+    const one = await sample(1, 2, ash, { kind: "'trap'" });
+    const first = (await prepareRun(conn, { atlasId: null, personId: ash, now: at(0) }))!;
+    await approveRun(conn, first.printRunId, by(ash, at(0)));
+    await markPrinted(conn, first.printRunId, by(ash, at(1)));
+    // Nothing waits now, so queueing is refused; queue it by writing the event, as it was queued while labels waited.
+    await conn.run(`UPDATE sample SET specimen_count = 3 WHERE entity_id = ${one}`);
+    await queueTo(cora, [one], 2);
+    await conn.run(`UPDATE sample SET specimen_count = 2 WHERE entity_id = ${one}`);
+    expect(await inQueue(one)).toEqual([]);
+    expect(await inRegular(one)).toEqual([]);
+    await disjoint();
+    await conn.run(`INSERT INTO additional_specimen_request (sample_id, quantity, count_seen, requested_by) VALUES (${one}, 2, 2, ${ash})`);
+    expect(await inQueue(one)).toEqual([one]);
+    expect(await inRegular(one)).toEqual([]);
+    await disjoint();
+    expect(await prepareRun(conn, { atlasId: null, queuePersonId: cora, personId: cora, now: at(4) })).toMatchObject({ labels: 2, additional: 2 });
   });
 });
 

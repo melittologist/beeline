@@ -1,3 +1,5 @@
+import { sql, type Kysely } from "kysely";
+import type { Database } from "../model.js";
 /**
  * One save at a time for a sample, from reading it to recording the change
  * (beeline-p8y1). A save writes the corrections file, the live sample and the
@@ -26,4 +28,16 @@ export function onSample<T>(sampleId: number, work: () => Promise<T>): Promise<T
       if (queues.get(sampleId) === run) queues.delete(sampleId);
     });
   return run;
+}
+
+/**
+ * The name of the person whose print queue holds a sample's labels, or null when they are in the regular run
+ * (sample_queue_person). The corrections that change what a sample has waiting answer with it, so the caller
+ * can say whose run will print them (beeline-h35m).
+ */
+export async function queueOwnerName(db: Kysely<Database>, sampleId: number): Promise<string | null> {
+  const found = await sql<{ name: string }>`
+    SELECT p.display_name AS name FROM sample_queue_person q JOIN person p ON p.entity_id = q.person_id
+    WHERE q.sample_id = ${sampleId}`.execute(db);
+  return found.rows[0]?.name ?? null;
 }

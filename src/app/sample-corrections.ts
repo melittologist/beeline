@@ -28,7 +28,7 @@ import { applySampleEdit, loadEditableSample, planSampleEdit, type EditableField
 import { mayChangeCollectors, setStaffCollectors, type CollectorLine } from "./sample-collectors.js";
 import { heldByUnprintedRun, setStaffPlace, type PlaceChange, type PlaceField } from "./sample-place.js";
 import { setSampleMethod, type MethodInput, type MethodResult } from "./sample-method.js";
-import { onSample } from "./sample-queue.js";
+import { onSample, queueOwnerName } from "./sample-queue.js";
 
 /**
  * The corrections a person may make to a sample, each as one function that
@@ -1027,6 +1027,8 @@ export type SpecimenCountResult =
       specimen_count: number;
       /** How many labels the next print run would print for this sample. 0 can mean the sample is not released (a settled season's sample prints only once released), is released and waiting for the nightly to place it (`awaiting_place`), or is held back by a flag. */
       pending: number;
+      /** Whose print queue the sample's labels are in, when one has them: that person's own run prints the `pending` labels, not the regular run. Null: the regular run. */
+      queue: string | null;
       /** A release was written by this request (the count changed on a sample with no standing release). */
       released: boolean;
       /** The sample is released and waits for the nightly update to work out its county and state before it prints. */
@@ -1113,6 +1115,7 @@ export function setSpecimenCount(deps: CorrectionDeps, actor: Actor, sampleId: n
         outcome,
         specimen_count: count,
         pending: await pendingNow(deps.db, sampleId),
+        queue: await queueOwnerName(deps.db, sampleId),
         released,
         awaiting_place: await awaitingPlace(deps.db, sampleId),
       });
@@ -1159,6 +1162,8 @@ export type ReleaseLabelsResult =
       outcome: "saved" | "removed" | "unchanged";
       /** How many labels the next print run would print for this sample; 0 while it waits to be placed (`awaiting_place`), is not released, or is held back by a flag. */
       pending: number;
+      /** Whose print queue the sample's labels are in, when one has them: that person's own run prints the `pending` labels, not the regular run. Null: the regular run. */
+      queue: string | null;
       /** A release was written by this request. */
       released: boolean;
       /** The sample is released and waits for the nightly update to work out its county and state before it prints. */
@@ -1225,6 +1230,7 @@ export function releaseLabels(deps: CorrectionDeps, actor: Actor, sampleId: numb
       ok: true,
       outcome,
       pending: await pendingNow(deps.db, sampleId),
+        queue: await queueOwnerName(deps.db, sampleId),
       released: outcome === "saved",
       awaiting_place: await awaitingPlace(deps.db, sampleId),
     });

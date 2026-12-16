@@ -20,8 +20,10 @@
 -- as a canceled run makes a request open again in additional_specimen_request_state
 -- (schema/117). A reprint in a later run does not answer it: the sample's own
 -- labels are still waiting. A sample with nothing waiting (its count lowered, or
--- its season settled without a release) is in no queue, so labels that arrive
--- months later go to the regular run, not to a queue nobody prints.
+-- its season settled without a release) is out of the queue for as long as
+-- nothing waits, and the regular run takes nothing for it; when labels wait
+-- again it is back in the same person's queue, until a run makes its labels or
+-- someone puts it back. Nothing is written when it leaves or returns.
 -- The anti-join is a LEFT JOIN tested on a column it does not equate
 -- (print_run_id), as DuckDB replaces a joined key with the other side's.
 CREATE VIEW sample_queue_person AS
@@ -41,7 +43,7 @@ LEFT JOIN (
 ) answered ON answered.sample_id = l.sample_id AND answered.print_run_id > l.entity_id
 JOIN sample_labels_waiting w ON w.sample_id = l.sample_id
 WHERE l.recency = 1 AND l.person_id IS NOT NULL AND answered.print_run_id IS NULL;
-COMMENT ON VIEW sample_queue_person IS 'The samples whose labels are in a person''s print queue (person_id): the sample''s latest print_queue_event names that person, no uncanceled print run has made the sample''s first labels since (a run that did has answered the request, and a canceled run returns the sample here with nothing written), and it has labels waiting (sample_labels_waiting; with none it is in the regular run, with nothing written). A sample with no event, or whose latest event puts it back in the program''s run, is not here. Includes samples whose labels cannot print yet (a flag, waiting for its place, an elevation being read again); print_queue_sample says which.';
+COMMENT ON VIEW sample_queue_person IS 'The samples whose labels are in a person''s print queue (person_id): the sample''s latest print_queue_event names that person, no uncanceled print run has made the sample''s first labels since (a run that did has answered the request, and a canceled run returns the sample here with nothing written), and it has labels waiting (sample_labels_waiting). A sample with nothing waiting is out of the queue for as long as nothing waits, so the regular run takes nothing for it either; when labels wait again (a raised count, a release, an additional-specimens request) it is back in the same person''s queue, until a run makes its labels or someone puts it back. Nothing is written when it leaves or returns. A sample with no event, or whose latest event puts it back in the program''s run, is not here. Includes samples whose labels cannot print yet (a flag, waiting for its place, an elevation being read again); print_queue_sample says which.';
 
 -- What a run with no atlas covers: every pending sample whose atlas does not
 -- print its own labels (no atlas_printing row, schema/010), and every pending

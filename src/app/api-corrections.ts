@@ -642,7 +642,7 @@ export function registerCorrectionRoutes(api: Hono<ApiEnv>, corrections: { deps:
     { count: "text_or_number", note: "string" },
     ["count"],
     setSpecimenCount,
-    (r) => ({ outcome: r.outcome, specimen_count: r.specimen_count, pending: r.pending, released: r.released, awaiting_place: r.awaiting_place }),
+    (r) => ({ outcome: r.outcome, specimen_count: r.specimen_count, pending: r.pending, queue: r.queue, released: r.released, awaiting_place: r.awaiting_place }),
   );
 
   // Staff release a settled season's sample for printing, or withdraw the release (beeline-3vs.7).
@@ -652,7 +652,7 @@ export function registerCorrectionRoutes(api: Hono<ApiEnv>, corrections: { deps:
     { note: "string", withdraw: "boolean" },
     [],
     releaseLabels,
-    (r) => ({ outcome: r.outcome, pending: r.pending, released: r.released, awaiting_place: r.awaiting_place }),
+    (r) => ({ outcome: r.outcome, pending: r.pending, queue: r.queue, released: r.released, awaiting_place: r.awaiting_place }),
   );
 
   // Labels for additional specimens of a trap sample (beeline-3vs.10): ask, or with `replaces` change an open request.
@@ -674,7 +674,7 @@ export function registerCorrectionRoutes(api: Hono<ApiEnv>, corrections: { deps:
     { quantity: "text_or_number", seen: "text_or_number", note: "string", replaces: "text_or_number" },
     ["quantity"],
     askForAdditionalSpecimens,
-    (r) => ({ outcome: r.outcome, request_id: r.request_id, pending: r.pending }),
+    (r) => ({ outcome: r.outcome, request_id: r.request_id, pending: r.pending, queue: r.queue }),
   );
 
   // Taking back an open request for additional specimens, by the request's own id (from the sample's
@@ -704,7 +704,7 @@ export function registerCorrectionRoutes(api: Hono<ApiEnv>, corrections: { deps:
     const result = await withdrawAdditionalRequest(deps, actorOf(c), Number(raw));
     if (!result.ok) return refusalResponse(c, result);
     c.set("outcome", result.outcome);
-    return done(c, result.sample_id, { request_id: Number(raw), outcome: result.outcome, pending: result.pending });
+    return done(c, result.sample_id, { request_id: Number(raw), outcome: result.outcome, pending: result.pending, queue: result.queue });
   });
 
   endpoint(

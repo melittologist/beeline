@@ -1399,7 +1399,7 @@ describe("a trap sample's specimen count", () => {
     const path = `/samples/${trap}/specimen-count`;
     const saved = await w.send(w.keys.sam, path, { count: 5, note: "recount", reference: "ticket 2" });
     expect(saved.status).toBe(200);
-    expect(await json(saved)).toEqual({ sample_id: trap, outcome: "saved", specimen_count: 5, pending: 5, released: true, awaiting_place: false });
+    expect(await json(saved)).toEqual({ sample_id: trap, outcome: "saved", specimen_count: 5, pending: 5, queue: null, released: true, awaiting_place: false });
     expect(await count()).toBe(5);
     expect(await json(await w.send(w.keys.sam, path, { count: "5" }))).toMatchObject({ outcome: "unchanged", specimen_count: 5, released: false });
     expect((await w.send(w.keys.sam, path, { count: "x" })).status).toBe(422);
@@ -1427,7 +1427,7 @@ describe("releasing a settled season's sample for printing", () => {
     const path = `/samples/${settled}/release-labels`;
     const saved = await w.send(w.keys.sam, path, { note: "bottle is unlabelled", reference: "ticket 3" });
     expect(saved.status).toBe(200);
-    expect(await json(saved)).toEqual({ sample_id: settled, outcome: "saved", pending: 3, released: true, awaiting_place: false });
+    expect(await json(saved)).toEqual({ sample_id: settled, outcome: "saved", pending: 3, queue: null, released: true, awaiting_place: false });
     expect(await releases()).toEqual([["bottle is unlabelled"]]);
     expect(await json(await w.send(w.keys.sam, path, {}))).toMatchObject({ outcome: "unchanged", released: false });
     // Once its labels are frozen into a run that has not printed, a withdrawal is refused and changes nothing.
@@ -1436,7 +1436,7 @@ describe("releasing a settled season's sample for printing", () => {
     expect([inRun.status, (await json(inRun)).error]).toEqual([409, "labels_in_run"]);
     expect(await releases()).toEqual([["bottle is unlabelled"]]);
     await cancelRun(w.conn, Number(((await rows(w.conn, `SELECT max(entity_id) FROM print_run`)) as [[number]])[0][0]), { personId: w.people.sam });
-    expect(await json(await w.send(w.keys.sam, path, { withdraw: true }))).toEqual({ sample_id: settled, outcome: "removed", pending: 0, released: false, awaiting_place: false });
+    expect(await json(await w.send(w.keys.sam, path, { withdraw: true }))).toEqual({ sample_id: settled, outcome: "removed", pending: 0, queue: null, released: false, awaiting_place: false });
     expect(await releases()).toEqual([]);
     // Withdrawing a sample with no release says so, even while its labels are in a run.
     await w.conn.run(`UPDATE sample SET specimen_count = 1 WHERE entity_id = ${settled}`);
