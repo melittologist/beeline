@@ -13,7 +13,7 @@ const sqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
  */
 export const DETERMINER_ALIASES_PATH = fileURLToPath(new URL("../ingest/determiner-aliases.csv", import.meta.url));
 
-/** Brings `determiner_alias` level with the CSV, resolving each person by exactly one display name. Returns how many rows changed. */
+/** Brings `determiner_alias` level with the CSV, resolving each person by exactly one display name. Returns how many rows the table held before. */
 export async function loadDeterminerAliases(conn: DuckDBConnection, path: string = DETERMINER_ALIASES_PATH): Promise<number> {
   // One row for each name once case and surrounding space are ignored; a name given two people resolves to nobody.
   const source = `

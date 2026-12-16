@@ -2369,7 +2369,7 @@ export async function nameDeterminations(db: Kysely<Database>, specimenIds: read
     SELECT d.specimen_id, d.counts_as_expert, an.rank, an.scientific_name, d.qualifier,
            coalesce(p.display_name, d.determiner_name) AS determiner, d.determined_on, d.determined_on_precision
     FROM (
-      SELECT x.*, row_number() OVER (PARTITION BY x.specimen_id, x.counts_as_expert ORDER BY x.recorded_at DESC, x.entity_id DESC) AS rn
+      SELECT x.*, row_number() OVER (PARTITION BY x.specimen_id, x.counts_as_expert ORDER BY x.outranked ASC, x.recorded_at DESC, x.entity_id DESC) AS rn
       FROM determination_judged x WHERE x.specimen_id IN (${sql.join(specimenIds)})
     ) d
     JOIN animal an ON an.entity_id = d.animal_id
@@ -2426,13 +2426,13 @@ export function genusAgreement(): RawBuilder<unknown> {
     newest AS (
       SELECT x.specimen_id, min(x.recorded_at) AS first_at,
              arg_max(struct_pack(recorded_at := x.recorded_at, animal_id := x.animal_id, determiner_id := x.determiner_id),
-                     struct_pack(r := x.recorded_at, i := x.entity_id)) AS expert
+                     struct_pack(o := NOT x.outranked, r := x.recorded_at, i := x.entity_id)) AS expert
       FROM determination_judged x
       WHERE x.counts_as_expert AND x.entity_id NOT IN (SELECT i.determination_id FROM ecdysis_identification i WHERE i.nomenclatural_adjustment)
       GROUP BY x.specimen_id
     ),
     volunteer AS (
-      SELECT v.specimen_id, arg_max(struct_pack(animal_id := v.animal_id), struct_pack(r := v.recorded_at, i := v.entity_id)) AS name
+      SELECT v.specimen_id, arg_max(struct_pack(animal_id := v.animal_id), struct_pack(o := NOT v.outranked, r := v.recorded_at, i := v.entity_id)) AS name
       FROM determination_judged v JOIN newest n ON n.specimen_id = v.specimen_id
       WHERE NOT v.counts_as_expert AND NOT (v.channel = 'in_app' AND v.recorded_at > n.first_at)
         AND v.entity_id NOT IN (SELECT i.determination_id FROM ecdysis_identification i WHERE i.nomenclatural_adjustment)

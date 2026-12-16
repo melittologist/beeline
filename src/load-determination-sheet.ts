@@ -318,7 +318,8 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       FROM ds_outcome o`);
 
     // Recorded before, from this file; or already what the specimen says. The second is idempotence, so it reads what
-    // the source said (source_said_expert): a sheet row by a person nobody has marked is still recognised as recorded.
+    // the source said (source_said_expert), and compares with that determiner's own newest such row for the specimen, not the
+    // record (which another row can hold): a re-sent sheet by an unmarked person is still recognised as recorded.
     await conn.run(`
       UPDATE ds_candidate c SET outcome = 'already_loaded'
       WHERE c.outcome IS NULL AND EXISTS (
@@ -328,10 +329,13 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
     await conn.run(`
       UPDATE ds_candidate c SET outcome = 'already_recorded'
       WHERE c.outcome IS NULL AND EXISTS (
-        SELECT 1 FROM determination_of_record d
-        WHERE d.specimen_id = c.specimen_id AND d.source_said_expert AND d.animal_id = c.animal_id AND d.qualifier IS NULL
-          AND (c.sex IS NULL OR d.sex IS NOT DISTINCT FROM c.sex)
-          AND (d.determiner_id IS NOT DISTINCT FROM c.determiner_id))`);
+        SELECT 1 FROM determination_by_source d
+        WHERE d.entity_id = (
+                SELECT x.entity_id FROM determination_by_source x
+                WHERE x.specimen_id = c.specimen_id AND x.source_said_expert AND x.determiner_id IS NOT DISTINCT FROM c.determiner_id
+                ORDER BY x.recorded_at DESC, x.entity_id DESC LIMIT 1)
+          AND d.animal_id = c.animal_id AND d.qualifier IS NULL
+          AND (c.sex IS NULL OR d.sex IS NOT DISTINCT FROM c.sex))`);
     await conn.run(`UPDATE ds_candidate SET outcome = 'recorded' WHERE outcome IS NULL`);
 
     const supersededExpert = (

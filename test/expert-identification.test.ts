@@ -4,7 +4,7 @@ import { beesByYear, classify, identificationBatches, taxaFound } from "../src/a
 import { createApp } from "../src/app/server.js";
 import type { InatClient } from "../src/app/auth.js";
 import { en } from "../src/app/messages/en.js";
-import { createMemoryDb, insertCleanSample, rows, scratchPaths, SETTLED_SEASON, CURRENT_SEASON, markStoredExperts } from "./helpers.js";
+import { createMemoryDb, insertCleanSample, rows, scratchPaths, SETTLED_SEASON, CURRENT_SEASON, markEveryName } from "./helpers.js";
 
 /**
  * What experts said each specimen is, as the front page tells it
@@ -66,7 +66,8 @@ async function fixture() {
                ${extra.on === undefined ? "NULL" : `DATE '${extra.on}'`}, ${extra.precision === undefined ? "NULL" : `'${extra.precision}'`},
                TIMESTAMPTZ '${recorded}') RETURNING entity_id`,
     );
-    await markStoredExperts(conn);
+    // An expert determination by a person counts once staff have marked that person.
+    if (extra.by !== undefined) await markEveryName(conn, extra.by);
     if (channel === "ecdysis_import") {
       await conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, entered_at)
                       VALUES ('r${++record}', ${id}, ${extra.enteredAt === undefined ? "NULL" : `TIMESTAMP '${extra.enteredAt}'`})`);

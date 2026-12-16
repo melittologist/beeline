@@ -54,10 +54,13 @@
 -- stretches are dated, against 45,120 if a later repeat dated the old
 -- Beeline's names; an expert confirming such a name, being a different known
 -- person, still starts a stretch of its own and is dated.
+-- The order of a specimen's determinations, oldest to newest, is determination_judged's: its rows outranked first (the old
+-- Beeline's volunteer-field name where the specimen also has an expert-field one), then recorded_at, then entity_id, so the
+-- latest stretch is the determination of record's (schema/110) wherever that determination counts.
 CREATE VIEW expert_identification AS
 WITH evidence AS (
   SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier,
-         d.determiner_id, d.determiner_name, d.recorded_at,
+         d.determiner_id, d.determiner_name, d.recorded_at, d.outranked,
          coalesce(ei.nomenclatural_adjustment, false) AS is_adjustment,
          CASE
            WHEN d.determined_on IS NOT NULL AND d.determined_on_precision IS NULL
@@ -92,12 +95,12 @@ name_marked AS (
                 AND lag(e.qualifier) OVER w IS NOT DISTINCT FROM e.qualifier
               THEN 0 ELSE 1 END AS new_name
   FROM evidence e
-  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.recorded_at, e.entity_id)
+  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.outranked DESC, e.recorded_at, e.entity_id)
 ),
 name_runs AS (
   SELECT n.*,
          sum(n.new_name) OVER (
-           PARTITION BY n.specimen_id ORDER BY n.recorded_at, n.entity_id
+           PARTITION BY n.specimen_id ORDER BY n.outranked DESC, n.recorded_at, n.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS name_run
   FROM name_marked n
@@ -112,7 +115,7 @@ name_runs AS (
 known_run AS (
   SELECT r.*,
          count(r.determiner_id) OVER (
-           PARTITION BY r.specimen_id, r.name_run ORDER BY r.recorded_at, r.entity_id
+           PARTITION BY r.specimen_id, r.name_run ORDER BY r.outranked DESC, r.recorded_at, r.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS known_seq
   FROM name_runs r
@@ -120,7 +123,7 @@ known_run AS (
 known AS (
   SELECT k.*,
          first_value(k.determiner_id) OVER (
-           PARTITION BY k.specimen_id, k.name_run, k.known_seq ORDER BY k.recorded_at, k.entity_id
+           PARTITION BY k.specimen_id, k.name_run, k.known_seq ORDER BY k.outranked DESC, k.recorded_at, k.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS last_known_id
   FROM known_run k
@@ -134,12 +137,12 @@ marked AS (
                      OR lag(e.last_known_id) OVER w = e.determiner_id)
               THEN 0 ELSE 1 END AS starts_stretch
   FROM known e
-  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.recorded_at, e.entity_id)
+  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.outranked DESC, e.recorded_at, e.entity_id)
 ),
 numbered AS (
   SELECT m.*,
          sum(m.starts_stretch) OVER (
-           PARTITION BY m.specimen_id ORDER BY m.recorded_at, m.entity_id
+           PARTITION BY m.specimen_id ORDER BY m.outranked DESC, m.recorded_at, m.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS stretch
   FROM marked m
@@ -153,7 +156,7 @@ credited AS (
          first_value(n.entity_id) OVER (
            PARTITION BY n.specimen_id, n.stretch
            ORDER BY CASE WHEN n.determiner_id IS NULL AND n.determiner_name IS NULL THEN 1 ELSE 0 END,
-                    n.recorded_at, n.entity_id
+                    n.outranked DESC, n.recorded_at, n.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
          ) AS credited_entity_id,
          -- Whether the stretch's earliest evidence is only a bound. An

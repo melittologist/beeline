@@ -8,7 +8,7 @@ import { determinationPlan, recordDeterminations } from "../src/app/upload-deter
 import { planUpload } from "../src/app/upload-plan.js";
 import { decideExpert, expertsAmong, expertStanding } from "../src/expert-determiners.js";
 import { migrate, MIGRATIONS_DIR } from "../src/migrate.js";
-import { CURRENT_SEASON, createMemoryDb, rows } from "./helpers.js";
+import { CURRENT_SEASON, createMemoryDb, insertCleanSample, rows } from "./helpers.js";
 import { UPLOAD_TODAY, edited, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 
 /**
@@ -306,5 +306,37 @@ describe("migrations 0149 to 0151: the expert marks", () => {
     expect(await rows(conn, `SELECT person_id, animal_id FROM expert_determiner`)).toEqual([[1, null]]);
     expect(await rows(conn, `SELECT count(*) FROM expert_coverage`)).toEqual([[0n]]);
     expect(await rows(conn, `SELECT count(*) FROM expert_coverage_stale`)).toEqual([[0n]]);
+  });
+
+  it("links the adjustments a store already holds, to the nearest earlier identification of the same occurrence", async () => {
+    const { conn } = await createMemoryDb();
+    await dropExpertObjects(conn);
+    const first = await copyAll(["0149-person-expert-event.sql", "0150-person-expert-event-reference.sql"]);
+    await migrate(conn, { dir: first });
+    const one = async (sql: string) => Number(((await rows(conn, sql)) as [[number]])[0][0]);
+    const collector = await one(`INSERT INTO person (display_name) VALUES ('Cleo Collector') RETURNING entity_id`);
+    const sample = await insertCleanSample(conn, { collector_id: String(collector) });
+    const specimen = await one(`INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${sample}, 1, 'OBA1') RETURNING entity_id`);
+    const bombus = await one(`INSERT INTO animal (rank, scientific_name) VALUES ('genus', 'Bombus') RETURNING entity_id`);
+    const det = (at: string, channel = "ecdysis_import") =>
+      one(`INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, recorded_at)
+           VALUES (${specimen}, ${bombus}, true, '${channel}', 'x', TIMESTAMPTZ '${at}+00') RETURNING entity_id`);
+    const ident = (id: number, occurrence: string | null, adjustment: boolean) =>
+      conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, occurrence_id, nomenclatural_adjustment) VALUES ('r${id}', ${id}, ${occurrence === null ? "NULL" : `'${occurrence}'`}, ${adjustment})`);
+    const older = await det("2026-01-01 00:00:00");
+    const nearer = await det("2026-02-01 00:00:00");
+    const elsewhere = await det("2026-02-15 00:00:00");
+    const adjustment = await det("2026-03-01 00:00:00");
+    const unnumbered = await det("2026-03-02 00:00:00");
+    await ident(older, "occ-1", false);
+    await ident(nearer, "occ-1", false);
+    await ident(elsewhere, "occ-2", false);
+    await ident(adjustment, "occ-1", true);
+    await ident(unnumbered, null, true);
+    // The column is not there yet in a store from before the migration: the helper dropped it with the objects above.
+    const dir = await mkdtemp(join(tmpdir(), "migration-0151-c-"));
+    await copyFile(join(MIGRATIONS_DIR, "0151-expert-marks-cover-nodes.sql"), join(dir, "9999-under-test.sql"));
+    await migrate(conn, { dir });
+    expect(await rows(conn, "SELECT determination_id, renames_determination_id FROM ecdysis_identification WHERE renames_determination_id IS NOT NULL")).toEqual([[adjustment, nearer]]);
   });
 });

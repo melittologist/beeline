@@ -66,7 +66,10 @@ COMMENT ON COLUMN expert_coverage.animal_id IS 'A node a mark of that person cov
 -- The names a determiner is written under, curated in ingest/determiner-aliases.csv and kept in the store by
 -- src/determiner-aliases.ts (loaded on db:build, db:reseed, every boot and in the nightly check, as the plant list is).
 -- determination_judged reads a determination with no determiner_id as the person its name belongs to through this table and
--- nothing else, so a person created or renamed later never changes whose determination it is. Five names on production
+-- nothing else, so a name never becomes a person's merely because someone with that display name appears. The file names
+-- the person by display name and each load works out person_id again (exactly one person with that display name, else
+-- NULL), so renaming a person unlinks the alias until the file is edited, and a different person who later takes the old
+-- name would receive it. Five names on production
 -- (350 expert Ecdysis determinations, 2026-12-15) were loaded before the person existed in Beeline: they are in the file
 -- so they are judged as that person (Peter, 2026-12-15). The loaders' own resolution of a name at load time is unchanged.
 CREATE TABLE determiner_alias (
@@ -79,7 +82,7 @@ COMMENT ON TABLE determiner_alias IS 'The names a determiner is written under, o
 COMMENT ON COLUMN determiner_alias.alias_key IS 'The name, trimmed and in lower case: what a determination''s determiner_name is matched against.';
 COMMENT ON COLUMN determiner_alias.alias IS 'The name as the file spells it.';
 COMMENT ON COLUMN determiner_alias.person IS 'The display name of the person it belongs to, as the file gives it.';
-COMMENT ON COLUMN determiner_alias.person_id IS 'That person (person.entity_id) when exactly one person has the display name, else NULL, and then the name judges nothing. Resolved at each load.';
+COMMENT ON COLUMN determiner_alias.person_id IS 'That person (person.entity_id) when exactly one person has the display name, else NULL, and then the name judges nothing. Resolved again at each load by display name.';
 
 -- Every determination with what its source said about expertise, and nothing judged (beeline-jwjf): determination with
 -- is_expert under the name source_said_expert, so no view has a column named is_expert. For the readers that mean "the
@@ -124,6 +127,12 @@ CREATE VIEW determination_judged AS
 SELECT s.entity_id, s.specimen_id, s.animal_id, s.qualifier, s.verbatim_identification, s.sex, s.caste, s.determiner_id,
        s.determiner_name, s.channel, s.determined_on, s.determined_on_precision, s.recorded_at, s.notes,
        s.source_said_expert,
+       -- The old Beeline's volunteer-field name, on a specimen that also has its expert-field name: the second is the name
+       -- the old Beeline knew the specimen by, whatever order the two rows were imported in (Peter). Only that, so a volunteer's
+       -- later old-Beeline name, which the nightly import still records until 31 December, is not demoted where no expert-field
+       -- row stands beside it. THE ORDER OF A SPECIMEN'S DETERMINATIONS, oldest to newest, is defined here once: outranked
+       -- first, then recorded_at, then entity_id; every reader of "the newest" orders by those three, newest first reversed.
+       (s.channel = 'legacy_import' AND NOT s.source_said_expert AND le.specimen_id IS NOT NULL) AS outranked,
        CASE WHEN s.subject_person_id IS NULL THEN s.subject_source_said
             ELSE u.person_id IS NOT NULL OR c.person_id IS NOT NULL END AS counts_as_expert
 FROM (
@@ -144,6 +153,7 @@ FROM (
   ) r ON r.determination_id = d.entity_id
   LEFT JOIN determiner_alias nd ON d.determiner_id IS NULL AND nd.alias_key = lower(trim(d.determiner_name))
 ) s
+LEFT JOIN (SELECT DISTINCT specimen_id FROM determination_by_source WHERE channel = 'legacy_import' AND source_said_expert) le ON le.specimen_id = s.specimen_id
 LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = s.subject_person_id
 LEFT JOIN expert_coverage c ON c.person_id = s.subject_person_id AND c.animal_id = s.subject_animal_id;
 COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name in the alias table, determiner_alias) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did. source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
@@ -162,4 +172,5 @@ COMMENT ON COLUMN determination_judged.determined_on_precision IS 'As determinat
 COMMENT ON COLUMN determination_judged.recorded_at IS 'As determination.recorded_at.';
 COMMENT ON COLUMN determination_judged.notes IS 'As determination.notes.';
 COMMENT ON COLUMN determination_judged.source_said_expert IS 'determination.is_expert as stored: whether the source or channel called the determination an expert''s (an Ecdysis identification, an expert''s sheet, the old Beeline''s expert field, a staff upload by a determiner staff had marked at the time). Not a statement of competence.';
+COMMENT ON COLUMN determination_judged.outranked IS 'True for the old Beeline''s volunteer-field name (channel legacy_import, not said to be expert) on a specimen that also has an old-Beeline expert-field name. Part of the one order of a specimen''s determinations: outranked rows come first, then recorded_at, then entity_id, oldest to newest; the determination of record, expert_identification, the listings'' expert name and the genus comparison all order by it.';
 COMMENT ON COLUMN determination_judged.counts_as_expert IS 'Whether the determination counts as an expert''s: its determiner is marked as competent in the name it gives; where the determiner is unknown, what the source said; a nomenclatural adjustment counts when the identification it renames did.';

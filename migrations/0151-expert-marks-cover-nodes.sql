@@ -11,17 +11,22 @@ ALTER TABLE person_expert_event ADD COLUMN animal_id INTEGER;
 -- from an identification of the same occurrence that is not an adjustment; no link where an occurrence id is missing.
 ALTER TABLE ecdysis_identification ADD COLUMN renames_determination_id INTEGER;
 COMMENT ON COLUMN ecdysis_identification.renames_determination_id IS 'For a nomenclatural adjustment with an occurrence_id: the determination whose name Symbiota renamed, the nearest earlier determination of the same specimen that came from an identification of the same occurrence and is not itself an adjustment (beeline-jwjf). Written by the Ecdysis loader once an adjustment is recorded, and by migration 0151 for those recorded before. NULL where there is none, or where the occurrence_id is missing: a missing id never matches another missing id. determination_judged counts an adjustment as an expert''s exactly when this determination counts.';
-UPDATE ecdysis_identification e SET renames_determination_id = (
-    SELECT d2.entity_id
-    FROM determination da, ecdysis_identification e2, determination d2
-    WHERE da.entity_id = e.determination_id
-      AND e2.occurrence_id = e.occurrence_id AND d2.entity_id = e2.determination_id
-      AND d2.specimen_id = da.specimen_id AND d2.channel = da.channel
-      AND NOT EXISTS (SELECT 1 FROM ecdysis_identification e3 WHERE e3.determination_id = d2.entity_id AND coalesce(e3.nomenclatural_adjustment, false))
-      AND (d2.recorded_at < da.recorded_at OR (d2.recorded_at = da.recorded_at AND d2.entity_id < da.entity_id))
-    ORDER BY d2.recorded_at DESC, d2.entity_id DESC
-    LIMIT 1)
-  WHERE coalesce(e.nomenclatural_adjustment, false) AND e.occurrence_id IS NOT NULL AND e.renames_determination_id IS NULL;
+UPDATE ecdysis_identification e SET renames_determination_id = n.target
+  FROM (
+    SELECT a.record_id, (
+      SELECT d2.entity_id
+      FROM determination da, ecdysis_identification e2, determination d2
+      WHERE da.entity_id = a.determination_id
+        AND e2.occurrence_id = a.occurrence_id AND d2.entity_id = e2.determination_id
+        AND d2.specimen_id = da.specimen_id AND d2.channel = da.channel
+        AND NOT EXISTS (SELECT 1 FROM ecdysis_identification e3 WHERE e3.determination_id = d2.entity_id AND coalesce(e3.nomenclatural_adjustment, false))
+        AND (d2.recorded_at < da.recorded_at OR (d2.recorded_at = da.recorded_at AND d2.entity_id < da.entity_id))
+      ORDER BY d2.recorded_at DESC, d2.entity_id DESC
+      LIMIT 1) AS target
+    FROM ecdysis_identification a
+    WHERE coalesce(a.nomenclatural_adjustment, false) AND a.occurrence_id IS NOT NULL
+  ) n
+  WHERE n.record_id = e.record_id AND e.renames_determination_id IS DISTINCT FROM n.target;
 
 COMMENT ON TABLE person_expert_event IS 'Each time staff marked a person as an expert determiner for a node of the tree, or for every name, (is_expert true) or took that mark away (false). Append-only: nothing is updated or deleted. For each person and node, or for each person and every name, the latest row decides, which expert_determiner reads. A person with no live mark is not an expert determiner.';
 
@@ -67,7 +72,10 @@ COMMENT ON COLUMN expert_determiner.reference IS 'The request behind the mark, o
 -- The names a determiner is written under, curated in ingest/determiner-aliases.csv and kept in the store by
 -- src/determiner-aliases.ts (loaded on db:build, db:reseed, every boot and in the nightly check, as the plant list is).
 -- determination_judged reads a determination with no determiner_id as the person its name belongs to through this table and
--- nothing else, so a person created or renamed later never changes whose determination it is. Five names on production
+-- nothing else, so a name never becomes a person's merely because someone with that display name appears. The file names
+-- the person by display name and each load works out person_id again (exactly one person with that display name, else
+-- NULL), so renaming a person unlinks the alias until the file is edited, and a different person who later takes the old
+-- name would receive it. Five names on production
 -- (350 expert Ecdysis determinations, 2026-12-15) were loaded before the person existed in Beeline: they are in the file
 -- so they are judged as that person (Peter, 2026-12-15). The loaders' own resolution of a name at load time is unchanged.
 CREATE TABLE determiner_alias (
@@ -80,7 +88,7 @@ COMMENT ON TABLE determiner_alias IS 'The names a determiner is written under, o
 COMMENT ON COLUMN determiner_alias.alias_key IS 'The name, trimmed and in lower case: what a determination''s determiner_name is matched against.';
 COMMENT ON COLUMN determiner_alias.alias IS 'The name as the file spells it.';
 COMMENT ON COLUMN determiner_alias.person IS 'The display name of the person it belongs to, as the file gives it.';
-COMMENT ON COLUMN determiner_alias.person_id IS 'That person (person.entity_id) when exactly one person has the display name, else NULL, and then the name judges nothing. Resolved at each load.';
+COMMENT ON COLUMN determiner_alias.person_id IS 'That person (person.entity_id) when exactly one person has the display name, else NULL, and then the name judges nothing. Resolved again at each load by display name.';
 
 -- Every determination with what its source said about expertise, and nothing judged (beeline-jwjf): determination with
 -- is_expert under the name source_said_expert, so no view has a column named is_expert. For the readers that mean "the
@@ -125,6 +133,12 @@ CREATE VIEW determination_judged AS
 SELECT s.entity_id, s.specimen_id, s.animal_id, s.qualifier, s.verbatim_identification, s.sex, s.caste, s.determiner_id,
        s.determiner_name, s.channel, s.determined_on, s.determined_on_precision, s.recorded_at, s.notes,
        s.source_said_expert,
+       -- The old Beeline's volunteer-field name, on a specimen that also has its expert-field name: the second is the name
+       -- the old Beeline knew the specimen by, whatever order the two rows were imported in (Peter). Only that, so a volunteer's
+       -- later old-Beeline name, which the nightly import still records until 31 December, is not demoted where no expert-field
+       -- row stands beside it. THE ORDER OF A SPECIMEN'S DETERMINATIONS, oldest to newest, is defined here once: outranked
+       -- first, then recorded_at, then entity_id; every reader of "the newest" orders by those three, newest first reversed.
+       (s.channel = 'legacy_import' AND NOT s.source_said_expert AND le.specimen_id IS NOT NULL) AS outranked,
        CASE WHEN s.subject_person_id IS NULL THEN s.subject_source_said
             ELSE u.person_id IS NOT NULL OR c.person_id IS NOT NULL END AS counts_as_expert
 FROM (
@@ -145,6 +159,7 @@ FROM (
   ) r ON r.determination_id = d.entity_id
   LEFT JOIN determiner_alias nd ON d.determiner_id IS NULL AND nd.alias_key = lower(trim(d.determiner_name))
 ) s
+LEFT JOIN (SELECT DISTINCT specimen_id FROM determination_by_source WHERE channel = 'legacy_import' AND source_said_expert) le ON le.specimen_id = s.specimen_id
 LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = s.subject_person_id
 LEFT JOIN expert_coverage c ON c.person_id = s.subject_person_id AND c.animal_id = s.subject_animal_id;
 COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name in the alias table, determiner_alias) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did. source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
@@ -163,6 +178,7 @@ COMMENT ON COLUMN determination_judged.determined_on_precision IS 'As determinat
 COMMENT ON COLUMN determination_judged.recorded_at IS 'As determination.recorded_at.';
 COMMENT ON COLUMN determination_judged.notes IS 'As determination.notes.';
 COMMENT ON COLUMN determination_judged.source_said_expert IS 'determination.is_expert as stored: whether the source or channel called the determination an expert''s (an Ecdysis identification, an expert''s sheet, the old Beeline''s expert field, a staff upload by a determiner staff had marked at the time). Not a statement of competence.';
+COMMENT ON COLUMN determination_judged.outranked IS 'True for the old Beeline''s volunteer-field name (channel legacy_import, not said to be expert) on a specimen that also has an old-Beeline expert-field name. Part of the one order of a specimen''s determinations: outranked rows come first, then recorded_at, then entity_id, oldest to newest; the determination of record, expert_identification, the listings'' expert name and the genus comparison all order by it.';
 COMMENT ON COLUMN determination_judged.counts_as_expert IS 'Whether the determination counts as an expert''s: its determiner is marked as competent in the name it gives; where the determiner is unknown, what the source said; a nomenclatural adjustment counts when the identification it renames did.';
 
 -- schema/040: the column's comment.
@@ -176,7 +192,7 @@ COMMENT ON COLUMN determination.is_expert IS 'What the source or channel said: t
 --      holds, Ecdysis's current name stays the record even when its determiner is not marked as competent in it
 --      (Peter, 2026-12-01, the rule in src/load-ecdysis.ts). The marks decide which identification is shown as the
 --      expert's, not which name is the record;
---   2. not the old Beeline's volunteer-field name: where the old Beeline recorded an expert field and a volunteer field
+--   2. not outranked (determination_judged.outranked: the old Beeline's volunteer-field name, only where the specimen also has an expert-field name; a later volunteer name that the nightly import records stands): where the old Beeline recorded an expert field and a volunteer field
 --      together, the expert field's name wins (Peter). Their recorded_at cannot decide it, since 730 settled specimens
 --      on production have the volunteer-field row recorded later only because of the order they were imported in;
 --   3. the latest recorded_at, so a later determination that counts supersedes an earlier one, and a late import of an
@@ -187,18 +203,18 @@ COMMENT ON COLUMN determination.is_expert IS 'What the source or channel said: t
 CREATE OR REPLACE VIEW determination_of_record AS
 SELECT entity_id, specimen_id, animal_id, qualifier, verbatim_identification,
        sex, caste, determiner_id, determiner_name,
-       counts_as_expert, source_said_expert, channel, determined_on, determined_on_precision, recorded_at, notes
+       counts_as_expert, source_said_expert, outranked, channel, determined_on, determined_on_precision, recorded_at, notes
 FROM (
   SELECT j.*,
          row_number() OVER (
            PARTITION BY specimen_id
            ORDER BY (counts_as_expert OR (channel = 'ecdysis_import' AND source_said_expert)) DESC,
-                    (channel = 'legacy_import' AND NOT source_said_expert) ASC, recorded_at DESC, entity_id DESC
+                    outranked ASC, recorded_at DESC, entity_id DESC
          ) AS rn
   FROM determination_judged j
 ) ranked
 WHERE rn = 1;
-COMMENT ON VIEW determination_of_record IS 'The determination each specimen is known by, one row per specimen: first one that counts as an expert''s (determination_judged.counts_as_expert) or that Ecdysis recorded and called expert, then anything but the old Beeline''s volunteer-field name, then the latest recorded, then the highest id. For a specimen Ecdysis holds, its current identification stays the record whoever made it. counts_as_expert and source_said_expert are as in determination_judged.';
+COMMENT ON VIEW determination_of_record IS 'The determination each specimen is known by, one row per specimen: first one that counts as an expert''s (determination_judged.counts_as_expert) or that Ecdysis recorded and called expert, then anything not outranked by the old Beeline''s expert-field name, then the latest recorded, then the highest id. For a specimen Ecdysis holds, its current identification stays the record whoever made it. counts_as_expert and source_said_expert are as in determination_judged.';
 
 -- What experts have said each specimen is, as a story rather than as rows
 -- (beeline-xegx): one row for each stretch of a specimen's expert
@@ -256,10 +272,13 @@ COMMENT ON VIEW determination_of_record IS 'The determination each specimen is k
 -- stretches are dated, against 45,120 if a later repeat dated the old
 -- Beeline's names; an expert confirming such a name, being a different known
 -- person, still starts a stretch of its own and is dated.
+-- The order of a specimen's determinations, oldest to newest, is determination_judged's: its rows outranked first (the old
+-- Beeline's volunteer-field name where the specimen also has an expert-field one), then recorded_at, then entity_id, so the
+-- latest stretch is the determination of record's (schema/110) wherever that determination counts.
 CREATE OR REPLACE VIEW expert_identification AS
 WITH evidence AS (
   SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier,
-         d.determiner_id, d.determiner_name, d.recorded_at,
+         d.determiner_id, d.determiner_name, d.recorded_at, d.outranked,
          coalesce(ei.nomenclatural_adjustment, false) AS is_adjustment,
          CASE
            WHEN d.determined_on IS NOT NULL AND d.determined_on_precision IS NULL
@@ -294,12 +313,12 @@ name_marked AS (
                 AND lag(e.qualifier) OVER w IS NOT DISTINCT FROM e.qualifier
               THEN 0 ELSE 1 END AS new_name
   FROM evidence e
-  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.recorded_at, e.entity_id)
+  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.outranked DESC, e.recorded_at, e.entity_id)
 ),
 name_runs AS (
   SELECT n.*,
          sum(n.new_name) OVER (
-           PARTITION BY n.specimen_id ORDER BY n.recorded_at, n.entity_id
+           PARTITION BY n.specimen_id ORDER BY n.outranked DESC, n.recorded_at, n.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS name_run
   FROM name_marked n
@@ -314,7 +333,7 @@ name_runs AS (
 known_run AS (
   SELECT r.*,
          count(r.determiner_id) OVER (
-           PARTITION BY r.specimen_id, r.name_run ORDER BY r.recorded_at, r.entity_id
+           PARTITION BY r.specimen_id, r.name_run ORDER BY r.outranked DESC, r.recorded_at, r.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS known_seq
   FROM name_runs r
@@ -322,7 +341,7 @@ known_run AS (
 known AS (
   SELECT k.*,
          first_value(k.determiner_id) OVER (
-           PARTITION BY k.specimen_id, k.name_run, k.known_seq ORDER BY k.recorded_at, k.entity_id
+           PARTITION BY k.specimen_id, k.name_run, k.known_seq ORDER BY k.outranked DESC, k.recorded_at, k.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS last_known_id
   FROM known_run k
@@ -336,12 +355,12 @@ marked AS (
                      OR lag(e.last_known_id) OVER w = e.determiner_id)
               THEN 0 ELSE 1 END AS starts_stretch
   FROM known e
-  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.recorded_at, e.entity_id)
+  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.outranked DESC, e.recorded_at, e.entity_id)
 ),
 numbered AS (
   SELECT m.*,
          sum(m.starts_stretch) OVER (
-           PARTITION BY m.specimen_id ORDER BY m.recorded_at, m.entity_id
+           PARTITION BY m.specimen_id ORDER BY m.outranked DESC, m.recorded_at, m.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS stretch
   FROM marked m
@@ -355,7 +374,7 @@ credited AS (
          first_value(n.entity_id) OVER (
            PARTITION BY n.specimen_id, n.stretch
            ORDER BY CASE WHEN n.determiner_id IS NULL AND n.determiner_name IS NULL THEN 1 ELSE 0 END,
-                    n.recorded_at, n.entity_id
+                    n.outranked DESC, n.recorded_at, n.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
          ) AS credited_entity_id,
          -- Whether the stretch's earliest evidence is only a bound. An

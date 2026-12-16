@@ -8,6 +8,7 @@ import { createKysely } from "../src/db.js";
 import { loadDeterminerAliases, unaliasedDeterminerNames } from "../src/determiner-aliases.js";
 import { checkExpertCoverage, rebuildExpertCoverage } from "../src/expert-coverage.js";
 import { applyExpertMarks, decideExpert, expertFor, expertKey } from "../src/expert-determiners.js";
+import { nameDeterminations } from "../src/app/listings.js";
 import { LINK_ADJUSTMENTS_SQL } from "../src/load-ecdysis.js";
 import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
 
@@ -305,6 +306,19 @@ describe("the link from an adjustment to the identification it renames", () => {
     expect(await links(t)).toEqual([[adj, b]]);
   });
 
+  it("is worked out again at each load, so an identification that arrives later and sits nearer corrects an earlier link", async () => {
+    const t = await store();
+    const s = await t.specimen();
+    const a = await t.determine(s, t.ids.impatiens, { expert: true, channel: "ecdysis_import", at: "2026-01-01 00:00:00" });
+    const adj = await t.determine(s, t.ids.bombus, { expert: true, channel: "ecdysis_import", at: "2026-03-01 00:00:00" });
+    await adjust(t, a, "occ-1", false);
+    await adjust(t, adj, "occ-1", true);
+    expect(await links(t)).toEqual([[adj, a]]);
+    const b = await t.determine(s, t.ids.bimaculatus, { expert: true, channel: "ecdysis_import", at: "2026-02-01 00:00:00" });
+    await adjust(t, b, "occ-1", false);
+    expect(await links(t)).toEqual([[adj, b]]);
+  });
+
   it("is not made to an identification on another channel, of another occurrence, or with no occurrence id on either side", async () => {
     const t = await store();
     const ed = await t.person("Ed Expert");
@@ -376,6 +390,9 @@ describe("the determination of record", () => {
     const expertField = await t.determine(s, t.ids.bimaculatus, { by: ed, expert: true, channel: "legacy_import", at: "2026-01-01 00:00:00" });
     await t.determine(s, t.ids.impatiens, { by: ed, expert: false, channel: "legacy_import", at: "2026-01-01 00:00:05" });
     expect(await t.record(s)).toBe(expertField);
+    // The story of expert identifications (and so Your bees) and the listings' expert name agree with the record.
+    expect(await rows(t.conn, `SELECT animal_id FROM expert_identification WHERE specimen_id = ${s} AND is_latest`)).toEqual([[t.ids.bimaculatus]]);
+    expect((await nameDeterminations(t.db, [s])).get(s)?.expert?.scientific_name).toBe("Bombus bimaculatus");
     // An older expert sheet row, then a later in-app row by a marked person: the later one is the record, and is the latest
     // expert identification too.
     const s2 = await t.specimen();
@@ -383,6 +400,18 @@ describe("the determination of record", () => {
     const later = await t.determine(s2, t.ids.impatiens, { by: ed, expert: false, channel: "in_app", at: "2026-02-01 00:00:00" });
     expect(await t.record(s2)).toBe(later);
     expect(await rows(t.conn, `SELECT animal_id FROM expert_identification WHERE specimen_id = ${s2} AND is_latest`)).toEqual([[t.ids.impatiens]]);
+  });
+
+  it("does not demote a later old-Beeline volunteer name where no expert-field name stands beside it", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.mark(ed, t.ids.bombus);
+    const s = await t.specimen();
+    // The nightly import of old-Beeline volunteer determinations records a volunteer's newer name, which beats their older in-app one.
+    await t.determine(s, t.ids.impatiens, { by: ed, channel: "in_app", at: "2026-01-01 00:00:00" });
+    const later = await t.determine(s, t.ids.bimaculatus, { by: ed, expert: false, channel: "legacy_import", at: "2026-02-01 00:00:00" });
+    expect(await t.record(s)).toBe(later);
+    expect(await rows(t.conn, `SELECT animal_id FROM expert_identification WHERE specimen_id = ${s} AND is_latest`)).toEqual([[t.ids.bimaculatus]]);
   });
 
   it("is a volunteer's own name, newest first, where nothing counts as an expert's", async () => {

@@ -124,21 +124,27 @@ export interface LoadEcdysisResult {
 /**
  * Links each nomenclatural adjustment to the determination it renames (beeline-jwjf): the nearest earlier determination
  * of the same specimen that came from an identification of the same occurrence and is not itself an adjustment. A
- * missing occurrence id on either side links nothing, since two missing ids are not the same occurrence. Only rows not
- * yet linked are written, so a load repeats it harmlessly. Migration 0151 backfills with the same rule.
+ * missing occurrence id on either side links nothing, since two missing ids are not the same occurrence. The link is worked
+ * out again for every adjustment on each load, and only a row whose link changes is written, so an identification that
+ * arrives later and sits nearer corrects an earlier link. Migration 0151 backfills with the same rule.
  */
 export const LINK_ADJUSTMENTS_SQL = `
-  UPDATE ecdysis_identification e SET renames_determination_id = (
-    SELECT d2.entity_id
-    FROM determination da, ecdysis_identification e2, determination d2
-    WHERE da.entity_id = e.determination_id
-      AND e2.occurrence_id = e.occurrence_id AND d2.entity_id = e2.determination_id
-      AND d2.specimen_id = da.specimen_id AND d2.channel = da.channel
-      AND NOT EXISTS (SELECT 1 FROM ecdysis_identification e3 WHERE e3.determination_id = d2.entity_id AND coalesce(e3.nomenclatural_adjustment, false))
-      AND (d2.recorded_at < da.recorded_at OR (d2.recorded_at = da.recorded_at AND d2.entity_id < da.entity_id))
-    ORDER BY d2.recorded_at DESC, d2.entity_id DESC
-    LIMIT 1)
-  WHERE coalesce(e.nomenclatural_adjustment, false) AND e.occurrence_id IS NOT NULL AND e.renames_determination_id IS NULL`;
+  UPDATE ecdysis_identification e SET renames_determination_id = n.target
+  FROM (
+    SELECT a.record_id, (
+      SELECT d2.entity_id
+      FROM determination da, ecdysis_identification e2, determination d2
+      WHERE da.entity_id = a.determination_id
+        AND e2.occurrence_id = a.occurrence_id AND d2.entity_id = e2.determination_id
+        AND d2.specimen_id = da.specimen_id AND d2.channel = da.channel
+        AND NOT EXISTS (SELECT 1 FROM ecdysis_identification e3 WHERE e3.determination_id = d2.entity_id AND coalesce(e3.nomenclatural_adjustment, false))
+        AND (d2.recorded_at < da.recorded_at OR (d2.recorded_at = da.recorded_at AND d2.entity_id < da.entity_id))
+      ORDER BY d2.recorded_at DESC, d2.entity_id DESC
+      LIMIT 1) AS target
+    FROM ecdysis_identification a
+    WHERE coalesce(a.nomenclatural_adjustment, false) AND a.occurrence_id IS NOT NULL
+  ) n
+  WHERE n.record_id = e.record_id AND e.renames_determination_id IS DISTINCT FROM n.target`;
 
 export const DEFAULT_TAXON_ALIASES = fileURLToPath(new URL("../ingest/taxon-aliases.csv", import.meta.url));
 export const DEFAULT_DETERMINER_ALIASES = fileURLToPath(new URL("../ingest/determiner-aliases.csv", import.meta.url));

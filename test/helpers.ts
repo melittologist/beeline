@@ -371,12 +371,14 @@ export async function writeOldSnapshot(
 
 /** A staff mark for every name, for a test where what matters is that this person counts as an expert (beeline-jwjf). */
 export async function markEveryName(conn: DuckDBConnection, personId: number): Promise<void> {
-  await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (${personId}, true, 'test')`);
+  await conn.run(
+    `INSERT INTO person_expert_event (person_id, is_expert, decided_by)
+     SELECT ${personId}, true, 'test' WHERE ${personId} NOT IN (SELECT person_id FROM expert_determiner WHERE animal_id IS NULL)`,
+  );
 }
 
 /**
- * Staff marks, for every name, each person a stored-expert determination names as its determiner, by id or by the name
- * only they have (beeline-jwjf). A fixture written before determinations counted as an expert's by staff's marks says
+ * Staff marks, for every name, each person a stored-expert determination names as its determiner by id (beeline-jwjf). A fixture written before determinations counted as an expert's by staff's marks says
  * "expert" in the determination, and this gives that its old meaning. Call it after the determinations are inserted, and
  * again after more are. Use it only in a test that is not about who counts as an expert: it makes the stored flag stand
  * for a mark, which hides the rule. A test of the rule writes the combination production holds (a determination not
@@ -388,7 +390,6 @@ export async function markStoredExperts(conn: DuckDBConnection): Promise<void> {
      SELECT DISTINCT p.entity_id, true, 'test'
      FROM determination d
      JOIN person p ON p.entity_id = d.determiner_id
-                   OR (d.determiner_id IS NULL AND lower(trim(p.display_name)) = lower(trim(d.determiner_name)))
      WHERE d.is_expert AND p.entity_id NOT IN (SELECT person_id FROM expert_determiner WHERE animal_id IS NULL)`,
   );
 }

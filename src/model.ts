@@ -196,6 +196,8 @@ export interface DeterminationJudgedView extends Omit<DeterminationTable, "is_ex
   entity_id: number;
   source_said_expert: boolean;
   counts_as_expert: boolean;
+  /** The old Beeline's volunteer-field name beside an expert-field one: first in the one order of a specimen's determinations (schema/109). */
+  outranked: boolean;
 }
 
 /** schema/105: the people whose labels are not mailed, from their latest decision. */
