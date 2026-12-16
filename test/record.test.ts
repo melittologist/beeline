@@ -187,6 +187,21 @@ describe("the determination history", () => {
     expect(body).not.toContain("does not replace it");
   });
 
+  it("says why the record is not the newest entry when the newest one is the old Beeline's outranked volunteer name", async () => {
+    const { app, conn, aliceSample } = await recordApp();
+    const [[spec]] = (await conn.run(`INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${aliceSample}, 77, 'OBA00077') RETURNING entity_id`).then((r) => r.getRows())) as [[number]];
+    const add = (name: string, expert: boolean, at: string) =>
+      conn.run(
+        `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, recorded_at)
+         SELECT ${spec}, entity_id, ${expert}, 'legacy_import', '${name}', TIMESTAMPTZ '${at}' FROM animal WHERE scientific_name = '${name}'`,
+      );
+    // The old Beeline's expert-field name, then its volunteer-field name, recorded later only because of the import order.
+    await add("Bombus", true, "2024-01-01 09:00:00Z");
+    await add("Andrena", false, "2024-01-02 09:00:00Z");
+    const body = await get(app, `/specimens/${spec}`);
+    expect(body).toContain("stays current until another expert revises it");
+  });
+
   it("says what became of the pin where a staff inventory has said, and nothing where none has (beeline-fud5)", async () => {
     const { app, conn, specimen } = await recordApp();
     expect(await get(app, `/specimens/${specimen}`)).not.toContain("Stated by");

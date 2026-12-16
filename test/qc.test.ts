@@ -635,7 +635,7 @@ describe("determination of record", () => {
     const [[genus], [vosnesenskii], [caliginosus]] = animals;
 
     const record = async () =>
-      (await rows(conn, `SELECT animal_id, is_expert FROM determination_of_record`))[0];
+      (await rows(conn, `SELECT animal_id, counts_as_expert FROM determination_of_record`))[0];
 
     await conn.run(`INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, recorded_at)
                     VALUES (${specimenId}, ${genus}, false, 'in_app', 'Bombus', TIMESTAMPTZ '2026-01-01 00:00:00Z')`);

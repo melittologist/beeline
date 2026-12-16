@@ -8,7 +8,7 @@ import { createKysely } from "../src/db.js";
 import { identificationBatches } from "../src/app/your-bees.js";
 import { identificationsOf } from "../src/app/dwc-archive.js";
 import { loadEcdysis } from "../src/load-ecdysis.js";
-import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
+import { createMemoryDb, insertCleanSample, rows, markEveryName } from "./helpers.js";
 
 /**
  * The name Ecdysis shows on a specimen's record is the name Beeline holds
@@ -509,10 +509,14 @@ describe("a qualifier or remarks change", () => {
     await load(await flat([tristella()], "2026-11-20 10:00:00"), "2026-11-20T20:00:00Z");
     await conn.run(
       `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_id, recorded_at)
-       SELECT ${a}, entity_id, true, 'in_app', 'Osmia lignaria', ${ada}, TIMESTAMPTZ '2026-11-21 00:00:00Z' FROM animal WHERE scientific_name = 'Osmia lignaria'`,
+       SELECT ${a}, entity_id, false, 'in_app', 'Osmia lignaria', ${ada}, TIMESTAMPTZ '2026-11-21 00:00:00Z' FROM animal WHERE scientific_name = 'Osmia lignaria'`,
     );
+    await markEveryName(conn, ada);
     expect(await load(await flat([tristella("cf. tristella")], "2026-11-21 10:00:00"), "2026-11-22T10:00:00Z")).toMatchObject({ loaded: 0, fromRecord: 0 });
     expect(await shown(a)).toBe("Osmia lignaria");
+    // The determination in Beeline is not said to be an expert's, but its determiner is marked, so it counts, the guard holds
+    // and it is the determination of record, not Ecdysis's name.
+    expect(await rows(conn, `SELECT channel, counts_as_expert, source_said_expert FROM determination_of_record WHERE specimen_id = ${a}`)).toEqual([["in_app", true, false]]);
   });
 });
 
@@ -523,8 +527,8 @@ describe("a record never displaces a later expert determination made outside Ecd
   const inBeeline = (at: string) =>
     conn.run(
       `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_id, recorded_at)
-       SELECT ${a}, entity_id, true, 'in_app', 'Osmia lignaria', ${ada}, TIMESTAMPTZ '${at}' FROM animal WHERE scientific_name = 'Osmia lignaria'`,
-    );
+       SELECT ${a}, entity_id, false, 'in_app', 'Osmia lignaria', ${ada}, TIMESTAMPTZ '${at}' FROM animal WHERE scientific_name = 'Osmia lignaria'`,
+    ).then(() => markEveryName(conn, ada));
   const ofRecord = () => rows(conn, `SELECT r.channel, an.scientific_name FROM determination_of_record r JOIN animal an ON an.entity_id = r.animal_id WHERE r.specimen_id = ${a}`);
   const fates = () => rows(conn, `SELECT record_id, fate FROM ecd_fate ORDER BY record_id`);
 
@@ -543,6 +547,25 @@ describe("a record never displaces a later expert determination made outside Ecd
     expect(await ofRecord()).toEqual([["in_app", "Osmia lignaria"]]);
   });
 
+  test("an expert sheet row by a person staff have not marked does not hold a changed Ecdysis name (beeline-jwjf)", async () => {
+    await load(await flat([tristella], "2026-11-20 10:00:00"), "2026-11-20T20:00:00Z");
+    // The sheet called it expert, and Ada is a known person, but no mark covers her: it does not count.
+    await conn.run(
+      `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_id, recorded_at)
+       SELECT ${a}, entity_id, true, 'worksheet_import', 'Osmia lignaria', ${ada}, TIMESTAMPTZ '2026-11-21 00:00:00Z' FROM animal WHERE scientific_name = 'Osmia lignaria'`,
+    );
+    const changed = await flat([sladeni], "2026-11-22 10:00:00");
+    expect(await load(changed, "2026-11-22T20:00:00Z")).toMatchObject({ held: 0, fromRecord: 1 });
+    expect(await ofRecord()).toEqual([["ecdysis_import", "Andrena sladeni"]]);
+    // Marked, the same kind of row holds the next change.
+    await markEveryName(conn, ada);
+    await conn.run(
+      `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_id, recorded_at)
+       SELECT ${a}, entity_id, true, 'worksheet_import', 'Osmia lignaria', ${ada}, TIMESTAMPTZ '2026-11-23 00:00:00Z' FROM animal WHERE scientific_name = 'Osmia lignaria'`,
+    );
+    expect(await load(await flat([tristella], "2026-11-24 10:00:00"), "2026-11-24T20:00:00Z")).toMatchObject({ held: 1 });
+  });
+
   test("a held specimen follows Ecdysis again once staff record Ecdysis's name in Beeline", async () => {
     await load(await flat([tristella], "2026-11-20 10:00:00"), "2026-11-20T20:00:00Z");
     await inBeeline("2026-11-21 00:00:00Z");
@@ -550,8 +573,9 @@ describe("a record never displaces a later expert determination made outside Ecd
     expect(await load(changed, "2026-11-22T20:00:00Z")).toMatchObject({ held: 1 });
     await conn.run(
       `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_id, recorded_at)
-       SELECT ${a}, entity_id, true, 'in_app', 'Andrena sladeni', ${ada}, TIMESTAMPTZ '2026-11-23 00:00:00Z' FROM animal WHERE scientific_name = 'Andrena sladeni'`,
+       SELECT ${a}, entity_id, false, 'in_app', 'Andrena sladeni', ${ada}, TIMESTAMPTZ '2026-11-23 00:00:00Z' FROM animal WHERE scientific_name = 'Andrena sladeni'`,
     );
+    await markEveryName(conn, ada);
     expect(await load(changed, "2026-11-23T20:00:00Z")).toMatchObject({ held: 0, fromRecord: 1 });
     expect(await ofRecord()).toEqual([["ecdysis_import", "Andrena sladeni"]]);
     // And a later change in Ecdysis is followed.

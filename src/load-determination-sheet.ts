@@ -114,6 +114,11 @@ export interface DeterminationSheetResult {
   heldBySeason: { active: number; settled: number; noSpecimen: number };
   adopted: AdoptedName[];
   createdPeople: string[];
+  /**
+   * People the sheet's recorded rows name whom staff have not marked for the names the rows give. The rows are stored as
+   * the sheet said (an expert's), but do not count as an expert's until staff mark the person (beeline-jwjf).
+   */
+  notCounted: string[];
   byDeterminer: Array<{ identifiedBy: string | null; person: string | null; rows: number; recorded: number; held: number }>;
   heldPath: string;
 }
@@ -312,20 +317,31 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
                    WHERE a.alias = o.identified_by) AS determiner_id
       FROM ds_outcome o`);
 
-    // Recorded before, from this file; or already what the specimen says.
+    // Recorded before, from this file; or already what the specimen says. The second is idempotence, so it reads what
+    // the source said (source_said_expert), and compares with that determiner's own newest such row for the specimen, not the
+    // record (which another row can hold): a re-sent sheet by an unmarked person is still recognised as recorded.
     await conn.run(`
       UPDATE ds_candidate c SET outcome = 'already_loaded'
       WHERE c.outcome IS NULL AND EXISTS (
         SELECT 1 FROM worksheet_determination w JOIN determination d ON d.entity_id = w.determination_id
         WHERE w.file_id = ${sqlString(received.id)} AND w.sheet = ${sqlString(sheet)} AND w.row_number = c.row_number
           AND d.specimen_id = c.specimen_id)`);
+    // The matched determination is carried with the row (matched_id), so the sheet's date goes onto exactly that determination
+    // and never onto whichever determination is the record, which can be another person's.
+    await conn.run(`ALTER TABLE ds_candidate ADD COLUMN matched_id INTEGER`);
     await conn.run(`
-      UPDATE ds_candidate c SET outcome = 'already_recorded'
-      WHERE c.outcome IS NULL AND EXISTS (
-        SELECT 1 FROM determination_of_record d
-        WHERE d.specimen_id = c.specimen_id AND d.is_expert AND d.animal_id = c.animal_id AND d.qualifier IS NULL
-          AND (c.sex IS NULL OR d.sex IS NOT DISTINCT FROM c.sex)
-          AND (d.determiner_id IS NOT DISTINCT FROM c.determiner_id))`);
+      UPDATE ds_candidate c SET outcome = 'already_recorded', matched_id = m.determination_id
+      FROM (
+        SELECT c2.row_number, d.entity_id AS determination_id
+        FROM ds_candidate c2
+        JOIN determination_by_source d ON d.entity_id = (
+                SELECT x.entity_id FROM determination_by_source x
+                WHERE x.specimen_id = c2.specimen_id AND x.source_said_expert AND x.determiner_id IS NOT DISTINCT FROM c2.determiner_id
+                ORDER BY x.recorded_at DESC, x.entity_id DESC LIMIT 1)
+        WHERE c2.outcome IS NULL AND d.animal_id = c2.animal_id AND d.qualifier IS NULL
+          AND (c2.sex IS NULL OR d.sex IS NOT DISTINCT FROM c2.sex)
+      ) m
+      WHERE c.row_number = m.row_number AND c.outcome IS NULL`);
     await conn.run(`UPDATE ds_candidate SET outcome = 'recorded' WHERE outcome IS NULL`);
 
     const supersededExpert = (
@@ -333,7 +349,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
         conn,
         `SELECT c.field_number, wa.scientific_name, d.determiner_name, c.verbatim, c.identified_by
          FROM ds_candidate c
-         JOIN determination_of_record d ON d.specimen_id = c.specimen_id AND d.is_expert
+         JOIN determination_of_record d ON d.specimen_id = c.specimen_id AND d.counts_as_expert
          JOIN animal wa ON wa.entity_id = d.animal_id
          WHERE c.outcome = 'recorded' ORDER BY c.row_number`,
       )
@@ -364,21 +380,20 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       [received.id, received.name, received.modifiedTime, sheet, now.toISOString()] as never,
     );
 
-    // A row skipped because its determination stands: that determination,
+    // A row skipped because its determination stands: the one it matched (or, for a row loaded before, the one it made),
     // and the date it has, to be given the sheet's where it has none.
     await conn.run(`
       CREATE OR REPLACE TEMP TABLE ds_dated AS
       SELECT c.row_number, c.field_number, c.identified_on, c.identified_precision, c.identified_text,
              d.entity_id AS determination_id, d.determined_on AS stands_on, d.determined_on_precision AS stands_precision
       FROM ds_candidate c
-      LEFT JOIN determination_of_record r ON c.outcome = 'already_recorded' AND r.specimen_id = c.specimen_id
       LEFT JOIN (
         SELECT w.row_number, wd.specimen_id, min(w.determination_id) AS determination_id
         FROM worksheet_determination w JOIN determination wd ON wd.entity_id = w.determination_id
         WHERE w.file_id = ${sqlString(received.id)} AND w.sheet = ${sqlString(sheet)}
         GROUP BY ALL
       ) l ON c.outcome = 'already_loaded' AND l.row_number = c.row_number AND l.specimen_id = c.specimen_id
-      JOIN determination d ON d.entity_id = coalesce(r.entity_id, l.determination_id)
+      JOIN determination d ON d.entity_id = CASE WHEN c.outcome = 'already_recorded' THEN c.matched_id ELSE l.determination_id END
       WHERE c.identified_on IS NOT NULL`);
     const dated = await one(conn, "SELECT count(*) FROM ds_dated WHERE stands_on IS NULL");
     const dateKept = (
@@ -431,6 +446,18 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       held: Number(h),
     }));
 
+    const notCounted = (
+      await all(
+        conn,
+        `SELECT DISTINCT p.display_name
+         FROM ds_candidate c JOIN person p ON p.entity_id = c.determiner_id
+         WHERE c.outcome = 'recorded'
+           AND NOT EXISTS (SELECT 1 FROM expert_determiner m WHERE m.person_id = c.determiner_id AND m.animal_id IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM expert_coverage v WHERE v.person_id = c.determiner_id AND v.animal_id = c.animal_id)
+         ORDER BY 1`,
+      )
+    ).map((r) => String(r[0]));
+
     const result: DeterminationSheetResult = {
       file: received.name,
       driveId: received.id,
@@ -450,6 +477,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       },
       adopted,
       createdPeople: toCreate,
+      notCounted,
       byDeterminer,
       heldPath,
     };
@@ -492,6 +520,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     });
     await conn.run("CHECKPOINT");
     console.log(JSON.stringify(result, null, 2));
+    if (result.notCounted.length > 0) console.log(`Recorded as expert by the sheet but not counted: ${result.notCounted.join(", ")}. Mark them on their pages (or POST /api/v1/people/<id>/expert) for the names they identify.`);
   } finally {
     conn.closeSync();
   }

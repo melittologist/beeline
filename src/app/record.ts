@@ -358,7 +358,10 @@ export interface DeterminationEvent {
   caste: string | null;
   /** The determiner's name, resolved to a person where we could resolve it. */
   determiner: string | null;
-  is_expert: boolean;
+  /** Whether it counts as an expert's: staff marked its determiner for the name it gives (determination_judged, schema/109). */
+  counts_as_expert: boolean;
+  /** What the source said: false for a volunteer's own entry, whoever staff have marked since. Not published. */
+  source_said_expert: boolean;
   channel: DeterminationChannel;
   determined_on: Date | null;
   /** How much of determined_on the source stated; null is the day (beeline-9ut). */
@@ -435,7 +438,8 @@ export interface SampleSpecimenRow {
   qualifier: DeterminationQualifier | null;
   sex: string | null;
   determiner: string | null;
-  is_expert: boolean | null;
+  /** Whether the determination of record counts as an expert's; null for a specimen nobody has determined. */
+  counts_as_expert: boolean | null;
 }
 
 /** Whether the viewer collected it — the gate for editing, asked separately
@@ -898,20 +902,21 @@ export async function determinationHistory(
     SELECT d.entity_id, an.rank, an.scientific_name, an.authorship,
            d.qualifier, d.verbatim_identification, d.sex, d.caste,
            coalesce(p.display_name, d.determiner_name) AS determiner,
-           d.is_expert, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
+           d.counts_as_expert, d.source_said_expert, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
            (dor.entity_id IS NOT NULL) AS of_record,
            (SELECT CAST(substr(w.file_id, 8) AS INTEGER) FROM worksheet_determination w
              WHERE w.determination_id = d.entity_id AND w.file_id LIKE 'upload:%' LIMIT 1) AS upload_id
-    FROM determination d
+    FROM determination_judged d
     JOIN animal an ON an.entity_id = d.animal_id
     LEFT JOIN person p ON p.entity_id = d.determiner_id
     LEFT JOIN determination_of_record dor ON dor.entity_id = d.entity_id
     WHERE d.specimen_id = ${specimenId}
-    ORDER BY d.recorded_at DESC, d.entity_id DESC`.execute(db);
+    ORDER BY d.outranked ASC, d.recorded_at DESC, d.entity_id DESC`.execute(db);
   return found.rows.map((r) => ({
     ...r,
     entity_id: Number(r.entity_id),
-    is_expert: Boolean(r.is_expert),
+    counts_as_expert: Boolean(r.counts_as_expert),
+    source_said_expert: Boolean(r.source_said_expert),
     of_record: Boolean(r.of_record),
     upload_id: r.upload_id === null ? null : Number(r.upload_id),
   }));
@@ -1051,7 +1056,7 @@ export async function listSampleSpecimens(
       "an.authorship",
       "d.qualifier",
       "d.sex",
-      "d.is_expert",
+      "d.counts_as_expert",
       sql<string | null>`coalesce(det.display_name, d.determiner_name)`.as("determiner"),
     ])
     .orderBy("sp.specimen_number")
@@ -1065,7 +1070,7 @@ export async function listSampleSpecimens(
       specimen_number: Number(r.specimen_number),
       reprint_requested: Boolean(r.reprint_requested),
       from_request: Boolean(r.from_request),
-      is_expert: r.is_expert === null ? null : Boolean(r.is_expert),
+      counts_as_expert: r.counts_as_expert === null ? null : Boolean(r.counts_as_expert),
     })),
     total,
     page: current,

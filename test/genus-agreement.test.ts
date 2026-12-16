@@ -15,7 +15,8 @@ import {
   type ListingQuery,
 } from "../src/app/listings.js";
 import { readXlsxHere } from "../src/app/xlsx-reader.js";
-import { SETTLED_SEASON, createMemoryDb, insertCleanSample, rows, scratchPaths } from "./helpers.js";
+import { LINK_ADJUSTMENTS_SQL } from "../src/load-ecdysis.js";
+import { SETTLED_SEASON, createMemoryDb, insertCleanSample, rows, scratchPaths, markEveryName } from "./helpers.js";
 
 /**
  * Whether the expert's genus is the volunteer's (beeline-d0tl): the rule in `genusAgreement` (src/app/listings.ts),
@@ -40,6 +41,8 @@ type Det = {
   adjustment?: boolean;
   /** Also give the determination a second, unflagged ecdysis_identification row. */
   alsoPlain?: boolean;
+  /** Gives the determination an ecdysis_identification row with this occurrence id, so a later adjustment of it is linked. */
+  occurrence?: string;
 };
 
 const BASE = "TIMESTAMPTZ '2026-01-01 00:00:00+00'";
@@ -102,7 +105,11 @@ async function setup() {
          VALUES (${spId}, ${await animal(d.animal)}, ${by === null ? "NULL" : people[by]}, ${by === null ? "'Somebody'" : "NULL"}, ${d.expert},
                  '${d.channel ?? (d.expert ? "ecdysis_import" : "in_app")}', ${BASE} + INTERVAL '${d.at} minutes', 'x') RETURNING entity_id`,
       )) as [[number]];
-      if (d.adjustment === true) {
+      if (d.expert && by !== null) await markEveryName(conn, people[by]!);
+      if (d.occurrence !== undefined) {
+        await conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, occurrence_id, nomenclatural_adjustment) VALUES ('occ-${detId}', ${detId}, '${d.occurrence}', ${d.adjustment === true})`);
+        await conn.run(LINK_ADJUSTMENTS_SQL);
+      } else if (d.adjustment === true) {
         await conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, nomenclatural_adjustment) VALUES ('rec-${detId}', ${detId}, true)`);
         if (d.alsoPlain === true) {
           await conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, nomenclatural_adjustment) VALUES ('plain-${detId}', ${detId}, false)`);
@@ -221,6 +228,18 @@ describe("the genus comparison, per specimen", () => {
     expect(await w.agreement()).toEqual({ TWOROWS: "agreed" });
   });
 
+  it("skips an adjustment on the volunteer's side too, where it renames a volunteer's identification", async () => {
+    const w = await setup();
+    // The volunteer's Bombus identification came through Ecdysis, and Symbiota later renamed that record to an Andrena name:
+    // nobody identified the bee as Andrena, so the volunteer's name is still Bombus, the expert's genus.
+    await w.specimen("RENAMED", ["Collector"], [
+      V("Bombus mixtus", 1, { channel: "ecdysis_import", occurrence: "occ-r" }),
+      E("Andrena cineraria", 2, { by: null, adjustment: true, occurrence: "occ-r" }),
+      E("Bombus vosnesenskii", 3),
+    ]);
+    expect(await w.agreement()).toEqual({ RENAMED: "agreed" });
+  });
+
   it("uses an in-app volunteer determination recorded before the expert's", async () => {
     const w = await setup();
     await w.specimen("BEFORE", ["Collector"], [V("Bombus mixtus", 1), V("Andrena cineraria", 2), E("Andrena prunorum", 3)]);
@@ -291,6 +310,7 @@ async function listingWorld() {
       );
     }
   }
+  await markEveryName(w.conn, w.people.Expert!);
   const query = (over: Partial<ListingQuery>): ListingQuery => ({ ...EMPTY_QUERY, scope: ALL, ...over });
   const samples = async (over: Partial<ListingQuery>) => (await listSamples(w.db, query(over), w.people.Staff!, STAFF_READER)).rows.map((r) => r.sample_number).sort();
   const specimens = async (over: Partial<ListingQuery>) => (await listSpecimens(w.db, query(over), w.people.Staff!, STAFF_READER)).rows.map((r) => r.sample_number).sort();

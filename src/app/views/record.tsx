@@ -1328,7 +1328,7 @@ function SampleSpecimens({
                     {/* An undetermined specimen has nobody here; the dash, since
                         the determination cell already spells it out. */}
                     <OrAbsent value={row.determiner} label={m.absence.none} />
-                    {row.is_expert === true && (
+                    {row.counts_as_expert === true && (
                       <>
                         {" "}
                         <Chip>{c.expert}</Chip>
@@ -1574,7 +1574,10 @@ export function Determinations({ m, events, admin = false }: { m: Messages; even
       </>
     );
   }
-  const recordIsNewest = events[0]!.of_record;
+  // Newest by when it was recorded, not by the list's order: the list puts the old Beeline's outranked names last, so its
+  // first row can be older than another that was recorded after it.
+  const newest = events.reduce((a, b) => (b.recorded_at > a.recorded_at || (+b.recorded_at === +a.recorded_at && b.entity_id > a.entity_id) ? b : a));
+  const recordIsNewest = newest.of_record;
   return (
     <>
       <h2>{d.heading}</h2>
@@ -1616,7 +1619,7 @@ export function Determinations({ m, events, admin = false }: { m: Messages; even
             cell: (e) => (
               <>
                 {e.determiner ?? <Meta>{d.determinerUnknown}</Meta>}
-                {e.is_expert && (
+                {e.counts_as_expert && (
                   <>
                     {" "}
                     <Chip>{d.expert}</Chip>
@@ -1878,7 +1881,7 @@ export function SpecimenPage({
         <Determinations m={m} events={events} admin={admin} />
         {/* Only the person whose specimen it is can name it on that screen,
             so staff browsing someone else's are not pointed there. */}
-        {sample.mine && !events.some((e) => !e.is_expert) && (
+        {sample.mine && !events.some((e) => !e.source_said_expert) && (
           <Meta block>
             {c.identifyPrompt} <a href={determineHref("sample", null)}>{c.identifyLink}</a>
           </Meta>

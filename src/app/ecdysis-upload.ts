@@ -841,9 +841,9 @@ async function districtsOf(db: Kysely<Database>, sampleIds: readonly number[]): 
 export function uploadOccurrenceRow(r: SpecimenRow, page: ArchivePage, collection: EcdysisCollection): unknown[] {
   const cell = csvCellsOf(r, page);
   const fixed = constantsOf(collection);
-  // The determination of record names the specimen only where it is an expert's. A volunteer's goes as history
+  // The determination of record names the specimen only where it counts as an expert's (staff marked its determiner for the name; determination_judged). A volunteer's goes as history
   // alone, so that Ecdysis's own experts are the ones who name a new record.
-  const expert = r.determination_id !== null && r.is_expert === true;
+  const expert = r.determination_id !== null && r.counts_as_expert === true;
   const own: Record<string, unknown> = {
     catalogNumber: r.field_number === null ? null : catalogNumberOf(collection, r.field_number),
     basisOfRecord: "PreservedSpecimen",
@@ -905,7 +905,7 @@ export function uploadIdentificationRows(identifications: readonly Identificatio
     const key = [d.specimen_id, d.scientific_name, d.determiner ?? "", dateIdentified(d.determined_on, d.determined_on_precision) ?? ""]
       .map((part) => symbiotaKey(String(part)))
       .join("\u0000");
-    const current = d.of_record && d.is_expert;
+    const current = d.of_record && d.counts_as_expert;
     const seen = merged.get(key);
     if (seen === undefined) merged.set(key, { row: d, current });
     else if (current && !seen.current) merged.set(key, { row: d, current });

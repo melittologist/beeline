@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
 import { HELD_COLUMNS, loadDeterminationSheet } from "../src/load-determination-sheet.js";
 import type { ReceivedFile } from "../src/received-files.js";
-import { CURRENT_SEASON, createMemoryDb, currentSeasonDate, insertCleanSample, rows } from "./helpers.js";
+import { CURRENT_SEASON, createMemoryDb, currentSeasonDate, insertCleanSample, rows, markEveryName } from "./helpers.js";
 
 /**
  * An expert's own sheet of determinations onto specimens (beeline-t8zv). The
@@ -111,6 +111,9 @@ beforeEach(async () => {
   }
 });
 
+/** A person by display name, for marking the sheet's expert once the load has made them. */
+const personId = async (name: string) => ((await rows(conn, `SELECT entity_id FROM person WHERE display_name = '${name}'`)) as [[number]])[0][0];
+
 describe("loading an expert's sheet", () => {
   test("a row becomes an expert determination with the file, tab and row it came from", async () => {
     await received([row("26000001")]);
@@ -197,6 +200,7 @@ describe("loading an expert's sheet", () => {
        SELECT entity_id, ${sisymbrii}, 'female', ${jackson}, 'A.S.Jackson', true, 'legacy_import', TIMESTAMPTZ '2026-01-01 00:00:00+00'
        FROM specimen WHERE field_number IN ('26000001', '26000002')`,
     );
+    await markEveryName(conn, jackson);
     await received([
       row("26000001", { identifiedBy: "A.S.Jackson" }),
       row("26000002", { family: "Andrenidae", genus: "Andrena", specificEpithet: undefined }),
@@ -206,6 +210,8 @@ describe("loading an expert's sheet", () => {
     expect(result.supersededExpert).toEqual([
       { fieldNumber: "26000002", was: "Lasioglossum sisymbrii", wasBy: "A.S.Jackson", now: "Andrena", nowBy: "S.Burrows" },
     ]);
+    // The sheet's expert (S.Burrows, a person the load made) is marked, as staff mark a taxonomist, so what was recorded counts.
+    await markEveryName(conn, await personId("Skyler Burrows"));
     const ofRecord = await rows(
       conn,
       `SELECT sp.field_number, d.animal_id FROM determination_of_record d JOIN specimen sp ON sp.entity_id = d.specimen_id ORDER BY 1`,
@@ -254,7 +260,12 @@ describe("loading an expert's sheet", () => {
   test("a later sheet dates the determinations that already stand, and keeps a date already there", async () => {
     // The first sheet, undated, as Idaho's of 9 November was.
     await received([row("26000001"), row("26000002")]);
-    expect((await load()).recorded).toBe(2);
+    const first = await load();
+    expect(first.recorded).toBe(2);
+    // The sheet says expert, but nobody has marked its determiner, so the rows do not count and the load says whom.
+    expect(first.notCounted).toEqual(["Skyler Burrows"]);
+    // The sheet's expert is marked, as staff mark taxonomists, so what the sheet recorded counts as an expert's.
+    await markEveryName(conn, await personId("Skyler Burrows"));
     // One specimen's determination of record came with a date of its own.
     await conn.run(`
       UPDATE determination SET determined_on = DATE '${CURRENT_SEASON}-09-01'
@@ -281,6 +292,43 @@ describe("loading an expert's sheet", () => {
       ["26000002", `${CURRENT_SEASON}-09-01`, null],
     ]);
     expect(await load()).toMatchObject({ dated: 0 });
+  });
+
+  test("a re-sent sheet by a determiner nobody has marked is recognised as recorded even when another row has become the record", async () => {
+    await received([row("26000001")]);
+    expect((await load()).recorded).toBe(1);
+    // Ecdysis's name for the specimen is recorded after the sheet's, and is the determination of record (Ecdysis's current name).
+    await conn.run(`
+      INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, recorded_at)
+      SELECT sp.entity_id, d.animal_id, true, 'ecdysis_import', 'x', now() + INTERVAL 1 DAY
+      FROM specimen sp JOIN determination d ON d.specimen_id = sp.entity_id WHERE sp.field_number = '26000001'`);
+    const again: ReceivedFile = { ...FILE, id: "1aResentDriveId", name: "Idaho Bee Atlas Determinations, sent again.xlsx" };
+    dir = await mkdtemp(join(tmpdir(), "determination-sheet-"));
+    await received([row("26000001")], "Determinations", again);
+    expect(await load()).toMatchObject({ recorded: 0, alreadyRecorded: 1 });
+    expect(await rows(conn, `SELECT count(*) FROM determination WHERE channel = 'worksheet_import'`)).toEqual([[1n]]);
+  });
+
+  test("a re-sent sheet dates the determination it matched, never another person's that is the record", async () => {
+    await received([row("26000001")]);
+    expect((await load()).recorded).toBe(1);
+    // Another marked person's undated determination of the same name is recorded later, so it is the record.
+    const [[b]] = (await rows(conn, `INSERT INTO person (display_name) VALUES ('Bea Other') RETURNING entity_id`)) as [[number]];
+    await markEveryName(conn, b);
+    await conn.run(`
+      INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_id, verbatim_identification, recorded_at)
+      SELECT sp.entity_id, d.animal_id, false, 'in_app', ${b}, 'x', now() + INTERVAL 1 DAY
+      FROM specimen sp JOIN determination d ON d.specimen_id = sp.entity_id WHERE sp.field_number = '26000001' AND d.channel = 'worksheet_import'`);
+    await markEveryName(conn, await personId("Skyler Burrows"));
+    expect(await rows(conn, `SELECT determiner_id = ${b} FROM determination_of_record`)).toEqual([[true]]);
+    const again: ReceivedFile = { ...FILE, id: "1aResentDatedDriveId", name: "Idaho Bee Atlas Determinations, dated.xlsx" };
+    dir = await mkdtemp(join(tmpdir(), "determination-sheet-"));
+    await received([row("26000001", { "ID Date": String(CURRENT_SEASON) })], "Determinations", again);
+    expect(await load()).toMatchObject({ recorded: 0, alreadyRecorded: 1, dated: 1 });
+    expect(await rows(conn, `SELECT channel, determined_on_precision FROM determination ORDER BY entity_id`)).toEqual([
+      ["worksheet_import", "year"],
+      ["in_app", null],
+    ]);
   });
 
   test("the tab is the workbook's first unless one is named", async () => {

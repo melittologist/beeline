@@ -121,6 +121,31 @@ export interface LoadEcdysisResult {
   determiners: Array<{ name: string; rows: number; resolved: boolean }>;
 }
 
+/**
+ * Links each nomenclatural adjustment to the determination it renames (beeline-jwjf): the nearest earlier determination
+ * of the same specimen that came from an identification of the same occurrence and is not itself an adjustment. A
+ * missing occurrence id on either side links nothing, since two missing ids are not the same occurrence. The link is worked
+ * out again for every adjustment on each load, and only a row whose link changes is written, so an identification that
+ * arrives later and sits nearer corrects an earlier link. Migration 0151 backfills with the same rule.
+ */
+export const LINK_ADJUSTMENTS_SQL = `
+  UPDATE ecdysis_identification e SET renames_determination_id = n.target
+  FROM (
+    SELECT a.record_id, (
+      SELECT d2.entity_id
+      FROM determination da, ecdysis_identification e2, determination d2
+      WHERE da.entity_id = a.determination_id
+        AND e2.occurrence_id = a.occurrence_id AND d2.entity_id = e2.determination_id
+        AND d2.specimen_id = da.specimen_id AND d2.channel = da.channel
+        AND NOT EXISTS (SELECT 1 FROM ecdysis_identification e3 WHERE e3.determination_id = d2.entity_id AND coalesce(e3.nomenclatural_adjustment, false))
+        AND (d2.recorded_at < da.recorded_at OR (d2.recorded_at = da.recorded_at AND d2.entity_id < da.entity_id))
+      ORDER BY d2.recorded_at DESC, d2.entity_id DESC
+      LIMIT 1) AS target
+    FROM ecdysis_identification a
+    WHERE coalesce(a.nomenclatural_adjustment, false) AND a.occurrence_id IS NOT NULL
+  ) n
+  WHERE n.record_id = e.record_id AND e.renames_determination_id IS DISTINCT FROM n.target`;
+
 export const DEFAULT_TAXON_ALIASES = fileURLToPath(new URL("../ingest/taxon-aliases.csv", import.meta.url));
 export const DEFAULT_DETERMINER_ALIASES = fileURLToPath(new URL("../ingest/determiner-aliases.csv", import.meta.url));
 
@@ -727,7 +752,7 @@ export async function loadEcdysis(conn: DuckDBConnection, opts: LoadEcdysisOptio
        -- name Beeline holds, though Ecdysis shows none (beeline-c8ou).
        SELECT timed.*,
               insertable AND (EXISTS (SELECT 1 FROM determination_of_record r
-                                      WHERE r.specimen_id = timed.specimen_id AND r.is_expert
+                                      WHERE r.specimen_id = timed.specimen_id AND r.counts_as_expert
                                         AND r.channel IN ('in_app', 'worksheet_import') AND r.recorded_at < timed.recorded_at)
                               OR (entered_at IS NULL AND EXISTS (SELECT 1 FROM ecd_candidate c WHERE c.kind = 'record' AND c.occ_id = timed.occ_id AND c.placeholder))) AS takes_over
        FROM timed`,
@@ -790,8 +815,8 @@ export async function loadEcdysis(conn: DuckDBConnection, opts: LoadEcdysisOptio
               -- An expert determination made outside Ecdysis (in Beeline, or on
               -- a worksheet) recorded after the newest Ecdysis event: the
               -- determination of record, which no record displaces.
-              EXISTS (SELECT 1 FROM determination x
-                      WHERE x.specimen_id = events.specimen_id AND x.is_expert
+              EXISTS (SELECT 1 FROM determination_judged x
+                      WHERE x.specimen_id = events.specimen_id AND x.counts_as_expert
                         AND x.channel IN ('in_app', 'worksheet_import') AND x.recorded_at > events.recorded_at) AS later_outside
        FROM events
        QUALIFY row_number() OVER (PARTITION BY specimen_id ORDER BY recorded_at DESC, entity_id IS NULL DESC, entity_id DESC) = 1`,
@@ -804,7 +829,7 @@ export async function loadEcdysis(conn: DuckDBConnection, opts: LoadEcdysisOptio
                 -- With no Ecdysis event yet, any expert determination made in
                 -- Beeline or on a worksheet comes first.
                 CASE WHEN n.specimen_id IS NULL
-                     THEN EXISTS (SELECT 1 FROM determination x WHERE x.specimen_id = c.specimen_id AND x.is_expert
+                     THEN EXISTS (SELECT 1 FROM determination_judged x WHERE x.specimen_id = c.specimen_id AND x.counts_as_expert
                                     AND x.channel IN ('in_app', 'worksheet_import'))
                      ELSE n.later_outside END AS later_outside,
                 coalesce(n.entity_id IS NOT NULL AND n.animal_id = c.animal_id
@@ -1009,6 +1034,7 @@ export async function loadEcdysis(conn: DuckDBConnection, opts: LoadEcdysisOptio
        WHERE f.fate = 'link'`,
       [now.toISOString()],
     );
+    await conn.run(LINK_ADJUSTMENTS_SQL);
     // Reported after the record step: a record that says what the newest
     // event does has nothing filed or waiting this time.
     const unresolvedNames = (

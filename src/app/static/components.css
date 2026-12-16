@@ -1035,6 +1035,11 @@ td:has(.inline-popover[open]) { position: relative; z-index: var(--layer-menu); 
 .combobox-panel li[aria-selected="true"], .combobox-panel li:hover { background: var(--md-sys-color-secondary-container); }
 .combobox-panel li .meta { margin-left: auto; padding-left: var(--space-4); }
 .combobox-panel > .meta { padding: var(--space-2) var(--space-3); margin: 0; }
+/* The taxon filter's suggestions read as one run of text: the rank and family follow the name, not pushed to the far edge, and the
+   list is as tall as its suggestions. The minimum height above (beeline-dg6f) keeps one row of the Identify specimens list in view
+   in a short window, which only that picker needs; the other comboboxes keep it. */
+taxon-filter-box .combobox-panel > ul { min-height: 0; }
+taxon-filter-box .combobox-panel li .meta { margin-left: 0; padding-left: 0; }
 
 /* ── Your bees (beeline-fiay) ─────────────────────────────────────────────
    The chart's ramp is its own, not the theme's: one blue, finest darkest,

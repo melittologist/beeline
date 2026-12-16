@@ -831,8 +831,10 @@ describe("the nightly and a refused sample snapshot (beeline-hrw)", () => {
     // refusal fails the run, so the refusal neither skips it nor waits on it.
     expect(steps.indexOf("fetch taxa")).toBe(steps.indexOf("name localities") + 1);
     // The stored observation fields, places and localities are checked after the places are fetched and before
-    // promotion refreshes them, so a copy a writer forgot to refresh is seen. The stored methods are checked last of all.
-    expect(steps.at(-1)).toBe("check stored sample methods");
+    // promotion refreshes them, so a copy a writer forgot to refresh is seen. The stored methods are checked next to last, and
+    // the nodes staff's expert marks cover last of all (beeline-jwjf).
+    expect(steps.at(-1)).toBe("check expert coverage");
+    expect(steps.at(-2)).toBe("check stored sample methods");
     expect(steps.indexOf("check stored observation fields")).toBe(steps.indexOf("fetch places") + 1);
     expect(steps.indexOf("check stored observation places")).toBe(steps.indexOf("check stored observation fields") + 1);
     expect(steps.indexOf("check stored observation localities")).toBe(steps.indexOf("check stored observation places") + 1);
@@ -878,8 +880,8 @@ describe("the nightly and a county from the coordinates (beeline-313x)", () => {
     expect(run.outcome).toBe("succeeded");
     expect(run.detail).toContain("1 county(ies) written from the coordinates");
     expect(steps.indexOf("record county changes")).toBe(steps.indexOf("find areas") + 1);
-    // A clean store passes the closing checks on the stored observation fields and the stored methods.
-    expect(steps.at(-1)).toBe("check stored sample methods");
+    // A clean store passes the closing checks on the stored observation fields, the stored methods and the expert coverage.
+    expect(steps.at(-1)).toBe("check expert coverage");
     const sample = await deps.db.selectFrom("sample").select("county").where("entity_id", "=", id).executeTakeFirstOrThrow();
     expect(sample.county).toBe("Benton");
     // The first pass baselined the log; the county is the second pass's, and
@@ -916,5 +918,21 @@ describe("the nightly and the stored methods (beeline-ni5m.15)", () => {
     expect(run.outcome).toBe("failed");
     expect(run.detail).toContain("1 sample(s) have a method, trap count, effort or kind out of step with what they say (method: 1)");
     expect(run.detail).not.toContain("SECRET-7");
+  });
+});
+
+describe("the closing checks on expert marks", () => {
+  it("turn a failure of the name check into a message, but never a stopped run", async () => {
+    const { closingExpertChecks } = await import("../src/app/jobs/registry.js");
+    const conn = {} as never;
+    const ok = async () => null;
+    const boom = async () => {
+      throw new Error("disk full");
+    };
+    expect(await closingExpertChecks(conn, undefined, { coverage: ok, names: boom })).toBe("determiner names not checked (disk full)");
+    expect(await closingExpertChecks(conn, new AbortController().signal, { coverage: async () => "repaired", names: ok })).toBe("repaired");
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(closingExpertChecks(conn, stopped.signal, { coverage: ok, names: boom })).rejects.toThrow("disk full");
   });
 });

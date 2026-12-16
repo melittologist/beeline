@@ -15,9 +15,12 @@
 -- volunteer's own that Washington's staff uploaded to Ecdysis (514 on the store
 -- of 2026-11-11, 469 of them the collector's). Two determinations naming nobody,
 -- or one, stay one stretch, so the old Beeline's unattributed copy of a name
--- and Ecdysis's repeat of it are still one. Expert determinations only: a volunteer's own name for
--- their bee is not news to them, and an expert's stays the record whatever
--- a volunteer says after it (schema/110).
+-- and Ecdysis's repeat of it are still one. Expert determinations only, which
+-- are those that count as an expert's (determination_judged, schema/109;
+-- beeline-jwjf): a volunteer's own name for their bee is not news to them, and
+-- an expert's stays the record whatever a volunteer says after it, and a later one that counts supersedes an earlier one (schema/110).
+-- An Ecdysis identification by somebody staff have not marked as competent in
+-- its name is left out, though Ecdysis's current name stays the record.
 --
 -- WHEN IT WAS IDENTIFIED, which is what the front page orders by, is the
 -- earliest evidence any of the stretch's determinations carries:
@@ -51,10 +54,13 @@
 -- stretches are dated, against 45,120 if a later repeat dated the old
 -- Beeline's names; an expert confirming such a name, being a different known
 -- person, still starts a stretch of its own and is dated.
+-- The order of a specimen's determinations, oldest to newest, is determination_judged's: its rows outranked first (the old
+-- Beeline's volunteer-field name where the specimen also has an expert-field one), then recorded_at, then entity_id, so the
+-- latest stretch is the determination of record's (schema/110) wherever that determination counts.
 CREATE VIEW expert_identification AS
 WITH evidence AS (
   SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier,
-         d.determiner_id, d.determiner_name, d.recorded_at,
+         d.determiner_id, d.determiner_name, d.determiner_person_id AS person_id, d.recorded_at, d.outranked,
          coalesce(ei.nomenclatural_adjustment, false) AS is_adjustment,
          CASE
            WHEN d.determined_on IS NOT NULL AND d.determined_on_precision IS NULL
@@ -72,14 +78,14 @@ WITH evidence AS (
            WHEN d.channel = 'ecdysis_import' THEN 1
            ELSE 0
          END AS evidence_is_bound
-  FROM determination d
+  FROM determination_judged d
   -- One row per determination: several recordIDs can point at one event (a
   -- history row linked to the record's event carries no entry time), and a
   -- row each would date it by recorded_at as well as by its entry time.
   LEFT JOIN (SELECT determination_id, min(entered_at) AS entered_at, bool_or(nomenclatural_adjustment) AS nomenclatural_adjustment
              FROM ecdysis_identification GROUP BY determination_id) ei ON ei.determination_id = d.entity_id
   LEFT JOIN worksheet_determination wd ON wd.determination_id = d.entity_id
-  WHERE d.is_expert
+  WHERE d.counts_as_expert
 ),
 -- Runs of one name and qualifier, before people are considered.
 name_marked AS (
@@ -89,12 +95,12 @@ name_marked AS (
                 AND lag(e.qualifier) OVER w IS NOT DISTINCT FROM e.qualifier
               THEN 0 ELSE 1 END AS new_name
   FROM evidence e
-  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.recorded_at, e.entity_id)
+  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.outranked DESC, e.recorded_at, e.entity_id)
 ),
 name_runs AS (
   SELECT n.*,
          sum(n.new_name) OVER (
-           PARTITION BY n.specimen_id ORDER BY n.recorded_at, n.entity_id
+           PARTITION BY n.specimen_id ORDER BY n.outranked DESC, n.recorded_at, n.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS name_run
   FROM name_marked n
@@ -103,21 +109,23 @@ name_runs AS (
 -- determination, within the run of that name: so a repeat naming nobody
 -- between a volunteer's name and an expert's confirmation of it does not hide
 -- the change of person, and a person who gave an earlier name is never
--- compared with one who gives the next. Portable without IGNORE NULLS: a
+-- compared with one who gives the next. People are compared as persons: a determination whose determiner is a name
+-- the alias table binds to a person is that person's (determination_judged.determiner_person_id), so the same person
+-- written two ways stays in one stretch. Portable without IGNORE NULLS: a
 -- running count of determinations that name somebody groups each with the
 -- last one that did, which heads its group.
 known_run AS (
   SELECT r.*,
-         count(r.determiner_id) OVER (
-           PARTITION BY r.specimen_id, r.name_run ORDER BY r.recorded_at, r.entity_id
+         count(r.person_id) OVER (
+           PARTITION BY r.specimen_id, r.name_run ORDER BY r.outranked DESC, r.recorded_at, r.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS known_seq
   FROM name_runs r
 ),
 known AS (
   SELECT k.*,
-         first_value(k.determiner_id) OVER (
-           PARTITION BY k.specimen_id, k.name_run, k.known_seq ORDER BY k.recorded_at, k.entity_id
+         first_value(k.person_id) OVER (
+           PARTITION BY k.specimen_id, k.name_run, k.known_seq ORDER BY k.outranked DESC, k.recorded_at, k.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS last_known_id
   FROM known_run k
@@ -127,16 +135,16 @@ marked AS (
          CASE WHEN lag(e.entity_id) OVER w IS NOT NULL
                 AND lag(e.animal_id) OVER w IS NOT DISTINCT FROM e.animal_id
                 AND lag(e.qualifier) OVER w IS NOT DISTINCT FROM e.qualifier
-                AND (lag(e.last_known_id) OVER w IS NULL OR e.determiner_id IS NULL
-                     OR lag(e.last_known_id) OVER w = e.determiner_id)
+                AND (lag(e.last_known_id) OVER w IS NULL OR e.person_id IS NULL
+                     OR lag(e.last_known_id) OVER w = e.person_id)
               THEN 0 ELSE 1 END AS starts_stretch
   FROM known e
-  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.recorded_at, e.entity_id)
+  WINDOW w AS (PARTITION BY e.specimen_id ORDER BY e.outranked DESC, e.recorded_at, e.entity_id)
 ),
 numbered AS (
   SELECT m.*,
          sum(m.starts_stretch) OVER (
-           PARTITION BY m.specimen_id ORDER BY m.recorded_at, m.entity_id
+           PARTITION BY m.specimen_id ORDER BY m.outranked DESC, m.recorded_at, m.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS stretch
   FROM marked m
@@ -150,7 +158,7 @@ credited AS (
          first_value(n.entity_id) OVER (
            PARTITION BY n.specimen_id, n.stretch
            ORDER BY CASE WHEN n.determiner_id IS NULL AND n.determiner_name IS NULL THEN 1 ELSE 0 END,
-                    n.recorded_at, n.entity_id
+                    n.outranked DESC, n.recorded_at, n.entity_id
            ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
          ) AS credited_entity_id,
          -- Whether the stretch's earliest evidence is only a bound. An
@@ -201,7 +209,7 @@ SELECT s.specimen_id, CAST(s.stretch AS INTEGER) AS stretch, s.animal_id, s.qual
 FROM stretches s
 WINDOW w AS (PARTITION BY s.specimen_id ORDER BY s.stretch);
 
-COMMENT ON VIEW expert_identification IS 'One row per stretch of a specimen''s expert determinations that agree on the name (node and qualifier), in the order Beeline recorded them: when an expert first named the bee, each time an expert changed the name, and each time a different known person confirmed it (beeline-xegx). A repeat of the same name, such as Ecdysis re-recording what the old Beeline held, is not a new row.';
+COMMENT ON VIEW expert_identification IS 'One row per stretch of a specimen''s determinations that count as an expert''s (determination_judged) and agree on the name (node and qualifier), in the order Beeline recorded them: when an expert first named the bee, each time an expert changed the name, and each time a different known person confirmed it (beeline-xegx). A repeat of the same name, such as Ecdysis re-recording what the old Beeline held, is not a new row.';
 COMMENT ON COLUMN expert_identification.stretch IS 'The stretch''s place in the specimen''s history, from 1.';
 COMMENT ON COLUMN expert_identification.determiner_id IS 'The person Beeline knows, from the first determination in the stretch that names anybody.';
 COMMENT ON COLUMN expert_identification.determiner_name IS 'The name as written, from the same determination as determiner_id.';
@@ -209,7 +217,7 @@ COMMENT ON COLUMN expert_identification.identified_at IS 'The earliest evidence 
 COMMENT ON COLUMN expert_identification.identified_at_is_bound IS 'True when identified_at is only the latest the name could have been given: the time an expert''s sheet was sent, the sheet stating no day, or Beeline''s record of an Ecdysis identification that came with no entry time.';
 COMMENT ON COLUMN expert_identification.first_recorded_at IS 'When Beeline first recorded this name for the specimen.';
 COMMENT ON COLUMN expert_identification.previous_animal_id IS 'The name the stretch before said, if any: what an expert changed it from.';
-COMMENT ON COLUMN expert_identification.previous_determiner_id IS 'Who gave the name the stretch before, if Beeline knows them: a volunteer, where Washington''s staff uploaded the collector''s own identification to Ecdysis, where it reads as an expert''s.';
+COMMENT ON COLUMN expert_identification.previous_determiner_id IS 'Who gave the name the stretch before, if Beeline knows them. Always somebody who counts as an expert for that name or somebody whose source called the identification expert and whom Beeline cannot tell from an expert; a volunteer whose identification Washington''s staff uploaded to Ecdysis is left out of the stretches unless staff marked them as competent in the name.';
 COMMENT ON COLUMN expert_identification.previous_determiner_name IS 'Who gave the name the stretch before, as written there.';
-COMMENT ON COLUMN expert_identification.is_latest IS 'Whether this is the expert name the specimen has now, which is its determination of record (schema/110).';
+COMMENT ON COLUMN expert_identification.is_latest IS 'Whether this is the latest expert name the specimen has, the last stretch of those that count as an expert''s (determination_judged). It is the determination of record (schema/110), except where Ecdysis holds the specimen and its current identification is by somebody who does not count for the name, in which case the record follows Ecdysis.';
 COMMENT ON COLUMN expert_identification.is_nomenclatural_adjustment IS 'True when every determination in the stretch is Symbiota''s taxonomy update renaming the record, with no determiner (ecdysis_identification.nomenclatural_adjustment, beeline-uhx1). Nobody identified the bee, so the front page and Your bees leave the stretch out; it stays here because it is the name the specimen has.';

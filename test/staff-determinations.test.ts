@@ -4,7 +4,7 @@ import { NOTE_COLUMN } from "../src/app/upload-plan.js";
 import { determinationPlan, recordDeterminations } from "../src/app/upload-determinations.js";
 import { planUpload } from "../src/app/upload-plan.js";
 import { IMPERSONATING_COOKIE } from "../src/app/acting.js";
-import { CURRENT_SEASON, rows } from "./helpers.js";
+import { CURRENT_SEASON, markEveryName, rows } from "./helpers.js";
 import { UPLOAD_TODAY, edited, matrixOf, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 
 /**
@@ -209,6 +209,21 @@ describe("a staff member's determinations", () => {
       [String(f.ids.a2), "true", "Ed Expert"],
       [String(f.ids.a3), "false", "Pat Plain"],
     ]);
+  });
+
+  it("judges a carried-over name with no linked person as the person the alias table gives it, in the preview and as saved", async () => {
+    const f = await uploadFixture();
+    const ed = await person(f, "Ed Expert");
+    await markEveryName(f.conn, ed);
+    const bytes = edited(await f.file(), [{ id: f.ids.a1, set: { scientificName: "Bombus", dateIdentified: IN("08-01") } }]);
+    // Dee Determiner is only a name on a1's determination, so the line is not expert while the table does not know the name.
+    const plain = await preview(f, bytes);
+    expect(plain.html).toContain(p.determinationsBy(1, "Dee Determiner", false));
+    await f.conn.run(`INSERT INTO determiner_alias (alias_key, alias, person, person_id) VALUES ('dee determiner', 'Dee Determiner', 'Ed Expert', ${ed})`);
+    const { href, digest, html } = await preview(f, bytes);
+    expect(html).toContain(p.determinationsBy(1, "Dee Determiner", true));
+    await record(f, href, digest!);
+    expect((await written(f)).map((r) => [r[0], r[1], r[2]])).toEqual([[String(f.ids.a1), "true", "Dee Determiner"]]);
   });
 
   it("loads a file from before the expert column was dropped, and ignores that column if a file has it", async () => {

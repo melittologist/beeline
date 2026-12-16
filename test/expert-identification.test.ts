@@ -4,7 +4,7 @@ import { beesByYear, classify, identificationBatches, taxaFound } from "../src/a
 import { createApp } from "../src/app/server.js";
 import type { InatClient } from "../src/app/auth.js";
 import { en } from "../src/app/messages/en.js";
-import { createMemoryDb, insertCleanSample, rows, scratchPaths, SETTLED_SEASON, CURRENT_SEASON } from "./helpers.js";
+import { createMemoryDb, insertCleanSample, rows, scratchPaths, SETTLED_SEASON, CURRENT_SEASON, markEveryName } from "./helpers.js";
 
 /**
  * What experts said each specimen is, as the front page tells it
@@ -66,6 +66,8 @@ async function fixture() {
                ${extra.on === undefined ? "NULL" : `DATE '${extra.on}'`}, ${extra.precision === undefined ? "NULL" : `'${extra.precision}'`},
                TIMESTAMPTZ '${recorded}') RETURNING entity_id`,
     );
+    // An expert determination by a person counts once staff have marked that person.
+    if (extra.by !== undefined) await markEveryName(conn, extra.by);
     if (channel === "ecdysis_import") {
       await conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, entered_at)
                       VALUES ('r${++record}', ${id}, ${extra.enteredAt === undefined ? "NULL" : `TIMESTAMP '${extra.enteredAt}'`})`);
@@ -276,6 +278,23 @@ describe("identifications in batches (Your bees, and the front page)", () => {
     expect(batches.map((b) => [b.identified_at.toISOString(), b.kinds.map((k) => [k.kind, k.count, k.own])])).toEqual([
       ["2026-10-01T17:00:00.000Z", [["confirmed", 1, 1]]],
     ]);
+  });
+
+  it("compares people as persons: a name the alias table binds is the person it stands for (beeline-jwjf)", async () => {
+    const { conn, ada, lin, spec, expert } = await fixture();
+    await markEveryName(conn, ada);
+    await markEveryName(conn, lin);
+    await conn.run(`INSERT INTO determiner_alias (alias_key, alias, person, person_id) VALUES ('a. adams', 'A. Adams', 'Ada Adams', ${ada})`);
+    // Ada written as an alias, then Ada by id: one person, so one stretch.
+    const same = await spec("26000101");
+    await expert(same, "Bombus mixtus", "ecdysis_import", "2026-03-02 08:00:00Z", { enteredAt: "2026-03-01 10:00:00", byName: "A. Adams" });
+    await expert(same, "Bombus mixtus", "ecdysis_import", "2026-10-02 08:00:00Z", { enteredAt: "2026-10-01 10:00:00", by: ada });
+    expect(await rows(conn, `SELECT count(*) FROM expert_identification WHERE specimen_id = ${same}`)).toEqual([[1n]]);
+    // Ada by alias, then Lin by id confirming the same name: two persons, two stretches.
+    const other = await spec("26000102");
+    await expert(other, "Bombus mixtus", "ecdysis_import", "2026-03-02 08:00:00Z", { enteredAt: "2026-03-01 10:00:00", byName: "A. Adams" });
+    await expert(other, "Bombus mixtus", "ecdysis_import", "2026-10-02 08:00:00Z", { enteredAt: "2026-10-01 10:00:00", by: lin });
+    expect(await rows(conn, `SELECT count(*) FROM expert_identification WHERE specimen_id = ${other}`)).toEqual([[2n]]);
   });
 
   it("still sees the confirmation when a repeat naming nobody comes between", async () => {

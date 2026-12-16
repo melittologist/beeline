@@ -19,7 +19,7 @@ How each part of Beeline works, one file per area. Read the file for the area yo
 - [Files people send, and expert determination sheets](files-people-send-and-expert-sheets.md) — `src/received-files.ts`, `src/load-determination-sheet.ts`
 - [Copy](copy.md) — `src/app/messages/`
 - [A value that is not there](a-value-that-is-not-there.md) — `src/app/views/components/text.tsx`
-- [Determinations and names](determinations-and-names.md) — `schema/020`, `schema/115`
+- [Determinations and names](determinations-and-names.md) — `schema/020`, `schema/109`, `schema/115`, `schema/181`
 - [The roster](the-roster.md) — `src/app/roster.ts`, `src/app/views/roster.tsx`
 - [The person's own page, and the overlay](the-persons-own-page-and-the-overlay.md) — `src/person-overlay.ts`, `src/apply-person-overlay.ts`
 - [Collectors Beeline doesn't know](collectors-beeline-doesnt-know.md) — `src/app/unclaimed.ts`, `src/app/views/unclaimed.tsx`

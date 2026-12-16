@@ -181,7 +181,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
-import { decideExpert, expertStanding, listExperts } from "../expert-determiners.js";
+import { applyExpertMarks, decideExpert, expertStanding, listExperts, markableNode, type MarkChange } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
 import { loadDashboard } from "./dashboard.js";
@@ -4830,16 +4830,39 @@ export function createApp({
       return { ok: true, outcome: decided.outcome, person_id: id, was: decided.was, instruction: input.instruction };
     });
 
-  /** Mark a person as an expert determiner, or not, for the API (beeline-kgyd.17); the page's form calls decideExpert the same way. */
+  /** Mark a person as an expert determiner for a taxon or for every name, or take that mark away, for the API (beeline-kgyd.17, beeline-jwjf); the page's form calls decideExpert the same way. */
   const setExpert: PeopleDeps["setExpert"] = (input) =>
     oneDecisionAtATime(async () => {
       const handle = parsePersonHandle(input.handle);
       const id = handle === null ? null : await resolvePersonHandle(db, handle);
       if (id === null) return { ok: false, refusal: "not_found" };
-      const decided = await decideExpert(db, { personId: id, isExpert: input.expert, decidedBy: input.author, reason: input.reason, reference: input.reference });
+      // Every taxon is found first, so a name the tree lacks refuses the whole request before anything is written.
+      const changes: MarkChange[] = [];
+      for (const change of input.changes) {
+        let animalId: number | null = null;
+        if (change.taxon !== null) {
+          animalId = await markableNode(db, change.taxon.rank, change.taxon.name);
+          if (animalId === null) return { ok: false, refusal: "invalid", problem: `No ${change.taxon.rank} named ${change.taxon.name} is in the tree.` };
+        }
+        changes.push({ animalId, isExpert: change.expert });
+      }
+      const decided = await applyExpertMarks(db, { personId: id, changes, decidedBy: input.author, reason: input.reason, reference: input.reference });
+      if (!decided.ok && decided.refusal === "taxon_rank") {
+        return { ok: false, refusal: "invalid", problem: `${decided.name} is a ${decided.rank}, which can be filed elsewhere later. Mark the genus or family it belongs to, or a species.` };
+      }
       if (!decided.ok) return { ok: false, refusal: "not_found" };
       const person = await db.selectFrom("person").select("display_name").where("entity_id", "=", id).executeTakeFirstOrThrow();
-      return { ok: true, outcome: decided.outcome, person_id: id, display_name: person.display_name, expert: input.expert };
+      const first = input.changes[0]!;
+      const standing = input.listed ? (await expertStanding(db, id)).isExpert : first.expert;
+      return {
+        ok: true,
+        outcome: decided.outcome,
+        person_id: id,
+        display_name: person.display_name,
+        expert: standing,
+        taxon: input.listed ? null : first.taxon,
+        marks: input.listed ? input.changes : null,
+      };
     });
 
   const setMembership: PeopleDeps["setMembership"] = (input) =>
@@ -4963,24 +4986,44 @@ export function createApp({
     );
   });
 
-  // Whether the person is an expert determiner (beeline-kgyd.16). Admin only, and refused while viewing as somebody
-  // else; a cross-origin POST is stopped earlier, by the CSRF check every write passes.
+  // The names a person is an expert determiner for (beeline-kgyd.16, beeline-jwjf): add a mark for a taxon or for every name, or
+  // take one away. Admin only, and refused while viewing as somebody else; a cross-origin POST is stopped earlier, by the
+  // CSRF check every write passes.
   app.post("/people/:id/expert", async (c) => {
     if (c.get("acting").impersonating) return c.text(c.get("m").errors.readOnlyImpersonating, 403);
     if (!c.get("admin")) return c.text("Admins only.", 403);
     const m = c.get("m");
     const form = await c.req.formData();
     const choice = text(form, "expert");
-    if (choice !== "yes" && choice !== "no") return showPerson(c, undefined, m.people.expertBadChoice);
+    const scope = text(form, "scope");
+    if ((choice !== "yes" && choice !== "no") || (scope !== "taxon" && scope !== "all" && scope !== "node")) return showPerson(c, undefined, m.people.expertBadChoice);
+    let animalId: number | null = null;
+    let named = m.people.expertEveryName;
+    if (scope === "node") {
+      // The remove button names the mark's node by id, so a node that has left the tree can still be removed.
+      const raw = text(form, "animal_id").trim();
+      if (!/^\d{1,15}$/.test(raw)) return showPerson(c, undefined, m.people.expertBadChoice);
+      animalId = Number(raw);
+      const found = (await sql<{ rank: string; scientific_name: string }>`SELECT rank, scientific_name FROM animal WHERE entity_id = ${animalId}`.execute(db)).rows[0];
+      named = found === undefined ? m.people.expertNodeGone : `${found.scientific_name} (${found.rank})`;
+    } else if (scope === "taxon") {
+      const name = text(form, "taxon").trim();
+      const rank = text(form, "taxon_rank").trim();
+      if (name === "" || rank === "") return showPerson(c, undefined, m.people.expertTaxonMissing);
+      animalId = await markableNode(db, rank, name);
+      if (animalId === null) return showPerson(c, undefined, m.people.expertTaxonUnknown(rank, name));
+      named = `${name} (${rank})`;
+    }
     // The URL's person is found inside the turn, as decideInTurn does: a decision waiting ahead of this one may move a
     // login to another person, and the mark must go to whoever the URL names when it is written.
     const decided = await oneDecisionAtATime(async () => {
       const person = await personFromUrl(c);
-      if (person === null) return { ok: false as const };
-      return decideExpert(db, { personId: person.person_id, isExpert: choice === "yes", decidedBy: c.get("session").login, reason: text(form, "reason") });
+      if (person === null) return { ok: false as const, refusal: "unknown_person" as const };
+      return decideExpert(db, { personId: person.person_id, isExpert: choice === "yes", animalId, decidedBy: c.get("session").login, reason: text(form, "reason") });
     });
+    if (!decided.ok && decided.refusal === "taxon_rank") return showPerson(c, undefined, m.people.expertTaxonRank(decided.rank, decided.name));
     if (!decided.ok) return errorResponse(c, "notFound", { message: m.people.notFound });
-    return showPerson(c, decided.outcome === "unchanged" ? m.people.expertUnchanged : choice === "yes" ? m.people.expertSavedYes : m.people.expertSavedNo);
+    return showPerson(c, decided.outcome === "unchanged" ? m.people.expertUnchanged : choice === "yes" ? m.people.expertSavedMark(named) : m.people.expertSavedRemoved(named));
   });
 
   app.post("/people/:id/membership", (c) => decide(c, (form) => [["home_atlas", text(form, "home_atlas")]]));

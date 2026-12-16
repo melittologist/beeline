@@ -7,7 +7,7 @@ import { createApp } from "../src/app/server.js";
 import { en } from "../src/app/messages/en.js";
 import { ALL, EMPTY_QUERY, STAFF_READER, SPECIMEN_SORT_KEYS, listSpecimens, nameDeterminations, specimenPageQuery, type ListingQuery } from "../src/app/listings.js";
 import type { Database } from "../src/model.js";
-import { SETTLED_SEASON, createMemoryDb, insertCleanSample, rows, scratchPaths } from "./helpers.js";
+import { SETTLED_SEASON, createMemoryDb, insertCleanSample, rows, scratchPaths, markStoredExperts, unmarkEveryName } from "./helpers.js";
 
 /**
  * The Determination column of the Specimens listing (beeline-wpqm.7): one cell, two lines, the specimen's newest
@@ -22,7 +22,7 @@ const unusedInat: InatClient = {
 const copy = en.listings.specimens;
 
 /** The statement that reads the two determinations, recognised by its window. */
-const READS_DETERMINATIONS = "PARTITION BY x.specimen_id, x.is_expert";
+const READS_DETERMINATIONS = "PARTITION BY x.specimen_id, x.counts_as_expert";
 
 const day = (month: number, dayOfMonth: number) => new Date(`${SETTLED_SEASON}-${String(month).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}T12:00:00`);
 const dayText = (month: number, dayOfMonth: number) => en.format.date(day(month, dayOfMonth));
@@ -94,6 +94,7 @@ async function setup(readAs: "staff" | "volunteer" = "staff") {
   await determine(5, { name: "Andrena", expert: true, by: ed, on: `${SETTLED_SEASON}-03-01`, ago: "'10 days'" });
   await determine(5, { name: "Bombus", expert: true, by: ed, on: `${SETTLED_SEASON}-03-02`, ago: "'2 days'" });
 
+  await markStoredExperts(conn);
   const app = createApp({
     ...(await scratchPaths()),
     db,
@@ -130,6 +131,18 @@ describe("the Determination cell", () => {
       `Volunteer: Andrena (Vera Quillfeather, ${dayText(5, 2)})`,
       `Expert: Bombus vosnesenskii (Ed Marlowe, ${dayText(6, 3)})`,
     ]);
+  });
+
+  it("shows a determination the source called expert on the volunteer line when staff have not marked its determiner (beeline-jwjf)", async () => {
+    const { getText, conn } = await setup();
+    const [[ed]] = (await rows(conn, `SELECT entity_id FROM person WHERE display_name = 'Ed Marlowe'`)) as [[number]];
+    await unmarkEveryName(conn, ed);
+    const html = await getText("/specimens?scope=all");
+    // Specimen 1's Bombus vosnesenskii was Ed's, and no longer counts as an expert's: the expert line is empty. It is
+    // now the newest of the volunteer line, since the old system's volunteer-field name is outranked by an expert-field one.
+    expect(cellOf(html, "26000001")).toEqual([`Volunteer: Bombus vosnesenskii (Ed Marlowe, ${dayText(6, 3)})`, `Expert: ${copy.noExpertDetermination}`]);
+    // Specimen 3 names Ed only as written, with no person to judge, so the source's word stands.
+    expect(cellOf(html, "26000003")[1]).toContain("Ed Marlowe");
   });
 
   it("writes a name with its rank styling and a qualifier before the epithet, as the listing always has", async () => {

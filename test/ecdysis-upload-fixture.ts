@@ -5,7 +5,7 @@ import { strToU8, zipSync } from "fflate";
 import { createKysely } from "../src/db.js";
 import { cachedArchivePath, ECDYSIS_COLLECTIONS, readMarkerPath, type EcdysisCollection } from "../src/fetch-ecdysis.js";
 import { UPLOAD_CONSTANTS } from "../src/app/ecdysis-upload.js";
-import { CURRENT_SEASON, SETTLED_SEASON, createMemoryDb, insertCleanSample, rows } from "./helpers.js";
+import { CURRENT_SEASON, SETTLED_SEASON, createMemoryDb, insertCleanSample, rows, markStoredExperts } from "./helpers.js";
 
 /**
  * A store with invented people and specimens for the upload to Ecdysis
@@ -76,7 +76,7 @@ export async function fixture() {
                ${extra.on === undefined ? "NULL" : `DATE '${extra.on}'`}, ${extra.precision === undefined ? "NULL" : `'${extra.precision}'`},
                ${extra.sex === undefined ? "NULL" : `'${extra.sex}'`}, ${extra.caste === undefined ? "NULL" : `'${extra.caste}'`},
                ${extra.qualifier === undefined ? "NULL" : `'${extra.qualifier}'`}, TIMESTAMPTZ '${extra.recorded ?? "2026-05-01 10:00:00"}+00')`,
-    );
+    ).then(() => markStoredExperts(conn));
   const dir = await mkdtemp(join(tmpdir(), "beeline-ecdysis-"));
   /**
    * The archive last downloaded for a collection, holding these catalog numbers (some of which match no specimen),
