@@ -27,3 +27,25 @@ JOIN specimen sp ON sp.entity_id = rq.specimen_id
 LEFT JOIN pending_reprint pr ON pr.reprint_request_id = q.reprint_request_id
 LEFT JOIN printable_reprint pt ON pt.reprint_request_id = q.reprint_request_id;
 COMMENT ON VIEW print_queue IS 'One row per reprint request in a person''s print queue (reprint_queue_person), with a status: waiting (their next run takes it), held (waiting, but a flag that blocks printing, a missing field number, or an elevation its sample is still waiting for stops it), answered (a run already prepared its label, which may be unprinted) or withdrawn (the request was taken back). The queue is built from the events, not from what can print, so a reprint that cannot print yet still shows with its reason.';
+
+-- A person's queued samples (beeline-h35m, part 2): the queueing events left-joined
+-- to what can print, so a queued sample that cannot print yet still shows. status:
+-- waiting (their next run takes its labels: it is in pending_print_sample and no
+-- elevation is being read again), held (it has labels waiting but a flag, its
+-- place, its release or its elevation stops them) and empty (it has no labels
+-- waiting any more: the count was lowered, the request taken back). Not asked
+-- of the run: preparing a run is the freeze, which reads pending_print_sample.
+-- The tests of absence read a column the join does not equate (waiting,
+-- pending_count), not the joined key.
+CREATE VIEW print_queue_sample AS
+SELECT q.person_id, q.sample_id, s.sample_number, q.decided_by, q.decided_at, q.note,
+       CAST(coalesce(w.waiting, 0) AS INTEGER) AS labels,
+       CASE WHEN w.waiting IS NULL THEN 'empty'
+            WHEN pp.pending_count IS NULL THEN 'held'
+            WHEN EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = q.sample_id) THEN 'held'
+            ELSE 'waiting' END AS status
+FROM sample_queue_person q
+JOIN sample s ON s.entity_id = q.sample_id
+LEFT JOIN sample_labels_waiting w ON w.sample_id = q.sample_id
+LEFT JOIN pending_print_sample pp ON pp.sample_id = q.sample_id;
+COMMENT ON VIEW print_queue_sample IS 'One row per sample in a person''s print queue (sample_queue_person), with how many labels it has waiting (labels, as sample_labels_waiting counts them) and a status: waiting (their next run freezes it: it is in pending_print_sample and its elevation is not being read again), held (it has labels waiting but a flag that blocks printing, its place not yet worked out, a settled season with no release, or an elevation being read again stops them) or empty (no labels are waiting for it any more). The queue is built from the events, not from what can print, so a sample that cannot print yet still shows.';
