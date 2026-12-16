@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -308,6 +308,10 @@ describe("naming who a reprint goes to (0138)", () => {
     expect(
       await rows(conn, "SELECT printing_count, collector_printing_count FROM sample_label_in_progress"),
     ).toEqual([[1, 1]]);
+    // 0151 (beeline-h35m) restates print_scope_reprint's comment, so 0138 alone no longer matches the schema:
+    // apply that one statement, as a deployed store has by now.
+    const later = (await readFile(join(MIGRATIONS_DIR, "0151-print-queue.sql"), "utf8")).match(/COMMENT ON VIEW print_scope_reprint IS '(?:[^']|'')*';/)![0];
+    await conn.run(later);
     expect(await schemaDrift(conn)).toEqual([]);
   });
 });
