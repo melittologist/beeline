@@ -1061,7 +1061,7 @@ function PrintRelease({ m, sample, queue }: { m: Messages; sample: SampleDetail;
   return (
     <>
       {withdrawn}
-      <Meta block>{t.hint(sample.labels_to_print, sample.settled, sample.follows_point_when_released)}</Meta>
+      <Meta block>{t.hint(sample.labels_to_print, sample.settled, sample.follows_point_when_released, queue)}</Meta>
       <form method="post" action={action} class="form-column">
         <TextField id="release-note" name="note" label={t.note} />
         <p class="row">
@@ -1245,7 +1245,7 @@ function AdditionalSpecimens({ m, sample, additional, queue }: { m: Messages; sa
           <summary class="button outlined">{t.open}</summary>
           <form method="post" action={action} class="form-column">
             <input type="hidden" name="seen" value={String(additional.total)} />
-            <Meta block>{t.hint}</Meta>
+            <Meta block>{t.hint(queue)}</Meta>
             <QuantityField m={m} max={999999 - additional.total} />
             <TextField id="additional-note" name="note" label={t.note} />
             <p class="row">
@@ -1420,6 +1420,7 @@ export function SamplePage({
   additional,
   printQueue = { queue: null, blocker: null },
   mayQueue = false,
+  queueMoved = null,
 }: {
   m: Messages;
   sample: SampleDetail;
@@ -1446,6 +1447,8 @@ export function SamplePage({
   printQueue?: { queue: { name: string; mine: boolean } | null; blocker: "no_labels" | "not_released" | "printing" | null };
   /** The reader is staff and not impersonating: they may put the labels in their own queue. */
   mayQueue?: boolean;
+  /** What the move that brought the reader back here did, said once, so a press that changed nothing says why (beeline-h35m). */
+  queueMoved?: { moved: number; taken: number; alreadyThere: number; inOthersQueue: number; elsewhere: number; samplesMoved: number; noLabels: number; notReleased: number; inRun: number } | null;
   /** Entered in Beeline, and its labels printed or frozen, so its own form no longer opens (beeline-0wbq). */
   enteredPastItsForm?: boolean;
   /** Whether the sample was entered in Beeline rather than imported (beeline-3vs.2). */
@@ -1489,7 +1492,12 @@ export function SamplePage({
         />
         <SampleActions m={m} sample={sample} trapEditHref={trapEditHref} deleteHref={deleteHref} />
         {admin && <PrintRelease m={m} sample={sample} queue={printQueue.queue?.name ?? null} />}
+        {mayQueue && queueMoved !== null && (
+          <Callout>{m.printRuns.queue.moved(queueMoved.moved, queueMoved.taken, queueMoved.alreadyThere, queueMoved.inOthersQueue, queueMoved.elsewhere, queueMoved.samplesMoved, queueMoved.noLabels, queueMoved.notReleased, queueMoved.inRun)}</Callout>
+        )}
         {mayQueue && <PrintQueue m={m} sample={sample} state={printQueue} />}
+        {/* Everyone who can read the sample is told whose run prints its labels; only staff get the buttons. */}
+        {!mayQueue && printQueue.queue !== null && <Meta block>{m.record.sample.printQueue.readOnly(printQueue.queue.name)}</Meta>}
       </Card>
       <Card>
         <WhereCollected

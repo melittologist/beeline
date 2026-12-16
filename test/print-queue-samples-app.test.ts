@@ -75,7 +75,8 @@ describe("a sample's labels in a print queue, in the app", () => {
 
     const done = await post(appFor("lead"), "/print-queue/move", { to: "me", sample: String(sample), back: `/samples/${sample}` });
     expect(done.status).toBe(302);
-    expect(done.headers.get("location")).toBe(`/samples/${sample}`);
+    // The page it comes back to carries what the move did, so a press that changes nothing says why.
+    expect(done.headers.get("location")).toMatch(new RegExp(`^/samples/${sample}\\?moved=0&.*samples=1`));
     expect(await rows(conn, `SELECT person_id FROM sample_queue_person`)).toEqual([[lead]]);
     const queued = await (await appFor("lead").request(`/samples/${sample}`)).text();
     expect(queued).toContain(text(t.mine));
@@ -86,9 +87,14 @@ describe("a sample's labels in a print queue, in the app", () => {
     expect(others).toContain(text(t.others("Lee Lead")));
     expect(others).not.toContain(t.button);
     expect(others).not.toContain(t.back);
-    // A refused move from the other admin writes nothing.
-    await post(appFor("other"), "/print-queue/move", { to: "me", sample: String(sample), back: `/samples/${sample}` });
+    // Everyone who can read the sample is told whose run prints it, with no button.
+    const reader = await (await appFor("ash").request(`/samples/${sample}`)).text();
+    expect(reader).toContain(text(t.readOnly("Lee Lead")));
+    expect(reader).not.toContain(t.back);
+    // A refused move from the other admin writes nothing, and the sample page says why.
+    const refused = await post(appFor("other"), "/print-queue/move", { to: "me", sample: String(sample), back: `/samples/${sample}` });
     expect(await rows(conn, `SELECT person_id FROM sample_queue_person`)).toEqual([[lead]]);
+    expect(await (await appFor("other").request(refused.headers.get("location")!)).text()).toContain("in another person");
     // And it goes back from the page.
     await post(appFor("lead"), "/print-queue/move", { to: "program", sample: String(sample), back: `/samples/${sample}` });
     expect(await rows(conn, `SELECT person_id FROM sample_queue_person`)).toEqual([]);

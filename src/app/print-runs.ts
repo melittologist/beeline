@@ -1119,21 +1119,18 @@ export interface QueuedSample {
   decided_at: Date;
   /** How many labels the sample has waiting (sample_labels_waiting). */
   labels: number;
-  /** waiting: the person's next run freezes it. held: a flag, its place, its release or its elevation stops it. empty: no labels are waiting for it any more. */
+  /** waiting: the person's next run freezes it. held: a flag, its place or its elevation stops it. */
   status: PrintQueueSampleStatus;
-  /** For a held or empty row: the rules of the flags that block printing (qc_rule names), and the other reasons. */
+  /** For a held row: the rules of the flags that block printing (qc_rule names), and the other reasons. */
   held_rules: string[];
   /** Released, but the nightly update has not worked out its county and state yet (sample_awaiting_place). */
   held_place: boolean;
-  /** From a settled season that staff have not released (settled_unreleased_sample). */
-  held_not_released: boolean;
   /** Its elevation is being read again (sample_elevation_pending); the run reads it when it is prepared. */
   held_elevation: boolean;
 }
 
-/** waiting, held or empty, from the queue's parts and the page's one read of the pending samples; print_queue_sample states the same rule. */
+/** waiting or held, from the queue's parts and the page's one read of the pending samples; print_queue_sample states the same rule. */
 export function queuedSampleStatus(row: { labels: number; elevation: boolean; sample_id: number }, pending: PendingSamples): PrintQueueSampleStatus {
-  if (row.labels === 0) return "empty";
   return pending.ids.has(Number(row.sample_id)) && !row.elevation ? "waiting" : "held";
 }
 
@@ -1167,7 +1164,6 @@ export async function readQueuedSamples(db: Kysely<Database>, pending?: PendingS
   const stuck = rows.filter((r) => r.status !== "waiting").map((r) => r.sample_id);
   const rulesOf = new Map<number, string[]>();
   const placeOf = new Set<number>();
-  const unreleased = new Set<number>();
   if (stuck.length > 0) {
     const flagged = await sql<{ sample_id: number; rules: string }>`
       SELECT f.sample_id, string_agg(DISTINCT f.rule_name, ',') AS rules
@@ -1176,7 +1172,6 @@ export async function readQueuedSamples(db: Kysely<Database>, pending?: PendingS
       GROUP BY f.sample_id`.execute(db);
     for (const f of flagged.rows) rulesOf.set(Number(f.sample_id), f.rules.split(","));
     for (const r of (await sql<{ sample_id: number }>`SELECT sample_id FROM sample_awaiting_place WHERE sample_id IN (${sql.join(stuck)})`.execute(db)).rows) placeOf.add(Number(r.sample_id));
-    for (const r of (await sql<{ sample_id: number }>`SELECT sample_id FROM settled_unreleased_sample WHERE sample_id IN (${sql.join(stuck)})`.execute(db)).rows) unreleased.add(Number(r.sample_id));
   }
   const collectors = await collectorsOf(db, ids);
   return rows.map((r) => ({
@@ -1190,7 +1185,6 @@ export async function readQueuedSamples(db: Kysely<Database>, pending?: PendingS
     status: r.status,
     held_rules: rulesOf.get(r.sample_id) ?? [],
     held_place: placeOf.has(r.sample_id),
-    held_not_released: unreleased.has(r.sample_id),
     held_elevation: r.status !== "waiting" && r.elevation,
   }));
 }

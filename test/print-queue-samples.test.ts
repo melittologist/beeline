@@ -318,11 +318,11 @@ describe("who receives the labels of a person's run", () => {
 
 describe("the queue lists its samples, and why one cannot print", () => {
   it("derives each queued sample's status from one read of the pending samples, as print_queue_sample does", async () => {
-    const [ready, flagged, empty, stale] = [await sample(1, 2, ash), await sample(2, 3, ash), await sample(3, 1, ash), await sample(4, 1, ash)];
-    await queueTo(cora, [ready, flagged, empty, stale], 1);
+    const [ready, flagged, gone, stale] = [await sample(1, 2, ash), await sample(2, 3, ash), await sample(3, 1, ash), await sample(4, 1, ash)];
+    await queueTo(cora, [ready, flagged, gone, stale], 1);
     await conn.run(`INSERT INTO sample_hold (sample_id, reason, held_by) VALUES (${flagged}, 'check the bottle', ${ash})`);
-    // Its count lowered to nothing: no label is waiting any more.
-    await conn.run(`UPDATE sample SET specimen_count = 0 WHERE entity_id = ${empty}`);
+    // Its count lowered to nothing: no label is waiting, so it is in no queue at all.
+    await conn.run(`UPDATE sample SET specimen_count = 0 WHERE entity_id = ${gone}`);
     await conn.run(
       `UPDATE sample_location SET elevation_m = NULL, elevation_source_id = NULL, elevation_latitude = NULL, elevation_longitude = NULL WHERE sample_id = ${stale}`,
     );
@@ -331,7 +331,6 @@ describe("the queue lists its samples, and why one cannot print", () => {
     expect(view.map(([id, , status]) => [Number(id), status])).toEqual([
       [ready, "waiting"],
       [flagged, "held"],
-      [empty, "empty"],
       [stale, "held"],
     ]);
     const derived = await readQueuedSamples(db, await readPendingSamples(db));
@@ -342,10 +341,11 @@ describe("the queue lists its samples, and why one cannot print", () => {
     expect(byId.get(flagged)!.held_rules).toEqual(["staff_hold"]);
     expect(byId.get(stale)!.held_elevation).toBe(true);
     expect(byId.get(ready)).toMatchObject({ held_rules: [], held_elevation: false, collectors: ["A. Ash"] });
-    expect((await personQueueSamples(db, cora)).length).toBe(4);
+    expect((await personQueueSamples(db, cora)).length).toBe(3);
+    expect(await queueOf(gone)).toEqual([]);
     expect(await personQueueSamples(db, birch)).toEqual([]);
-    // The queue shows in everyone's line: one waiting, three held back.
-    expect(await queueSummaries(db)).toMatchObject([{ person_id: cora, waiting: 1, held: 3 }]);
+    // The queue shows in everyone's line: one waiting, two held back.
+    expect(await queueSummaries(db)).toMatchObject([{ person_id: cora, waiting: 1, held: 2 }]);
   });
 
   it("says whose queue holds a sample, and offers the button only where it would work", async () => {
@@ -360,5 +360,35 @@ describe("the queue lists its samples, and why one cannot print", () => {
     expect(await sampleQueueState(db, none, cora, true)).toEqual({ queue: null, blocker: "no_labels" });
     const settled = await sample(3, 2, ash, { date_start: `DATE '${SETTLED_SEASON}-07-14'`, date_end: `DATE '${SETTLED_SEASON}-07-14'` });
     expect(await sampleQueueState(db, settled, cora, true)).toEqual({ queue: null, blocker: "not_released" });
+  });
+});
+
+describe("a queued sample with nothing left to print is in no queue", () => {
+  it("drops a sample whose count was lowered to nothing, or whose season settled with no release, and the 'empty' state with it", async () => {
+    const lowered = await sample(1, 2, ash);
+    const settles = await sample(2, 2, ash);
+    await queueTo(cora, [lowered, settles], 1);
+    expect(await ids(`SELECT sample_id FROM sample_queue_person`)).toEqual([lowered, settles]);
+    await conn.run(`UPDATE sample SET specimen_count = 0 WHERE entity_id = ${lowered}`);
+    await conn.run(`UPDATE sample SET date_start = DATE '${SETTLED_SEASON}-07-14', date_end = DATE '${SETTLED_SEASON}-07-14' WHERE entity_id = ${settles}`);
+    expect(await ids(`SELECT sample_id FROM sample_queue_person`)).toEqual([]);
+    expect(await count(`SELECT count(*) FROM print_queue_sample`)).toBe(0);
+    expect(await count(`SELECT count(*) FROM print_scope_sample`)).toBe(0);
+    expect(await readQueuedSamples(createKysely(instance))).toEqual([]);
+  });
+});
+
+describe("deleting a queued sample", () => {
+  it("deletes the queue events that name it and leaves those that name a reprint request", async () => {
+    const { DELETED_WITH_SAMPLE_WITHOUT_KEY } = await import("../src/trap-sample.js");
+    expect(DELETED_WITH_SAMPLE_WITHOUT_KEY).toContain("print_queue_event");
+    const one = await sample(1, 2, ash);
+    const two = await sample(2, 1, ash);
+    await queueTo(cora, [one, two], 1);
+    await conn.run(`INSERT INTO print_queue_event (person_id, reprint_request_id, decided_by) VALUES (${cora}, 424242, ${cora})`);
+    for (const table of DELETED_WITH_SAMPLE_WITHOUT_KEY) await conn.run(`DELETE FROM ${table} WHERE sample_id = ${one}`);
+    expect(await count(`SELECT count(*) FROM print_queue_event WHERE sample_id = ${one}`)).toBe(0);
+    expect(await count(`SELECT count(*) FROM print_queue_event WHERE sample_id = ${two}`)).toBe(1);
+    expect(await count(`SELECT count(*) FROM print_queue_event WHERE reprint_request_id = 424242`)).toBe(1);
   });
 });

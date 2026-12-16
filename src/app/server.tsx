@@ -448,6 +448,26 @@ export interface AppDeps {
 /** The plan a page showed is no longer how things stand, so recording rolls back. */
 class StalePlan extends Error {}
 
+/** What the last move into or out of a print queue did, read back from the counts the redirect carries (withCounts). */
+function movedFromQuery(query: (name: string) => string | undefined) {
+  if (query("moved") === undefined) return null;
+  const count = (name: string) => {
+    const v = Number(query(name) ?? 0);
+    return Number.isSafeInteger(v) && v > 0 ? v : 0;
+  };
+  return {
+    moved: count("moved"),
+    taken: count("taken"),
+    alreadyThere: count("there"),
+    inOthersQueue: count("others"),
+    elsewhere: count("elsewhere"),
+    samplesMoved: count("samples"),
+    noLabels: count("nolabels"),
+    notReleased: count("notreleased"),
+    inRun: count("inrun"),
+  };
+}
+
 export function createApp({
   db,
   config,
@@ -1529,7 +1549,7 @@ export function createApp({
     // What this reader may do about additional specimens (beeline-3vs.10): the button, and Take back and Change.
     const additional = await sampleAdditional(corrective, actorOf(c), sample.sample_id, record.additional);
     // Whose print queue its labels are in, and for staff whether they may put them in their own (beeline-h35m).
-    const printQueue = await sampleQueueState(db, sample.sample_id, c.get("acting").personId, c.get("admin") && !c.get("acting").impersonating);
+    const printQueue = await sampleQueueState(db, sample.sample_id, c.get("session").personId, c.get("admin") && !c.get("acting").impersonating);
     // A locality this person set is theirs to change again (beeline-7i6).
     const ownsLocality =
       sample.locality_override !== null &&
@@ -1572,6 +1592,7 @@ export function createApp({
           collectorsSaved={c.req.query("collectors") === "saved"}
           additional={additional}
           printQueue={printQueue}
+          queueMoved={movedFromQuery(c.req.query.bind(c.req))}
           mayQueue={c.get("admin") && !c.get("acting").impersonating}
         />,
       ),
@@ -3940,20 +3961,7 @@ export function createApp({
       const v = Number(c.req.query(name) ?? 0);
       return Number.isSafeInteger(v) && v > 0 ? v : 0;
     };
-    const moved =
-      c.req.query("moved") === undefined
-        ? null
-        : {
-            moved: count("moved"),
-            taken: count("taken"),
-            alreadyThere: count("there"),
-            inOthersQueue: count("others"),
-            elsewhere: count("elsewhere"),
-            samplesMoved: count("samples"),
-            noLabels: count("nolabels"),
-            notReleased: count("notreleased"),
-            inRun: count("inrun"),
-          };
+    const moved = movedFromQuery(c.req.query.bind(c.req));
     return c.html(
       await page(
         c,
@@ -4227,7 +4235,8 @@ export function createApp({
   // specimen's page, so the field cannot send anyone elsewhere.
   const queueBack = (raw: string) => (/^\/(print-runs|specimens\/\d+|samples\/\d+)(\?|$)/.test(raw) ? raw : "/print-runs");
   const withCounts = (back: string, done: QueueMove) => {
-    if (!back.startsWith("/print-runs")) return back;
+    // The sample's page says what a move did too: nothing else on it would say why a press changed nothing.
+    if (!/^\/(print-runs|samples\/\d+)(\?|$)/.test(back)) return back;
     const url = new URL(back, "http://beeline.invalid");
     url.searchParams.set("moved", String(done.moved));
     url.searchParams.set("taken", String(done.taken));

@@ -2475,8 +2475,8 @@ export interface SampleQueuePersonView {
   note: string | null;
 }
 
-/** What a queued sample has come to: its labels can print (waiting), cannot yet (held) or are gone (empty) (schema/171). */
-export type PrintQueueSampleStatus = "waiting" | "held" | "empty";
+/** What a queued sample has come to: its labels can print (waiting) or cannot yet (held) (schema/171). */
+export type PrintQueueSampleStatus = "waiting" | "held";
 
 /** One sample in a person's print queue, with how many labels it has waiting and its status. */
 export interface PrintQueueSampleView {

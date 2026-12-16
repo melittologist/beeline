@@ -1255,8 +1255,9 @@ END`;
  * back. Only requests waiting for a run (pending_reprint) are moved. A
  * request or sample already where it is asked to go is left alone and counted,
  * and so is one in another person's queue when the move is into a person's
- * queue: taking it would silently leave that person's run one label short, so
- * the owner moves it back or an admin hands the whole queue back. A sample put
+ * queue: taking it would silently leave that person's run one label short.
+ * Any admin may put someone else's queued reprint or sample back in the
+ * regular run (toPersonId null), as the owner or a hand-back does. A sample put
  * in a queue must have labels waiting, be released if its season has settled,
  * and have no labels in a run that has not printed (SAMPLE_QUEUE_BLOCKER); the
  * ones that do not are counted by their reason, and queueing never releases a

@@ -1676,7 +1676,8 @@ export const en = {
          * Says what staff vouch for, and when the labels print. `settled`: the sample's season has settled, so it prints only once released;
          * `followsPoint`: its county and state are first worked out from its coordinates by the nightly update.
          */
-        hint: (labels: number, settled: boolean, followsPoint: boolean) => {
+        hint: (labels: number, settled: boolean, followsPoint: boolean, queue: string | null = null) => {
+          const run = queue === null ? "the next print run" : `${queue}'s next print run`;
           const n = labels === 1 ? "1 label" : `${labels} labels`;
           if (!settled) {
             return (
@@ -1688,8 +1689,8 @@ export const en = {
           return (
             `This sample is from a season that has settled, so its labels do not print. Release it only if you know its bees have no labels yet, from old Beeline or made by hand. ` +
             (followsPoint
-              ? `Once the nightly update has worked out its county and state from its coordinates, the next print run will print ${n}, unless a flag holds the sample back.`
-              : `The next print run will then print ${n}, unless a flag holds the sample back.`)
+              ? `Once the nightly update has worked out its county and state from its coordinates, ${run} will print ${n}, unless a flag holds the sample back.`
+              : `${queue === null ? "The next print run" : `${queue}'s next print run`} will then print ${n}, unless a flag holds the sample back.`)
           );
         },
         note: "Reason (optional)",
@@ -1726,6 +1727,8 @@ export const en = {
         back: "Put it back in the regular print run",
         /** Another person's queue: no button to take it. */
         others: (name: string) => `Its labels are in ${name}'s print queue, so ${name}'s own run prints them, not the regular print run. ${name} can put them back, or staff can from Print runs.`,
+        /** Said to a reader who cannot move it: whose run prints the labels. */
+        readOnly: (name: string) => `Its labels are in ${name}'s print queue, so ${name}'s own run prints them, not the regular print run.`,
         /** Offered nowhere: why not, in one sentence, where staff would look for the button. */
         notReleased: "To print its labels yourself, release them for printing first (above): queueing does not release them.",
         printing: "Its labels are in a print run that has not printed yet, so they cannot go in a print queue until that run prints or is canceled.",
@@ -1749,7 +1752,8 @@ export const en = {
       additionalSpecimens: {
         /** The button that opens the form. */
         open: "Add additional specimens",
-        hint: "For bees found after the sample was counted. The next print run prints a label for each, numbered after the sample's last specimen.",
+        hint: (queue: string | null = null) =>
+          `For bees found after the sample was counted. ${queue === null ? "The next print run prints" : `${queue}'s next print run prints`} a label for each, numbered after the sample's last specimen.`,
         quantity: "How many additional specimens",
         note: "Note (optional)",
         save: "Ask for labels",
@@ -3960,23 +3964,17 @@ export const en = {
       status: {
         waiting: "Waiting for your next run",
         held: "Held back",
-        empty: "Nothing to print",
         withdrawn: "Request taken back",
         answered: "Already in a run",
       } as Record<string, string>,
       /**
        * Why a queued sample's labels cannot print: its flags that block printing, named as the sample's flags are,
-       * its county and state not worked out yet, a settled season nobody released, its elevation being read again.
-       * `empty`: it has no labels waiting, which is said instead when nothing else is.
+       * its county and state not worked out yet, or its elevation being read again (which the run does when it is prepared).
        */
-      sampleHeldBy: (flags: readonly string[], place: boolean, notReleased: boolean, elevation: boolean, empty: boolean) => {
-        const cannot = [
-          ...flags,
-          ...(place ? ["its county and state are not worked out yet"] : []),
-          ...(notReleased ? ["it is from a settled season and not released for printing"] : []),
-        ];
+      sampleHeldBy: (flags: readonly string[], place: boolean, elevation: boolean) => {
+        const cannot = [...flags, ...(place ? ["its county and state are not worked out yet"] : [])];
         const read = "its elevation is read when the run is prepared";
-        if (cannot.length === 0) return empty ? "No label is waiting for this sample any more." : `Held for now: ${read}.`;
+        if (cannot.length === 0) return elevation ? `Held for now: ${read}.` : "Held for now.";
         return `Cannot print: ${list(cannot)}.${elevation ? ` Also, ${read}.` : ""}`;
       },
       /** Why this label cannot print yet: the flags that hold it, named as the sample's flags are, or that it has no number. */

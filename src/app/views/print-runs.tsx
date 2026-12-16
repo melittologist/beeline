@@ -108,15 +108,13 @@ function MyQueue({
                 label: q.colStatus,
                 cell: (r) => (
                   <>
-                    <Chip tone={r.status === "waiting" ? "success" : r.status === "held" ? "warning" : "neutral"}>{q.status[r.status] ?? r.status}</Chip>
+                    <Chip tone={r.status === "waiting" ? "success" : "warning"}>{q.status[r.status] ?? r.status}</Chip>
                     {r.status !== "waiting" && (
                       <Meta block>
                         {q.sampleHeldBy(
                           r.held_rules.map((x) => m.listings.status.flag[x as keyof typeof m.listings.status.flag] ?? x),
                           r.held_place,
-                          r.held_not_released,
                           r.held_elevation,
-                          r.status === "empty",
                         )}
                       </Meta>
                     )}
