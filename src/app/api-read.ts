@@ -348,7 +348,8 @@ export function specimenJson(record: SpecimenRecord, origin: string) {
     determinations: record.events.map((e) => pick(e, DETERMINATION_PUBLISHED)),
     findings: record.findings.map((f) => pick(f, FINDING_PUBLISHED)),
     labels: record.labels.map((l) => pick(l, LABEL_PUBLISHED)),
-    reprint: plain(record.reprint),
+    // Whose print queue a waiting reprint is in is shown on the page and not published (beeline-h35m).
+    reprint: plain((({ queue: _queue, ...rest }) => rest)(record.reprint)),
   };
 }
 

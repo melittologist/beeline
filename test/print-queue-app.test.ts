@@ -124,7 +124,7 @@ describe("print queues in the app", () => {
     expect(mine).not.toContain("Request taken back");
   });
 
-  it("says a queued reprint waiting for its elevation is held, and does not count it as ready", async () => {
+  it("says a queued reprint waiting for its elevation is held until the run reads it, and still offers the run", async () => {
     const { appFor, post, conn, specimens } = await queueApp();
     const app = appFor("lead");
     await post(app, "/specimens/reprint", { back: "/specimens", send_to_active: "print", specimen_active: String(specimens[0]) });
@@ -133,9 +133,9 @@ describe("print queues in the app", () => {
     await conn.run(`UPDATE sample_location SET elevation_m = NULL, elevation_source_id = NULL, elevation_latitude = NULL, elevation_longitude = NULL`);
     expect(await rows(conn, `SELECT count(*) > 0 FROM sample_elevation_pending`)).toEqual([[true]]);
     const body = await (await app.request("/print-runs")).text();
-    expect(body).toContain("Cannot print: waiting for its elevation.");
-    expect(body).toContain("Nothing in your print queue can print yet.");
-    expect(body).not.toContain("ready to print.");
+    expect(body).toContain("Held for now: its elevation is read when the run is prepared.");
+    expect(body).toContain("Prepare a run of my print queue");
+    expect(body).toContain("1 reprint is ready to print.");
   });
 
   it("moves a waiting reprint into your queue and back, from the specimen page and from the list", async () => {
@@ -157,14 +157,14 @@ describe("print queues in the app", () => {
     expect(await rows(conn, `SELECT send_to_person_id FROM reprint_request`)).toEqual([[null]]);
 
     const back = await post(app, "/print-queue/move", { request: String(request), to: "program", back: "/print-runs" });
-    expect(back.headers.get("location")).toBe("/print-runs?moved=1&taken=0&there=0&others=0");
+    expect(back.headers.get("location")).toBe("/print-runs?moved=1&taken=0&there=0&others=0&elsewhere=0");
     expect(await rows(conn, `SELECT count(*) FROM reprint_queue_person`)).toEqual([[0n]]);
     const list = await (await app.request(back.headers.get("location")!)).text();
     expect(list).toContain("1 reprint was moved.");
     expect(list).toContain("Reprints waiting for the regular print run");
     // Moving to the same place again is counted, not an error.
     const again = await post(app, "/print-queue/move", { request: String(request), to: "program", back: "/print-runs" });
-    expect(again.headers.get("location")).toBe("/print-runs?moved=0&taken=0&there=1&others=0");
+    expect(again.headers.get("location")).toBe("/print-runs?moved=0&taken=0&there=1&others=0&elsewhere=0");
     // A volunteer cannot move one.
     expect((await post(appFor("ash"), "/print-queue/move", { request: String(request), to: "me" })).status).toBe(403);
   });
@@ -178,7 +178,7 @@ describe("print queues in the app", () => {
     expect(page).not.toContain("Print it myself");
     expect(page).toContain("Put it back in the regular print run");
     const refused = await post(appFor("lead"), "/print-queue/move", { request: String(request), to: "me", back: "/print-runs" });
-    expect(refused.headers.get("location")).toBe("/print-runs?moved=0&taken=0&there=0&others=1");
+    expect(refused.headers.get("location")).toBe("/print-runs?moved=0&taken=0&there=0&others=1&elsewhere=0");
     expect(await (await appFor("lead").request(refused.headers.get("location")!)).text()).toContain("in another person&#39;s print queue");
     expect(await rows(conn, `SELECT count(*) FROM print_queue_event`)).toEqual([[1n]]);
   });
@@ -189,7 +189,7 @@ describe("print queues in the app", () => {
     expect(await rows(conn, `SELECT count(*) FROM print_scope_reprint`)).toEqual([[0n]]);
     const [[person]] = (await rows(conn, `SELECT person_id FROM reprint_queue_person`)) as [[number]];
     const handed = await post(appFor("lead"), "/print-queue/hand-back", { person_id: String(person) });
-    expect(handed.headers.get("location")).toBe("/print-runs?moved=1&taken=0&there=0&others=0");
+    expect(handed.headers.get("location")).toBe("/print-runs?moved=1&taken=0&there=0&others=0&elsewhere=0");
     expect(await rows(conn, `SELECT count(*) FROM print_scope_reprint`)).toEqual([[1n]]);
   });
 

@@ -113,9 +113,9 @@ HAVING count(*) FILTER (WHERE NOT coalesce(
          false)) = 0;
 COMMENT ON VIEW print_run_all_to_person IS 'The runs for one person (print_run_person) every label of which goes to that person: the person its request names, or else its sample''s primary collector. Nothing is posted for such a run, so marking it printed also marks it mailed, and it has no addresses to download. A run with any label for someone else is not here.';
 
--- A run its printer kept: a run for one person that was marked printed and
--- mailed at the same moment, which is what markPrinted writes when every
--- label goes to that person. Read from the stored times, so a later change
+-- A run its printer kept: a run for one person that the same person marked
+-- printed and mailed at the same moment, which is what markPrinted writes when
+-- every label goes to that person and that person is the one printing. Read from the stored times, so a later change
 -- of a recipient cannot reopen a run that finished. person_id is selected
 -- so that a LEFT JOIN to this view can test it for NULL (the joined key
 -- cannot be tested: DuckDB replaces it with the other side's).
@@ -123,8 +123,8 @@ CREATE VIEW print_run_kept_by_printer AS
 SELECT r.entity_id AS print_run_id, rp.person_id
 FROM print_run r
 JOIN print_run_person rp ON rp.print_run_id = r.entity_id
-WHERE r.mailed_at IS NOT NULL AND r.mailed_at = r.printed_at;
-COMMENT ON VIEW print_run_kept_by_printer IS 'The runs for one person that finished at printing, because every label went to the person who printed it: mailed_at equals printed_at. The run page says the printer kept it, and the specimen page and the API say so beside the mailed time.';
+WHERE r.mailed_at IS NOT NULL AND r.mailed_at = r.printed_at AND r.printed_by = rp.person_id;
+COMMENT ON VIEW print_run_kept_by_printer IS 'The runs for one person that finished at printing, because every label went to the person who printed it, and that person marked it printed (printed_by is the run''s person): mailed_at equals printed_at. The run page says the printer kept it, and the specimen page and the API say so beside the mailed time.';
 
 CREATE OR REPLACE VIEW specimen_label AS
 SELECT pl.specimen_id, pl.print_run_id, pl.sheet, pl.cell, pl.number_text,

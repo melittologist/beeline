@@ -102,24 +102,24 @@ describe("moving waiting reprints into a queue and back", () => {
     const request = await requestOf(one);
     const before = await rows(conn, `SELECT * FROM reprint_request WHERE entity_id = ${request}`);
 
-    expect(await moveReprintsToQueue(conn, [request], { toPersonId: cora, decidedBy: cora, now: NEXT_DAY })).toEqual({ moved: 1, taken: 0, alreadyThere: 0, inOthersQueue: 0 });
+    expect(await moveReprintsToQueue(conn, [request], { toPersonId: cora, decidedBy: cora, now: NEXT_DAY })).toEqual({ moved: 1, taken: 0, alreadyThere: 0, inOthersQueue: 0, elsewhere: 0 });
     expect(await queueOf(request)).toEqual([[cora]]);
     expect(await rows(conn, `SELECT * FROM reprint_request WHERE entity_id = ${request}`)).toEqual(before);
     // Moving it where it already is writes nothing.
-    expect(await moveReprintsToQueue(conn, [request], { toPersonId: cora, decidedBy: cora, now: NEXT_DAY })).toEqual({ moved: 0, taken: 0, alreadyThere: 1, inOthersQueue: 0 });
+    expect(await moveReprintsToQueue(conn, [request], { toPersonId: cora, decidedBy: cora, now: NEXT_DAY })).toEqual({ moved: 0, taken: 0, alreadyThere: 1, inOthersQueue: 0, elsewhere: 0 });
     expect(await count("SELECT count(*) FROM print_queue_event")).toBe(1);
     // The program's run does not take it.
     expect(await count("SELECT count(*) FROM print_scope_reprint")).toBe(0);
     expect(await prepareRun(conn, { atlasId: null, personId: ash, now: DAY_AFTER })).toBeNull();
 
-    expect(await moveReprintsToQueue(conn, [request], { toPersonId: null, decidedBy: ash, now: DAY_AFTER })).toEqual({ moved: 1, taken: 0, alreadyThere: 0, inOthersQueue: 0 });
+    expect(await moveReprintsToQueue(conn, [request], { toPersonId: null, decidedBy: ash, now: DAY_AFTER })).toEqual({ moved: 1, taken: 0, alreadyThere: 0, inOthersQueue: 0, elsewhere: 0 });
     expect(await queueOf(request)).toEqual([]);
     expect(await count("SELECT count(*) FROM print_scope_reprint")).toBe(1);
     expect(await rows(conn, `SELECT * FROM reprint_request WHERE entity_id = ${request}`)).toEqual(before);
     const run = (await prepareRun(conn, { atlasId: null, personId: ash, now: LATE }))!;
     expect(await takenBy(run.printRunId)).toEqual([request]);
     // Once a run has taken it, it is no longer waiting, and moving it writes nothing.
-    expect(await moveReprintsToQueue(conn, [request], { toPersonId: null, decidedBy: ash })).toEqual({ moved: 0, taken: 1, alreadyThere: 0, inOthersQueue: 0 });
+    expect(await moveReprintsToQueue(conn, [request], { toPersonId: null, decidedBy: ash })).toEqual({ moved: 0, taken: 1, alreadyThere: 0, inOthersQueue: 0, elsewhere: 0 });
   });
 
   it("leaves alone a request a run has taken or that was withdrawn", async () => {
@@ -128,7 +128,7 @@ describe("moving waiting reprints into a queue and back", () => {
     const [r1, r2] = [await requestOf(one), await requestOf(two)];
     await withdrawReprint(conn, { specimenId: two }, by(ash, NEXT_DAY));
     await prepareRun(conn, { atlasId: null, personId: ash, now: DAY_AFTER });
-    expect(await moveReprintsToQueue(conn, [r1, r2], { toPersonId: cora, decidedBy: cora, now: LATE })).toEqual({ moved: 0, taken: 2, alreadyThere: 0, inOthersQueue: 0 });
+    expect(await moveReprintsToQueue(conn, [r1, r2], { toPersonId: cora, decidedBy: cora, now: LATE })).toEqual({ moved: 0, taken: 2, alreadyThere: 0, inOthersQueue: 0, elsewhere: 0 });
     expect(await count("SELECT count(*) FROM print_queue_event")).toBe(0);
   });
 
@@ -137,11 +137,26 @@ describe("moving waiting reprints into a queue and back", () => {
     await requestReprint(conn, { specimenId: one }, { ...by(ash, NEXT_DAY) });
     const request = await requestOf(one);
     await moveReprintsToQueue(conn, [request], { toPersonId: ash, decidedBy: ash, now: NEXT_DAY });
-    expect(await moveReprintsToQueue(conn, [request], { toPersonId: cora, decidedBy: cora, now: DAY_AFTER })).toEqual({ moved: 0, taken: 0, alreadyThere: 0, inOthersQueue: 1 });
+    expect(await moveReprintsToQueue(conn, [request], { toPersonId: cora, decidedBy: cora, now: DAY_AFTER })).toEqual({ moved: 0, taken: 0, alreadyThere: 0, inOthersQueue: 1, elsewhere: 0 });
     expect(await queueOf(request)).toEqual([[ash]]);
     expect(await count("SELECT count(*) FROM print_queue_event")).toBe(1);
     // Putting it back in the regular run is allowed from anyone's queue, as a hand-back is.
     expect(await moveReprintsToQueue(conn, [request], { toPersonId: null, decidedBy: cora, now: DAY_AFTER })).toMatchObject({ moved: 1 });
+  });
+
+  it("hands a queue back only while the reprints are still in it", async () => {
+    const [one, two, three] = [await specimenOf(birchSample, 1), await specimenOf(birchSample, 2), await specimenOf(ashSample, 1)];
+    for (const s of [one, two, three]) await requestReprint(conn, { specimenId: s }, { ...by(ash, NEXT_DAY), sendTo: "collector" });
+    const [r1, r2, r3] = [await requestOf(one), await requestOf(two), await requestOf(three)];
+    await moveReprintsToQueue(conn, [r1, r2, r3], { toPersonId: cora, decidedBy: cora, now: NEXT_DAY });
+    // After the list was read: one was put back by Cora herself, one was taken over by Ash.
+    await moveReprintsToQueue(conn, [r1], { toPersonId: null, decidedBy: cora, now: DAY_AFTER });
+    await moveReprintsToQueue(conn, [r2], { toPersonId: null, decidedBy: cora, now: DAY_AFTER });
+    await moveReprintsToQueue(conn, [r2], { toPersonId: ash, decidedBy: ash, now: LATE });
+    const done = await moveReprintsToQueue(conn, [r1, r2, r3], { toPersonId: null, decidedBy: ash, fromPersonId: cora, now: LATE });
+    expect(done).toEqual({ moved: 1, taken: 0, alreadyThere: 0, inOthersQueue: 0, elsewhere: 2 });
+    expect(await queueOf(r2)).toEqual([[ash]]);
+    expect(await queueOf(r3)).toEqual([]);
   });
 
   it("refuses a person nobody knows and a sample, writing nothing", async () => {
@@ -283,6 +298,20 @@ describe("marking a run for one person printed", () => {
     expect(await rows(conn, `SELECT state FROM print_run_state WHERE print_run_id = ${run.printRunId}`)).toEqual([["printed"]]);
     await markMailed(conn, run.printRunId, by(cora, LATE));
     expect(await rows(conn, `SELECT state FROM print_run_state WHERE print_run_id = ${run.printRunId}`)).toEqual([["mailed"]]);
+  });
+
+  it("keeps the mailed step when another admin marks a person's run printed", async () => {
+    const one = await specimenOf(birchSample, 1);
+    await requestReprint(conn, { specimenId: one }, { ...by(cora, NEXT_DAY), sendTo: "print_myself" });
+    const run = (await prepareRun(conn, { atlasId: null, queuePersonId: cora, personId: cora, now: DAY_AFTER }))!;
+    // Every label goes to Cora, but Ash prints it: the labels still have to reach her.
+    expect(await runKeptByPrinter(conn, run.printRunId, ash)).toBe(false);
+    expect(await runKeptByPrinter(conn, run.printRunId, cora)).toBe(true);
+    await approveRun(conn, run.printRunId, by(ash, DAY_AFTER));
+    await markPrinted(conn, run.printRunId, by(ash, LATE));
+    expect(await rows(conn, `SELECT mailed_at FROM print_run WHERE entity_id = ${run.printRunId}`)).toEqual([[null]]);
+    expect(await rows(conn, `SELECT count(*) FROM print_run_kept_by_printer`)).toEqual([[0n]]);
+    expect(await rows(conn, `SELECT state FROM print_run_state WHERE print_run_id = ${run.printRunId}`)).toEqual([["printed"]]);
   });
 
   it("keeps the mailed step of a run with no person", async () => {

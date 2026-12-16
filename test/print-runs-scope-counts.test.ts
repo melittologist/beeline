@@ -204,8 +204,7 @@ describe("what the Prepare screen counts when reprints are queued (beeline-h35m)
         await count(
           env.conn,
           `SELECT count(DISTINCT p.specimen_id) FROM printable_reprint p
-           JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id AND qp.person_id = ${mine}
-           WHERE NOT EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = p.sample_id)`,
+           JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id AND qp.person_id = ${mine}`,
         ),
       );
       return scope;
@@ -216,12 +215,12 @@ describe("what the Prepare screen counts when reprints are queued (beeline-h35m)
     expect(first.program.reprints).toBe(1);
     expect(first.atlases.find((a) => a.code === "WaBA")!.reprints).toBe(0);
 
-    // A sample waiting for its elevation holds its queued reprint out of the ready count.
+    // A sample waiting for its elevation still counts: preparing the run reads the elevation and then takes the reprint.
     await env.conn.run(
       `UPDATE sample_location SET elevation_m = NULL, elevation_source_id = NULL, elevation_latitude = NULL, elevation_longitude = NULL
        WHERE sample_id = (SELECT entity_id FROM sample WHERE sample_number = '2')`,
     );
     const held = await check();
-    expect(held.my_queue).toBe(2);
+    expect(held.my_queue).toBe(3);
   });
 });

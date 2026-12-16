@@ -215,17 +215,14 @@ export async function scopeCounts(
   const taken = new Set([...scopeSamples, ...scopeReprints, ...ownSamples, ...ownReprints].map((r) => Number(r.sample_id)));
   const staleElevation = wanting.filter((id) => taken.has(id)).length;
 
-  // What a run of the person's own queue would take: their queued reprints a run
-  // can print, leaving out a sample the freeze holds back for its elevation.
-  const waitingElevation = new Set(wanting);
+  // What a run of the person's own queue would work on: their queued reprints a
+  // run can print. Those whose sample waits for its elevation are counted too:
+  // preparing the run reads that elevation first (samplesNeedingElevation) and
+  // then takes them, so the button has to show for them.
   const mine =
     personId === null
       ? 0
-      : new Set(
-          printableNow.rows
-            .filter((r) => queuedBy.get(r.reprint_request_id) === personId && !waitingElevation.has(r.sample_id))
-            .map((r) => r.specimen_id),
-        ).size;
+      : new Set(printableNow.rows.filter((r) => queuedBy.get(r.reprint_request_id) === personId).map((r) => r.specimen_id)).size;
 
   const labelsOf = (rows: Array<{ pending_count: number }>) => rows.reduce((n, r) => n + Number(r.pending_count), 0);
   const distinctSpecimens = (rows: Array<{ specimen_id: number }>) => new Set(rows.map((r) => Number(r.specimen_id))).size;
@@ -422,7 +419,10 @@ export async function loadRun(db: Kysely<Database>, printRunId: number): Promise
       : [];
   const outOfDate = row.state === "prepared" || row.state === "approved" ? await loadOutOfDate(db, printRunId) : [];
   const [allToPrinter] = (
-    await sql<{ n: number }>`SELECT CAST(count(*) AS INTEGER) AS n FROM print_run_all_to_person WHERE print_run_id = ${printRunId}`.execute(db)
+    await sql<{ n: number }>`SELECT CAST(count(*) AS INTEGER) AS n FROM print_run_all_to_person a
+      -- A run another admin printed still has to reach the person it is for, so it needs its addresses.
+      WHERE a.print_run_id = ${printRunId}
+        AND NOT EXISTS (SELECT 1 FROM print_run r WHERE r.entity_id = a.print_run_id AND r.printed_by IS NOT NULL AND r.printed_by <> a.person_id)`.execute(db)
   ).rows;
   const kept = Number(allToPrinter?.n ?? 0) > 0;
   return {

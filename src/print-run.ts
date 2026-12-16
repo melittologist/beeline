@@ -867,11 +867,18 @@ async function transition(
  * (each label's recipient, the person its request names or else the sample's
  * primary collector, is that person). Then the labels are in the printer's
  * hands when they print and nothing is posted, so marking the run printed
- * also marks it mailed. A run for one person that holds any label for
- * someone else keeps its mailed step, and so does every run with no such row.
+ * also marks it mailed, but only when the person marking it printed is the one
+ * it was prepared for: if another admin prints it, the labels still have to
+ * reach that person, so it keeps its mailed step. A run for one person that
+ * holds any label for someone else keeps its mailed step, and so does every run
+ * with no such row.
  */
-export async function runKeptByPrinter(conn: DuckDBConnection, printRunId: number): Promise<boolean> {
-  const [row] = await rows<{ n: bigint }>(conn, `SELECT count(*) AS n FROM print_run_all_to_person WHERE print_run_id = $1`, [printRunId]);
+export async function runKeptByPrinter(conn: DuckDBConnection, printRunId: number, printedBy?: number): Promise<boolean> {
+  const [row] = await rows<{ n: bigint }>(
+    conn,
+    `SELECT count(*) AS n FROM print_run_all_to_person WHERE print_run_id = $1 AND (CAST($2 AS INTEGER) IS NULL OR person_id = CAST($2 AS INTEGER))`,
+    [printRunId, printedBy ?? null],
+  );
   return Number(row?.n ?? 0) > 0;
 }
 
@@ -881,7 +888,7 @@ export const approveRun = (conn: DuckDBConnection, id: number, opts: TransitionO
 
 /** The labels are on paper: from here the samples are locked (printed_sample). */
 export const markPrinted = (conn: DuckDBConnection, id: number, opts: TransitionOptions) =>
-  withPrintRunLock(async () => transition(conn, id, "approved", "printed", opts, await runKeptByPrinter(conn, id)));
+  withPrintRunLock(async () => transition(conn, id, "approved", "printed", opts, await runKeptByPrinter(conn, id, opts.personId)));
 
 /** The envelopes went out. */
 export const markMailed = (conn: DuckDBConnection, id: number, opts: TransitionOptions) =>
@@ -1197,6 +1204,8 @@ export interface QueueMove {
   taken: number;
   /** Already where the move would put it. */
   alreadyThere: number;
+  /** A hand-back (`fromPersonId`): it is no longer in that person's queue, because it was moved or put back since the list was read. */
+  elsewhere: number;
   /** Moving into a person's queue: it is in another person's queue, which only that person or a hand-back may empty. */
   inOthersQueue: number;
 }
@@ -1209,7 +1218,7 @@ export interface QueueMove {
  * is left alone and counted, and so is one in another person's queue when
  * the move is into a person's queue: taking it would silently leave that
  * person's run one label short, so the owner moves it back or an admin hands
- * the whole queue back. Behind the print-run lock, so a move is wholly before
+ * the whole queue back. A hand-back names `fromPersonId`, and only requests still in that person's queue under the lock are moved, since the list it was made from may be out of date. Behind the print-run lock, so a move is wholly before
  * or wholly after any freeze. Who may move what is the caller's to decide.
  * A sample cannot be queued yet, and `sampleIds` is refused rather than
  * ignored.
@@ -1217,7 +1226,7 @@ export interface QueueMove {
 export const moveReprintsToQueue = (
   conn: DuckDBConnection,
   requestIds: readonly number[],
-  opts: { toPersonId: number | null; decidedBy: number; note?: string | null; now?: Date; sampleIds?: readonly number[] },
+  opts: { toPersonId: number | null; decidedBy: number; note?: string | null; now?: Date; sampleIds?: readonly number[]; fromPersonId?: number },
 ) =>
   withPrintRunLock(async (): Promise<QueueMove> => {
     if (opts.sampleIds !== undefined && opts.sampleIds.length > 0) {
@@ -1239,11 +1248,12 @@ export const moveReprintsToQueue = (
          WHERE CAST(p.reprint_request_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
         [asked.join(",")],
       );
-      const result: QueueMove = { moved: 0, taken: asked.length - where.length, alreadyThere: 0, inOthersQueue: 0 };
+      const result: QueueMove = { moved: 0, taken: asked.length - where.length, alreadyThere: 0, inOthersQueue: 0, elsewhere: 0 };
       const eligible: number[] = [];
       for (const w of where) {
         const queue = w.queue_person_id === null ? null : Number(w.queue_person_id);
-        if (queue === opts.toPersonId) result.alreadyThere++;
+        if (opts.fromPersonId !== undefined && queue !== opts.fromPersonId) result.elsewhere++;
+        else if (queue === opts.toPersonId) result.alreadyThere++;
         else if (opts.toPersonId !== null && queue !== null) result.inOthersQueue++;
         else eligible.push(Number(w.reprint_request_id));
       }

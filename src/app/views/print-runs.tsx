@@ -257,7 +257,7 @@ export function PrintRuns({
   /** Reprints waiting for the program's run. */
   waiting?: { rows: ProgramReprintRow[]; total: number };
   /** What the last move did, shown once above the queue. */
-  moved?: { moved: number; taken: number; alreadyThere: number; inOthersQueue: number } | null;
+  moved?: { moved: number; taken: number; alreadyThere: number; inOthersQueue: number; elsewhere: number } | null;
 }) {
   const p = m.printRuns;
   const covered = scope.atlases.filter((a) => !a.own).map((a) => a.abbreviation);
@@ -297,7 +297,7 @@ export function PrintRuns({
         </form>
       </Card>
 
-      {moved !== null && <Callout>{p.queue.moved(moved.moved, moved.taken, moved.alreadyThere, moved.inOthersQueue)}</Callout>}
+      {moved !== null && <Callout>{p.queue.moved(moved.moved, moved.taken, moved.alreadyThere, moved.inOthersQueue, moved.elsewhere)}</Callout>}
       <MyQueue m={m} queue={queue} ready={scope.my_queue} />
       <WaitingReprints m={m} waiting={waiting} />
       <EveryQueue m={m} queues={queues} />

@@ -3929,7 +3929,7 @@ export function createApp({
       const v = Number(c.req.query(name) ?? 0);
       return Number.isSafeInteger(v) && v > 0 ? v : 0;
     };
-    const moved = c.req.query("moved") === undefined ? null : { moved: count("moved"), taken: count("taken"), alreadyThere: count("there"), inOthersQueue: count("others") };
+    const moved = c.req.query("moved") === undefined ? null : { moved: count("moved"), taken: count("taken"), alreadyThere: count("there"), inOthersQueue: count("others"), elsewhere: count("elsewhere") };
     return c.html(
       await page(
         c,
@@ -4208,6 +4208,7 @@ export function createApp({
     url.searchParams.set("taken", String(done.taken));
     url.searchParams.set("there", String(done.alreadyThere));
     url.searchParams.set("others", String(done.inOthersQueue));
+    url.searchParams.set("elsewhere", String(done.elsewhere));
     return `${url.pathname}${url.search}`;
   };
   app.post("/print-queue/move", (c) =>
@@ -4236,7 +4237,7 @@ export function createApp({
         .execute();
       const ids = found.map((r) => Number(r.reprint_request_id));
       if (ids.length === 0) return "/print-runs";
-      return withCounts("/print-runs", await moveReprintsToQueue(printWriter!, ids, { toPersonId: null, decidedBy: personId }));
+      return withCounts("/print-runs", await moveReprintsToQueue(printWriter!, ids, { toPersonId: null, decidedBy: personId, fromPersonId: queuePerson }));
     }),
   );
   app.post("/print-runs/:id/approve", (c) =>

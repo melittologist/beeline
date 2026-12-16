@@ -3941,8 +3941,12 @@ export const en = {
         answered: "Already in a run",
       } as Record<string, string>,
       /** Why this label cannot print yet: the flags that hold it, named as the sample's flags are, or that it has no number. */
-      heldBy: (flags: readonly string[], noNumber: boolean, elevation: boolean) =>
-        `Cannot print: ${list([...flags, ...(noNumber ? ["no field number"] : []), ...(elevation ? ["waiting for its elevation"] : [])])}.`,
+      heldBy: (flags: readonly string[], noNumber: boolean, elevation: boolean) => {
+        const cannot = [...flags, ...(noNumber ? ["no field number"] : [])];
+        const read = "its elevation is read when the run is prepared";
+        if (cannot.length === 0) return `Held for now: ${read}.`;
+        return `Cannot print: ${list(cannot)}.${elevation ? ` Also, ${read}.` : ""}`;
+      },
       /** In the queue's own section: the button, and the sentence said instead while nothing can print. */
       prepare: "Prepare a run of my print queue",
       prepareCount: (reprints: number) => `${n(reprints)} ${reprints === 1 ? "reprint is" : "reprints are"} ready to print.`,
@@ -3952,12 +3956,13 @@ export const en = {
       backHeading: "Put back in the regular print run",
       backHint: "Ticked reprints go to the regular print run instead: the program's, or their atlas's when it prints its own labels.",
       backButton: "Put the ticked reprints back",
-      // Four counts rather than one object, so /design/messages can call it with its sample values.
-      moved: (moved: number, taken: number, alreadyThere: number, inOthersQueue: number) => {
+      // Five counts rather than one object, so /design/messages can call it with its sample values.
+      moved: (moved: number, taken: number, alreadyThere: number, inOthersQueue: number, elsewhere: number) => {
         const left: string[] = [];
         if (taken > 0) left.push(`${n(taken)} ${taken === 1 ? "is" : "are"} no longer waiting, because a run took ${taken === 1 ? "it" : "them"} or ${taken === 1 ? "it was" : "they were"} withdrawn`);
         if (alreadyThere > 0) left.push(`${n(alreadyThere)} ${alreadyThere === 1 ? "was" : "were"} already there`);
         if (inOthersQueue > 0) left.push(`${n(inOthersQueue)} ${inOthersQueue === 1 ? "is" : "are"} in another person's print queue, which only that person's run or a hand-back empties`);
+        if (elsewhere > 0) left.push(`${n(elsewhere)} ${elsewhere === 1 ? "is" : "are"} no longer in that queue, because ${elsewhere === 1 ? "it was" : "they were"} moved or put back since the list was read`);
         return `${moved === 1 ? "1 reprint was" : `${n(moved)} reprints were`} moved.${left.length === 0 ? "" : ` Not moved: ${left.join("; ")}.`}`;
       },
       everyone: {
