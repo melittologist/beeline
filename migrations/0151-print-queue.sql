@@ -62,7 +62,7 @@ LEFT JOIN sample_atlas sa ON sa.sample_id = p.sample_id
 LEFT JOIN atlas_printing ap ON ap.atlas_id = sa.atlas_id
 LEFT JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id
 WHERE ap.atlas_id IS NULL
-  AND qp.reprint_request_id IS NULL;
+  AND qp.person_id IS NULL;
 COMMENT ON VIEW print_scope_reprint IS 'The printable reprints an unscoped print run takes: those of samples filed under an atlas that does not print its own labels, or under none, and not in a person''s print queue (reprint_queue_person). A run scoped to one atlas reads printable_reprint joined to sample_atlas instead, and leaves out the queued ones too.';
 
 -- A person's print queue, built from the queueing events and left-joined to
@@ -71,13 +71,16 @@ COMMENT ON VIEW print_scope_reprint IS 'The printable reprints an unscoped print
 -- is not canceled already prepared its label), held (waiting, but a flag no
 -- waiver can set aside, or a missing number, stops it: not in printable_reprint)
 -- and waiting (a run of the person's can take it now).
+-- The tests of absence read a column the join does not equate (specimen_id, person_id),
+-- not the joined key: DuckDB answered `pt.reprint_request_id IS NULL` false on a
+-- row the join had not matched, because it replaces the key with the other side's.
 CREATE VIEW print_queue AS
 SELECT q.person_id, q.reprint_request_id, rq.specimen_id, sp.sample_id, sp.field_number,
        rq.requested_by, rq.requested_at, rq.reason, rq.note, rq.send_to_person_id,
        q.decided_by, q.decided_at,
        CASE WHEN rq.withdrawn_at IS NOT NULL THEN 'withdrawn'
-            WHEN pr.reprint_request_id IS NULL THEN 'answered'
-            WHEN pt.reprint_request_id IS NULL THEN 'held'
+            WHEN pr.specimen_id IS NULL THEN 'answered'
+            WHEN pt.specimen_id IS NULL THEN 'held'
             ELSE 'waiting' END AS status
 FROM reprint_queue_person q
 JOIN reprint_request rq ON rq.entity_id = q.reprint_request_id

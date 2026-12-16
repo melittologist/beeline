@@ -285,7 +285,7 @@ async function samplesNeedingElevation(
       : `SELECT p.sample_id FROM pending_print_sample p JOIN sample_atlas sa ON sa.sample_id = p.sample_id WHERE sa.atlas_id = ${Number(atlasId)}
          UNION SELECT p.sample_id FROM printable_reprint p JOIN sample_atlas sa ON sa.sample_id = p.sample_id
            LEFT JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id
-           WHERE sa.atlas_id = ${Number(atlasId)} AND qp.reprint_request_id IS NULL`;
+           WHERE sa.atlas_id = ${Number(atlasId)} AND qp.person_id IS NULL`;
   const found = await rows<{ sample_id: number }>(
     conn,
     `SELECT DISTINCT e.sample_id FROM sample_elevation_pending e WHERE e.sample_id IN (${inScope})`,
