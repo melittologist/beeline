@@ -136,7 +136,8 @@ export class TaxonFilterBox extends LitElement {
         .search=${this.#search}
         .renderOption=${(o: ComboboxOption) => {
           const t = o.data as PickerTaxon;
-          return html`${nameTemplate(t)} <span class="determine-rank">${t.rank}</span> <span class="meta">${placeOf(t)}</span>`;
+          // One run of text: the name, then the rank and the family in the muted style right after it ("Bombus genus · Apidae").
+          return html`${nameTemplate(t)} <span class="meta">${[t.rank, placeOf(t)].filter((x) => x !== "").join(" · ")}</span>`;
         }}
         @focusin=${() => this.#load()}
         @input=${(e: Event) => {
