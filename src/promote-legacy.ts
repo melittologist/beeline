@@ -1,5 +1,6 @@
 import { DuckDBConnection } from "@duckdb/node-api";
 import { rebuildExpertCoverage } from "./expert-coverage.js";
+import { loadDeterminerAliases } from "./determiner-aliases.js";
 import { openDuckDb } from "./db.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -208,6 +209,9 @@ export async function promoteLegacy(
   await refreshPlantCommonNames(conn).catch((err: unknown) =>
     console.error(`could not refresh the plant name copies after promotion: ${String(err)}`),
   );
+  // Promotion creates people, and an alias binds to the person who has the display name: bring the bindings level with the
+  // curated file now, so a build or reseed ends with current ones (beeline-jwjf).
+  await loadDeterminerAliases(conn);
 
   return {
     staged: await scalar("SELECT count(*) FROM legacy_occurrence"),

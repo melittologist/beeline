@@ -309,6 +309,28 @@ describe("loading an expert's sheet", () => {
     expect(await rows(conn, `SELECT count(*) FROM determination WHERE channel = 'worksheet_import'`)).toEqual([[1n]]);
   });
 
+  test("a re-sent sheet dates the determination it matched, never another person's that is the record", async () => {
+    await received([row("26000001")]);
+    expect((await load()).recorded).toBe(1);
+    // Another marked person's undated determination of the same name is recorded later, so it is the record.
+    const [[b]] = (await rows(conn, `INSERT INTO person (display_name) VALUES ('Bea Other') RETURNING entity_id`)) as [[number]];
+    await markEveryName(conn, b);
+    await conn.run(`
+      INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_id, verbatim_identification, recorded_at)
+      SELECT sp.entity_id, d.animal_id, false, 'in_app', ${b}, 'x', now() + INTERVAL 1 DAY
+      FROM specimen sp JOIN determination d ON d.specimen_id = sp.entity_id WHERE sp.field_number = '26000001' AND d.channel = 'worksheet_import'`);
+    await markEveryName(conn, await personId("Skyler Burrows"));
+    expect(await rows(conn, `SELECT determiner_id = ${b} FROM determination_of_record`)).toEqual([[true]]);
+    const again: ReceivedFile = { ...FILE, id: "1aResentDatedDriveId", name: "Idaho Bee Atlas Determinations, dated.xlsx" };
+    dir = await mkdtemp(join(tmpdir(), "determination-sheet-"));
+    await received([row("26000001", { "ID Date": String(CURRENT_SEASON) })], "Determinations", again);
+    expect(await load()).toMatchObject({ recorded: 0, alreadyRecorded: 1, dated: 1 });
+    expect(await rows(conn, `SELECT channel, determined_on_precision FROM determination ORDER BY entity_id`)).toEqual([
+      ["worksheet_import", "year"],
+      ["in_app", null],
+    ]);
+  });
+
   test("the tab is the workbook's first unless one is named", async () => {
     // The workbook stores the name escaped as XML (Bees &amp; Wasps), and read_xlsx wants it decoded.
     await received([row("26000001")], "Bees & Wasps");

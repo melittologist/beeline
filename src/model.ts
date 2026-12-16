@@ -1521,7 +1521,7 @@ export interface DeterminationTable {
 }
 
 /** schema/110: the determination each specimen is known by; counts_as_expert and source_said_expert as in determination_judged. */
-export type DeterminationOfRecordView = DeterminationJudgedView;
+export type DeterminationOfRecordView = Omit<DeterminationJudgedView, "determiner_person_id">;
 
 export type DeterminedOnPrecision = "month" | "year";
 

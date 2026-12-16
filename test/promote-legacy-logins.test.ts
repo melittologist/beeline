@@ -29,6 +29,18 @@ const accounts = () =>
      ORDER BY p.display_name`,
   );
 
+describe("a promotion", () => {
+  test("ends with the determiner aliases loaded, since it creates the people they bind to (beeline-jwjf)", async () => {
+    expect(
+      await rows(
+        conn,
+        `SELECT (SELECT count(*) FROM determiner_alias),
+                (SELECT count(DISTINCT lower(trim(alias))) FROM read_csv('ingest/determiner-aliases.csv', header = true, all_varchar = true) WHERE trim(coalesce(alias, '')) <> '')`,
+      ).then(([r]) => r![0] === r![1] && Number(r![0]) > 0),
+    ).toBe(true);
+  });
+});
+
 describe("binding a legacy person to an iNat account", () => {
   test("the login most of a person's records carry wins, not the rarest", async () => {
     expect(await accounts()).toContainEqual(["Wren Fields", "wfields", 111n]);

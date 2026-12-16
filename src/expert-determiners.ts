@@ -80,14 +80,19 @@ export interface JudgedLine {
  * stores false for it). Returns the indexes of the lines that count.
  */
 export async function linesCountingAsExpert(db: Kysely<Database> | Transaction<Database>, lines: readonly JudgedLine[]): Promise<Set<number>> {
-  const keys = [...new Set(lines.filter((l) => l.determinerId === null && l.determinerName !== null).map((l) => l.determinerName!.trim().toLowerCase()))];
+  // The alias key is worked out in DuckDB, by the same lower(trim(...)) as the loader and determination_judged, so a name
+  // whose case folding differs from JavaScript's (a dotted capital I) finds the same row they do.
+  const names = [...new Set(lines.filter((l) => l.determinerId === null && l.determinerName !== null).map((l) => l.determinerName!))];
   const bound = new Map<string, number>();
-  for (let i = 0; i < keys.length; i += CHUNK) {
-    const r = await sql<{ alias_key: string; person_id: number }>`
-      SELECT alias_key, person_id FROM determiner_alias WHERE person_id IS NOT NULL AND alias_key IN (${sql.join(keys.slice(i, i + CHUNK))})`.execute(db);
-    for (const a of r.rows) bound.set(a.alias_key, Number(a.person_id));
+  for (let i = 0; i < names.length; i += CHUNK) {
+    const r = await sql<{ name: string; person_id: number }>`
+      SELECT n.name, a.person_id
+      FROM (VALUES ${sql.join(names.slice(i, i + CHUNK).map((n) => sql`(${n})`))}) n(name)
+      JOIN determiner_alias a ON a.alias_key = lower(trim(n.name))
+      WHERE a.person_id IS NOT NULL`.execute(db);
+    for (const a of r.rows) bound.set(a.name, Number(a.person_id));
   }
-  const who = lines.map((l) => l.determinerId ?? (l.determinerName === null ? null : (bound.get(l.determinerName.trim().toLowerCase()) ?? null)));
+  const who = lines.map((l) => l.determinerId ?? (l.determinerName === null ? null : (bound.get(l.determinerName) ?? null)));
   const experts = await expertFor(db, who.flatMap((p, i) => (p === null ? [] : [[p, lines[i]!.animalId] as const])));
   const out = new Set<number>();
   who.forEach((p, i) => {

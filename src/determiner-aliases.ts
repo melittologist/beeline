@@ -23,7 +23,7 @@ export const DETERMINER_ALIASES_PATH = fileURLToPath(new URL("../ingest/determin
  * held before.
  */
 export async function loadDeterminerAliases(conn: DuckDBConnection, path: string = DETERMINER_ALIASES_PATH): Promise<number> {
-  // One row for each name once case and surrounding space are ignored; a name given two people resolves to nobody.
+  // One row for each name once case and surrounding space are ignored (a name given two people was refused above).
   const source = `
     SELECT g.alias_key, g.alias, g.person, g.person_id,
            o.person_id AS old_id
@@ -37,6 +37,16 @@ export async function loadDeterminerAliases(conn: DuckDBConnection, path: string
             WHERE trim(coalesce(alias, '')) <> '' AND trim(coalesce(person, '')) <> '') a
       GROUP BY a.alias_key) g
     LEFT JOIN determiner_alias o ON o.alias_key = g.alias_key`;
+  // One alias given two people is a conflict in the file, not a change of person: the load is refused and the table keeps
+  // what it had, so nobody is bound (or rebound) by a guess.
+  const conflicts = (await (await conn.run(`
+    SELECT min(trim(alias)), string_agg(DISTINCT trim(person), ' and ' ORDER BY trim(person))
+    FROM read_csv(${sqlString(path)}, header = true, all_varchar = true)
+    WHERE trim(coalesce(alias, '')) <> '' AND trim(coalesce(person, '')) <> ''
+    GROUP BY lower(trim(alias)) HAVING count(DISTINCT trim(person)) > 1 ORDER BY 1`)).getRows()) as Array<[string, string]>;
+  if (conflicts.length > 0) {
+    throw new Error(`ingest/determiner-aliases.csv gives one alias to two people, so no alias was loaded: ${conflicts.map(([a, p]) => `"${a}" is given to ${p}`).join("; ")}`);
+  }
   const before = Number(((await (await conn.run("SELECT count(*) FROM determiner_alias")).getRows()) as [[bigint]])[0][0]);
   await conn.run(`
     MERGE INTO determiner_alias t USING (${source}) s ON t.alias_key = s.alias_key

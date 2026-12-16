@@ -7,7 +7,7 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { createKysely } from "../src/db.js";
 import { loadDeterminerAliases, releasedDeterminerAliases, unaliasedDeterminerNames } from "../src/determiner-aliases.js";
 import { checkExpertCoverage, rebuildExpertCoverage } from "../src/expert-coverage.js";
-import { applyExpertMarks, decideExpert, expertFor, expertKey } from "../src/expert-determiners.js";
+import { applyExpertMarks, decideExpert, expertFor, expertKey, linesCountingAsExpert } from "../src/expert-determiners.js";
 import { nameDeterminations } from "../src/app/listings.js";
 import { LINK_ADJUSTMENTS_SQL } from "../src/load-ecdysis.js";
 import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
@@ -238,6 +238,19 @@ describe("a determination whose determiner is unknown or unlinked", () => {
     expect(await t.counts(d)).toBe(false);
   });
 
+  it("refuses a file that gives one alias to two people, keeps what the table had, and names the alias", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    await t.person("Eddie Expert");
+    await aliases(t, ["E. Expert,Ed Expert"]);
+    await expect(aliases(t, ["E. Expert,Ed Expert", "e. expert ,Eddie Expert"])).rejects.toThrow(/"E\. Expert" is given to Ed Expert and Eddie Expert/);
+    expect(await rows(t.conn, "SELECT person, person_id, released FROM determiner_alias")).toEqual([["Ed Expert", ed, false]]);
+    // The same line twice is not a conflict, and an unambiguous change of person still rebinds.
+    await aliases(t, ["E. Expert,Ed Expert", "E. Expert,Ed Expert"]);
+    await aliases(t, ["E. Expert,Eddie Expert"]);
+    expect(await rows(t.conn, "SELECT person, released FROM determiner_alias")).toEqual([["Eddie Expert", false]]);
+  });
+
   it("is loaded level with its file, and a later check lists a name that belongs to one person and is not in it", async () => {
     const t = await store();
     await t.person("Ed Expert");
@@ -253,6 +266,19 @@ describe("a determination whose determiner is unknown or unlinked", () => {
     // The file loses a line: the table follows it.
     await aliases(t, ["Ed Expert,Ed Expert"]);
     expect(await rows(t.conn, "SELECT count(*) FROM determiner_alias")).toEqual([[1n]]);
+  });
+
+  it("finds an alias for the upload by the key DuckDB makes, for a name whose case folding differs from JavaScript's", async () => {
+    const t = await store();
+    const ipek = await t.person("Ipek Expert");
+    await t.mark(ipek, null);
+    await t.conn.run(`INSERT INTO determiner_alias (alias_key, alias, person, person_id) VALUES (lower(trim('  İpek E. ')), 'İpek E.', 'Ipek Expert', ${ipek})`);
+    const line = { determinerId: null, determinerName: "  İpek E. ", animalId: t.ids.bombus };
+    expect([...(await linesCountingAsExpert(t.db, [line]))]).toEqual([0]);
+    // The same name the loaders read, so the judgement of a saved row agrees with the preview.
+    const s = await t.specimen();
+    const d = await t.determine(s, t.ids.bombus, { name: "  İpek E. ", expert: false, channel: "in_app" });
+    expect(await t.counts(d)).toBe(true);
   });
 
   it("never edits a determination to do it", async () => {
@@ -300,6 +326,32 @@ describe("a nomenclatural adjustment", () => {
     await adjust(t, one, "occ-2", true);
     await adjust(t, two, "occ-2", true);
     expect([await t.counts(first), await t.counts(one), await t.counts(two)]).toEqual([false, false, false]);
+  });
+
+  it("takes the judgement of the several identifications it is linked to when they agree, and its own source's word when they do not", async () => {
+    const t = await store();
+    const ed = await t.person("Ed Expert");
+    const vol = await t.person("Vol Unteer");
+    await t.mark(ed, t.ids.bombus);
+    const s = await t.specimen();
+    const byEd = await t.determine(s, t.ids.impatiens, { by: ed, expert: true, channel: "ecdysis_import", at: "2026-01-01 00:00:00" });
+    const byEd2 = await t.determine(s, t.ids.bimaculatus, { by: ed, expert: true, channel: "ecdysis_import", at: "2026-01-02 00:00:00" });
+    const byVol = await t.determine(s, t.ids.impatiens, { by: vol, expert: true, channel: "ecdysis_import", at: "2026-01-03 00:00:00" });
+    const link = (adjustment: number, ...renames: number[]) =>
+      Promise.all(
+        renames.map((r, i) =>
+          t.conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, nomenclatural_adjustment, renames_determination_id) VALUES ('adj-${adjustment}-${i}', ${adjustment}, true, ${r})`),
+        ),
+      );
+    // Both predecessors count: the adjustment counts, even where its own source said no.
+    const agrees = await t.determine(s, t.ids.bombus, { expert: false, channel: "ecdysis_import", at: "2026-02-01 00:00:00" });
+    await link(agrees, byEd, byEd2);
+    // One counts and one does not: not the smaller id's judgement, but the adjustment's own source's word, either way.
+    const splitYes = await t.determine(s, t.ids.bombus, { expert: true, channel: "ecdysis_import", at: "2026-02-02 00:00:00" });
+    await link(splitYes, byEd, byVol);
+    const splitNo = await t.determine(s, t.ids.bombus, { expert: false, channel: "ecdysis_import", at: "2026-02-03 00:00:00" });
+    await link(splitNo, byVol, byEd);
+    expect([await t.counts(agrees), await t.counts(splitYes), await t.counts(splitNo)]).toEqual([true, true, false]);
   });
 
   it("is judged on what the source said where nothing earlier is in Beeline", async () => {

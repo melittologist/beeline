@@ -128,7 +128,7 @@ COMMENT ON COLUMN determination_by_source.source_said_expert IS 'As determinatio
 -- (That test is an IN rather than a join: it builds its side once without the distinct step, which saved 10 ms of the
 -- view's 32 on production's store, 2026-12-15.)
 -- Each determination is judged in one pass: the subject of the rule is the determination itself, or for an adjustment
--- the determination it renames, and no part of the view is read twice.
+-- the determination it renames (or the determinations, when they agree), and no part of the view is read twice.
 CREATE VIEW determination_judged AS
 SELECT s.entity_id, s.specimen_id, s.animal_id, s.qualifier, s.verbatim_identification, s.sex, s.caste, s.determiner_id,
        s.determiner_name, s.channel, s.determined_on, s.determined_on_precision, s.recorded_at, s.notes,
@@ -143,29 +143,40 @@ SELECT s.entity_id, s.specimen_id, s.animal_id, s.qualifier, s.verbatim_identifi
        -- first, then recorded_at, then entity_id; every reader of "the newest" orders by those three, newest first reversed.
        (s.channel = 'legacy_import' AND NOT s.source_said_expert
         AND s.specimen_id IN (SELECT specimen_id FROM determination_by_source WHERE channel = 'legacy_import' AND source_said_expert)) AS outranked,
-       CASE WHEN s.subject_person_id IS NULL THEN s.subject_source_said
+       CASE WHEN s.linked_counts IS NOT NULL THEN s.linked_counts
+            WHEN s.determiner_person_id IS NULL THEN s.source_said_expert
             ELSE u.person_id IS NOT NULL OR c.person_id IS NOT NULL END AS counts_as_expert
 FROM (
   SELECT d.entity_id, d.specimen_id, d.animal_id, d.qualifier, d.verbatim_identification, d.sex, d.caste, d.determiner_id,
          d.determiner_name, d.channel, d.determined_on, d.determined_on_precision, d.recorded_at, d.notes,
-         d.source_said_expert, coalesce(d.determiner_id, nd.person_id) AS determiner_person_id,
-         CASE WHEN r.determination_id IS NULL THEN coalesce(d.determiner_id, nd.person_id) ELSE r.person_id END AS subject_person_id,
-         CASE WHEN r.determination_id IS NULL THEN d.animal_id ELSE r.animal_id END AS subject_animal_id,
-         CASE WHEN r.determination_id IS NULL THEN d.source_said_expert ELSE r.source_said_expert END AS subject_source_said
+         d.source_said_expert, coalesce(d.determiner_id, nd.person_id) AS determiner_person_id, r.linked_counts
   FROM determination_by_source d
-  -- The few adjustments, each with the determination it renames: a small side to join, so the whole table is not hashed.
+  -- The few adjustments (Symbiota's renaming of a record), each judged as the determination or determinations it renames:
+  -- a small side to join, so the whole table is not hashed. Several ecdysis_identification rows can link one adjustment to
+  -- different determinations; it takes their judgement when they all agree, and otherwise none (linked_counts NULL), so it
+  -- is judged by what its own source said.
   LEFT JOIN (
-    SELECT l.determination_id, t.animal_id, t.source_said_expert, coalesce(t.determiner_id, nt.person_id) AS person_id
-    FROM (SELECT determination_id, min(renames_determination_id) AS renames_id
-          FROM ecdysis_identification WHERE renames_determination_id IS NOT NULL GROUP BY determination_id) l
-    JOIN determination_by_source t ON t.entity_id = l.renames_id
-    LEFT JOIN determiner_alias nt ON t.determiner_id IS NULL AND nt.alias_key = lower(trim(t.determiner_name))
+    SELECT l.determination_id,
+           CASE WHEN bool_and(p.counts) = bool_or(p.counts) THEN bool_and(p.counts) END AS linked_counts
+    FROM (SELECT DISTINCT determination_id, renames_determination_id AS renames_id
+          FROM ecdysis_identification WHERE renames_determination_id IS NOT NULL) l
+    JOIN (
+      SELECT t.entity_id,
+             CASE WHEN coalesce(t.determiner_id, nt.person_id) IS NULL THEN t.source_said_expert
+                  ELSE u2.person_id IS NOT NULL OR c2.person_id IS NOT NULL END AS counts
+      FROM determination_by_source t
+      LEFT JOIN determiner_alias nt ON t.determiner_id IS NULL AND nt.alias_key = lower(trim(t.determiner_name))
+      LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u2 ON u2.person_id = coalesce(t.determiner_id, nt.person_id)
+      LEFT JOIN expert_coverage c2 ON c2.person_id = coalesce(t.determiner_id, nt.person_id) AND c2.animal_id = t.animal_id
+      WHERE t.entity_id IN (SELECT renames_determination_id FROM ecdysis_identification WHERE renames_determination_id IS NOT NULL)
+    ) p ON p.entity_id = l.renames_id
+    GROUP BY l.determination_id
   ) r ON r.determination_id = d.entity_id
   LEFT JOIN determiner_alias nd ON d.determiner_id IS NULL AND nd.alias_key = lower(trim(d.determiner_name))
 ) s
-LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = s.subject_person_id
-LEFT JOIN expert_coverage c ON c.person_id = s.subject_person_id AND c.animal_id = s.subject_animal_id;
-COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name in the alias table, determiner_alias) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did. source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
+LEFT JOIN (SELECT DISTINCT person_id FROM expert_determiner WHERE animal_id IS NULL) u ON u.person_id = s.determiner_person_id
+LEFT JOIN expert_coverage c ON c.person_id = s.determiner_person_id AND c.animal_id = s.animal_id;
+COMMENT ON VIEW determination_judged IS 'Every determination with two readings of "expert". counts_as_expert: staff marked its determiner (by id, or by a name in the alias table, determiner_alias) as competent in the name it gives, or for every name; with an unknown determiner, what the source said; a nomenclatural adjustment counts exactly when the identification it renames did (an adjustment that renames several determinations judged differently counts as its own source said). source_said_expert: determination.is_expert as stored, what the source or channel said. Marks apply to determinations made before them. No column is named is_expert, so a reader has to choose.';
 COMMENT ON COLUMN determination_judged.entity_id IS 'The determination, determination.entity_id.';
 COMMENT ON COLUMN determination_judged.specimen_id IS 'As determination.specimen_id.';
 COMMENT ON COLUMN determination_judged.animal_id IS 'As determination.animal_id.';
