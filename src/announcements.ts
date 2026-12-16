@@ -69,7 +69,7 @@ export type AddOutcome =
   | { kind: "added" }
   | { kind: "already_member" }
   | { kind: "refused" }
-  | { kind: "stop"; why: string };
+  | { kind: "stop"; why: string; unknown?: true };
 
 export interface GroupsClient {
   /** Sign in and read one member of the group, to prove the address and the role are right. Throws {@link AnnouncementsError}. */
@@ -194,7 +194,8 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
           signal,
         );
       } catch {
-        return { kind: "stop", why: "Google could not be reached" };
+        // The request may have reached Google: the outcome is unknown.
+        return { kind: "stop", why: "Google could not be reached", unknown: true };
       }
       const { status } = res;
       if (status === 200) return { kind: "added" };
@@ -217,7 +218,7 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
         throw new AnnouncementsError("the groups service account is not allowed to add members (status 403)");
       }
       if (status === 429) return { kind: "stop", why: "Google asked Beeline to slow down (status 429)" };
-      if (status >= 500) return { kind: "stop", why: `Google had trouble (status ${status})` };
+      if (status >= 500) return { kind: "stop", why: `Google had trouble (status ${status})`, unknown: true };
       throw new AnnouncementsError(`Google gave an unexpected answer to adding a member (status ${status})`);
     },
   };
@@ -349,11 +350,12 @@ export async function runAnnouncements(
   let already = 0;
   let refused = 0;
   let left = 0;
+  let unknown = 0;
   let stopped: string | null = null;
   let failure: string | null = null;
   for (const [index, r] of toAdd.entries()) {
     if (index > 0) await sleep(settings.pauseMs ?? ADDITION_PAUSE_MS, signal);
-    // Recorded before sending, so that a crash between Google accepting and
+    // Recorded before sending, and kept when Google may have applied the request (a 5xx, a network error or a timeout), so that a crash between Google accepting and
     // the record being written can only miss a person, never add them twice.
     const id = r.id;
     await db
@@ -371,9 +373,15 @@ export async function runAnnouncements(
       break;
     }
     if (outcome.kind === "stop") {
-      await unrecord();
       stopped = outcome.why;
-      left = toAdd.length - index;
+      if (outcome.unknown) {
+        // Google may have added them: keep the row, so they are never added twice.
+        unknown++;
+        left = toAdd.length - index - 1;
+      } else {
+        await unrecord();
+        left = toAdd.length - index;
+      }
       break;
     }
     if (outcome.kind === "refused") {
@@ -385,7 +393,7 @@ export async function runAnnouncements(
   const counts = `${added} added, ${already} already a member, ${refused} refused`;
   if (failure !== null) return { detail: `announcements: ${failure}; ${counts}; ${left} not tried`, failed: true };
   if (stopped !== null) {
-    return { detail: `announcements: stopped, since ${stopped}; ${counts}; ${left} wait for the next night`, failed: false };
+    return { detail: `announcements: stopped, since ${stopped}; ${counts}; ${left} wait for the next night${unknown > 0 ? `; ${unknown} with an unknown outcome, kept as recorded` : ""}`, failed: false };
   }
   return { detail: `announcements: ${counts}`, failed: false };
 }

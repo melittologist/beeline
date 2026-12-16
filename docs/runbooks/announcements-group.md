@@ -13,6 +13,8 @@ Before starting: the group exists with Peter as owner, and the service account `
 
 **What a restore does.** `announcement_addition` is in every backup. Restoring a backup older than some night loses that night's additions, so the people added since would be added again, and any of them who had left the group by choice would be back in it. After a restore, run one night in `dry-run` and read the count before switching back to `add`. A restore from before the baseline night is worse: the baseline is retaken at the next run, so anyone who registered between the old baseline and the new one is in neither the Mailman list nor the baseline's "new" set, and must be added to the group by hand.
 
+**An unknown outcome.** When Google answers a 5xx, or the request fails or times out after it was sent, Beeline cannot know whether the person was added. It keeps them recorded and never tries them again, and the night's detail says how many outcomes were unknown. If such a person is not in the group, add them by hand.
+
 **A gap in the baseline.** A record Ideal Logic returns with no name or no email address is dropped before the baseline is made, so if it later gains them it counts as new and is added.
 
 **Addresses.** Beeline stores none. Google's own admin audit log holds the addresses of everyone added, which is Google's and cannot be avoided. If a night fails, its detail has a status and a count and never an address: ask Google's admin console, not the store.

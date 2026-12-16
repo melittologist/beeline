@@ -282,6 +282,26 @@ describe("checking the group first", () => {
   });
 });
 
+describe("an outcome Google may have applied", () => {
+  it.each<[string, Reply]>([
+    ["a 500", 500],
+    ["a 503", 503],
+    ["a network error", "throw"],
+  ])("keeps the person recorded after %s, and never adds them again", async (_name, reply) => {
+    await baseline([atlas("A-1")]);
+    const people = [atlas("N-1"), atlas("N-2"), atlas("N-3")];
+    const google = fakeGoogle({ add: (e) => (e === email("N-2") ? reply : 200) });
+    const result = await night([atlas("A-1"), ...people], { google });
+    expect(result.groupStepFailed).toBe(false);
+    expect(result.detail).toContain("1 with an unknown outcome, kept as recorded");
+    expect(result.detail).toContain("1 wait for the next night");
+    expect(await additions()).toEqual([["N-1", "added"], ["N-2", "added"]]);
+    const next = fakeGoogle();
+    await night([atlas("A-1"), ...people], { google: next });
+    expect(addedEmails(next)).toEqual([email("N-3")]);
+  });
+});
+
 describe("the group answering 404 to an addition", () => {
   it("fails the step when the check of the group fails too", async () => {
     await baseline([atlas("A-1")]);
@@ -418,9 +438,7 @@ describe("what Google answers to an addition", () => {
     ["403 with a rate-limit reason", { status: 403, reason: "rateLimitExceeded" }],
     ["403 with a user rate-limit reason", { status: 403, reason: "userRateLimitExceeded" }],
     ["403 with a quota reason", { status: 403, reason: "quotaExceeded" }],
-    ["500", 500],
-    ["503", 503],
-    ["a network error", "throw"],
+    ["a 409 that is not a duplicate", { status: 409, reason: "conflict" }],
   ])("stops without failing on %s, and the rest wait for the next night", async (_name, reply) => {
     const { result, google } = await run((e) => (e === email("N-2") ? reply : 200));
     expect(result.groupStepFailed).toBe(false);
@@ -527,14 +545,15 @@ describe("the empty fetch, redirects, the token address and shutdown", () => {
     expect(google.calls).toEqual([]);
   });
 
-  it("records the run as interrupted, and leaves nobody recorded, when shutdown comes during the step", async () => {
+  it("records the run as interrupted, and keeps the person whose request was in flight, when shutdown comes during the step", async () => {
     await baseline([atlas("A-1")]);
     const stop = new AbortController();
     const google = fakeGoogle({ onRequest: (c) => void (c.method === "POST" && c.url !== KEY.token_uri && stop.abort()) });
     const run = await night([atlas("A-1"), atlas("N-1"), atlas("N-2")], { google, signal: stop.signal });
     expect(run.outcome).toBe("failed");
     expect(run.detail).toContain("interrupted");
-    expect(await additions()).toEqual([]);
+    // The request was sent before the shutdown, so its outcome is unknown and the row stays.
+    expect(await additions()).toEqual([["N-1", "added"]]);
   });
 });
 
@@ -554,7 +573,7 @@ describe("recording before sending", () => {
   it.each<[string, Reply]>([
     ["a rate limit", 429],
     ["a failure", 401],
-    ["a network error", "throw"],
+    ["a 403 for permission", 403],
     ["a 409 that is not a duplicate", { status: 409, reason: "conflict" }],
   ])("leaves no row behind after %s", async (_name, reply) => {
     await baseline([atlas("A-1")]);
