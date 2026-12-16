@@ -4,7 +4,7 @@ import { en } from "../src/app/messages/en.js";
 import { scopeCounts } from "../src/app/print-runs.js";
 import { createApp } from "../src/app/server.js";
 import { createKysely } from "../src/db.js";
-import { approveRun, markPrinted, prepareRun, requestReprint } from "../src/print-run.js";
+import { approveRun, markPrinted, moveReprintsToQueue, prepareRun, requestReprint } from "../src/print-run.js";
 import { createMemoryDb, insertCleanSample, rows, scratchPaths, SETTLED_SEASON } from "./helpers.js";
 
 /**
@@ -159,5 +159,69 @@ describe("what the Prepare screen counts (beeline-amdt.2)", () => {
     expect(body).toContain(text(p.awaitingPlace(1)));
     expect(body).toContain(text(p.staleElevation(2)));
     expect((await appFor(env.ash, "ash").request("/print-runs")).status).toBe(403);
+  });
+});
+
+describe("what the Prepare screen counts when reprints are queued (beeline-h35m)", () => {
+  it("keeps the counts worked out in TypeScript equal to the views and the atlas read the freeze uses", async () => {
+    const env = await build();
+    const specimen = async (sampleNumber: number, n: number) =>
+      Number(
+        (await rows(env.conn, `SELECT sp.entity_id FROM specimen sp JOIN sample s ON s.entity_id = sp.sample_id WHERE s.sample_number = '${sampleNumber}' AND sp.specimen_number = ${n}`))[0]![0],
+      );
+    const requestOf = async (specimenId: number) =>
+      Number((await rows(env.conn, `SELECT entity_id FROM reprint_request WHERE specimen_id = ${specimenId} ORDER BY entity_id DESC LIMIT 1`))[0]![0]);
+    const mine = env.staffer;
+    // Sample 1 (Oregon, the program's run): specimen 1 queued to the person, specimen 2 queued then moved back,
+    // and specimen 3 asked for newly and queued. Sample 2 (Washington, which prints its own labels): specimen 1 queued.
+    const queue = async (specimenId: number, hours: number) => {
+      const request = await requestOf(specimenId);
+      await moveReprintsToQueue(env.conn, [request], { toPersonId: mine, decidedBy: mine, now: at(hours) });
+      return request;
+    };
+    await queue(await specimen(1, 1), 3);
+    const back = await queue(await specimen(1, 2), 3);
+    await moveReprintsToQueue(env.conn, [back], { toPersonId: null, decidedBy: mine, now: at(4) });
+    await requestReprint(env.conn, { specimenId: await specimen(1, 3) }, { personId: env.staffer, now: at(4) });
+    await queue(await specimen(1, 3), 5);
+    await queue(await specimen(2, 1), 5);
+    expect(await count(env.conn, `SELECT count(*) FROM reprint_queue_person`)).toBe(3);
+
+    const check = async () => {
+      const scope = await scopeCounts(createKysely(env.instance), mine);
+      expect(scope.program.reprints).toBe(await count(env.conn, `SELECT count(DISTINCT specimen_id) FROM print_scope_reprint`));
+      for (const a of scope.atlases) {
+        expect(a.reprints).toBe(
+          await count(
+            env.conn,
+            `SELECT count(DISTINCT p.specimen_id) FROM printable_reprint p JOIN sample_atlas sa USING (sample_id)
+             LEFT JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id
+             WHERE sa.atlas_id = ${a.atlas_id} AND qp.person_id IS NULL`,
+          ),
+        );
+      }
+      expect(scope.my_queue).toBe(
+        await count(
+          env.conn,
+          `SELECT count(DISTINCT p.specimen_id) FROM printable_reprint p
+           JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id AND qp.person_id = ${mine}
+           WHERE NOT EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = p.sample_id)`,
+        ),
+      );
+      return scope;
+    };
+    const first = await check();
+    // The queued ones are out of the program's and Washington's counts, and the one moved back is in the program's.
+    expect(first.my_queue).toBe(3);
+    expect(first.program.reprints).toBe(1);
+    expect(first.atlases.find((a) => a.code === "WaBA")!.reprints).toBe(0);
+
+    // A sample waiting for its elevation holds its queued reprint out of the ready count.
+    await env.conn.run(
+      `UPDATE sample_location SET elevation_m = NULL, elevation_source_id = NULL, elevation_latitude = NULL, elevation_longitude = NULL
+       WHERE sample_id = (SELECT entity_id FROM sample WHERE sample_number = '2')`,
+    );
+    const held = await check();
+    expect(held.my_queue).toBe(2);
   });
 });
