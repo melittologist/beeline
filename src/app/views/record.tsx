@@ -1703,9 +1703,11 @@ function SpecimenReprintBlock({
             <form method="post" action="/print-queue/move" class="form-column">
               <input type="hidden" name="request" value={String(pending.reprint_request_id)} />
               <input type="hidden" name="back" value={`/specimens/${specimenId}`} />
-              <Meta block>{reprint.queue === null || !reprint.queue.mine ? t.queueHint : t.queueBackHint}</Meta>
+              <Meta block>
+                {reprint.queue === null ? t.queueHint : reprint.queue.mine ? t.queueBackHint : t.queueOthersHint(reprint.queue.name)}
+              </Meta>
               <p class="row">
-                {(reprint.queue === null || !reprint.queue.mine) && (
+                {reprint.queue === null && (
                   <Button name="to" value="me" variant="tonal">
                     {t.printMyself}
                   </Button>
@@ -1816,7 +1818,7 @@ function SpecimenLabels({
               // is where a proof sheet from that run is matched to its
               // specimen (beeline-1kb.21).
               { label: c.colNumber, align: "code", cell: (l) => l.number_text },
-              { label: c.colState, cell: (l) => state[l.state] ?? l.state },
+              { label: c.colState, cell: (l) => (l.kept_by_printer ? m.printRuns.stateKept : (state[l.state] ?? l.state)) },
               {
                 label: c.colSheet,
                 align: "number",
@@ -1824,7 +1826,7 @@ function SpecimenLabels({
               },
               { label: c.colPrepared, align: "date", cell: (l) => m.format.day(l.prepared_at) },
               { label: c.colPrinted, align: "date", cell: (l) => when(l.printed_at) },
-              { label: c.colMailed, align: "date", cell: (l) => when(l.mailed_at) },
+              { label: c.colMailed, align: "date", cell: (l) => (l.kept_by_printer ? c.keptByPrinter : when(l.mailed_at)) },
             ]}
           />
         </>

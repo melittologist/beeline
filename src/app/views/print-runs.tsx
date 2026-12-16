@@ -118,7 +118,7 @@ function MyQueue({ m, queue, ready }: { m: Messages; queue: { rows: QueueRow[]; 
                     <Chip tone={r.status === "waiting" ? "success" : r.status === "held" ? "warning" : "neutral"}>
                       {q.status[r.status] ?? r.status}
                     </Chip>
-                    {r.status === "held" && <Meta block>{q.heldBy(r.held_rules.map((x) => m.listings.status.flag[x as keyof typeof m.listings.status.flag] ?? x), r.held_no_number)}</Meta>}
+                    {r.status === "held" && <Meta block>{q.heldBy(r.held_rules.map((x) => m.listings.status.flag[x as keyof typeof m.listings.status.flag] ?? x), r.held_no_number, r.held_elevation)}</Meta>}
                   </>
                 ),
               },
@@ -257,7 +257,7 @@ export function PrintRuns({
   /** Reprints waiting for the program's run. */
   waiting?: { rows: ProgramReprintRow[]; total: number };
   /** What the last move did, shown once above the queue. */
-  moved?: { moved: number; notMoved: number } | null;
+  moved?: { moved: number; taken: number; alreadyThere: number; inOthersQueue: number } | null;
 }) {
   const p = m.printRuns;
   const covered = scope.atlases.filter((a) => !a.own).map((a) => a.abbreviation);
@@ -297,7 +297,7 @@ export function PrintRuns({
         </form>
       </Card>
 
-      {moved !== null && <Callout>{p.queue.moved(moved.moved, moved.notMoved)}</Callout>}
+      {moved !== null && <Callout>{p.queue.moved(moved)}</Callout>}
       <MyQueue m={m} queue={queue} ready={scope.my_queue} />
       <WaitingReprints m={m} waiting={waiting} />
       <EveryQueue m={m} queues={queues} />

@@ -923,7 +923,7 @@ export const en = {
           toPerson: "Another person",
           /** The fourth choice: the admin prints these labels, from their own print queue. */
           toPrint: "Me, and I will print them myself",
-          toPrintHint: "They go into your print queue, not the program's print run. You print the queue from Print runs.",
+          toPrintHint: "They go into your print queue, not the regular print run. You print the queue from Print runs.",
           personName: "Name of the person",
           /** Specimens ticked that cannot be marked, each with the reason in `blocker`. */
           blockedHeading: (count: number) => `${n(count)} ${count === 1 ? "specimen" : "specimens"} cannot be marked`,
@@ -2044,6 +2044,8 @@ export const en = {
         colPrepared: "Prepared",
         colPrinted: "Printed",
         colMailed: "Mailed",
+        /** In the Mailed column of a label from a run its printer kept: nothing was posted (print_run_kept_by_printer). */
+        keptByPrinter: "kept by the printer",
         notYet: "not yet",
         /** Beside a run whose label was a second print under the same number (gh-218). */
         reprint: "reprint",
@@ -2059,10 +2061,11 @@ export const en = {
         /** The same, when the request is in a person's print queue: whose run prints it. */
         pendingInQueue: (name: string, when: string, queue: string, mine: boolean) =>
           `${name} asked on ${when} for this label to be printed again. It is in ${mine ? "your" : `${queue}'s`} print queue, so ${mine ? "you print" : `${queue} prints`} it in ${mine ? "your" : "their"} own print run, under the same field number.`,
-        queueHint: "Print it yourself instead of waiting for the program's print run: it goes into your print queue, and you print the queue from Print runs.",
-        queueBackHint: "It is in your print queue. Put it back if the program's print run should print it.",
+        queueHint: "Print it yourself instead of waiting for the regular print run: it goes into your print queue, and you print the queue from Print runs.",
+        queueBackHint: "It is in your print queue. Put it back if the regular print run should print it.",
+        queueOthersHint: (name: string) => `It is in ${name}'s print queue. Only ${name} can print it from there; put it back in the regular print run to let someone else print it.`,
         printMyself: "Print it myself",
-        backToProgram: "Put it back in the program's print run",
+        backToProgram: "Put it back in the regular print run",
         because: (reason: string) => `Reason: ${reason}.`,
         noteSaid: (note: string) => `Note: ${note}`,
         /** Under a waiting request that goes to someone other than the sample's collector. */
@@ -3924,7 +3927,7 @@ export const en = {
     queue: {
       heading: "Your print queue",
       intro:
-        "Reprints you chose to print yourself. Prepare a run from this queue to print them: they do not wait for the program's print run, and they take no new field numbers.",
+        "Reprints you chose to print yourself. Prepare a run from this queue to print them: they do not wait for the regular print run, and they take no new field numbers.",
       empty: "Nothing is in your print queue. Mark a reprint and choose to print it yourself, or move one that is waiting from the list below.",
       colSpecimen: "Specimen",
       colCollector: "Collector",
@@ -3938,34 +3941,39 @@ export const en = {
         answered: "Already in a run",
       } as Record<string, string>,
       /** Why this label cannot print yet: the flags that hold it, named as the sample's flags are, or that it has no number. */
-      heldBy: (flags: readonly string[], noNumber: boolean) =>
-        `Cannot print: ${list([...flags, ...(noNumber ? ["no field number"] : [])])}.`,
+      heldBy: (flags: readonly string[], noNumber: boolean, elevation: boolean) =>
+        `Cannot print: ${list([...flags, ...(noNumber ? ["no field number"] : []), ...(elevation ? ["waiting for its elevation"] : [])])}.`,
       /** In the queue's own section: the button, and the sentence said instead while nothing can print. */
       prepare: "Prepare a run of my print queue",
       prepareCount: (reprints: number) => `${n(reprints)} ${reprints === 1 ? "reprint is" : "reprints are"} ready to print.`,
       nothingReady: "Nothing in your print queue can print yet.",
       goesToCollector: "its collector",
       answered: (count: number) => `${n(count)} more ${count === 1 ? "is" : "are"} already in a run, printed or not.`,
-      backHeading: "Put back in the program's print run",
-      backHint: "Ticked reprints go to the program's print run instead.",
+      backHeading: "Put back in the regular print run",
+      backHint: "Ticked reprints go to the regular print run instead: the program's, or their atlas's when it prints its own labels.",
       backButton: "Put the ticked reprints back",
-      moved: (count: number, notMoved: number) =>
-        `${count === 1 ? "1 reprint was" : `${n(count)} reprints were`} moved.${notMoved === 0 ? "" : ` ${n(notMoved)} could not be moved, because a run has taken ${notMoved === 1 ? "it" : "them"} or ${notMoved === 1 ? "it was" : "they were"} withdrawn.`}`,
+      moved: (done: { moved: number; taken: number; alreadyThere: number; inOthersQueue: number }) => {
+        const left: string[] = [];
+        if (done.taken > 0) left.push(`${n(done.taken)} ${done.taken === 1 ? "is" : "are"} no longer waiting, because a run took ${done.taken === 1 ? "it" : "them"} or ${done.taken === 1 ? "it was" : "they were"} withdrawn`);
+        if (done.alreadyThere > 0) left.push(`${n(done.alreadyThere)} ${done.alreadyThere === 1 ? "was" : "were"} already there`);
+        if (done.inOthersQueue > 0) left.push(`${n(done.inOthersQueue)} ${done.inOthersQueue === 1 ? "is" : "are"} in another person's print queue, which only that person's run or a hand-back empties`);
+        return `${done.moved === 1 ? "1 reprint was" : `${n(done.moved)} reprints were`} moved.${left.length === 0 ? "" : ` Not moved: ${left.join("; ")}.`}`;
+      },
       everyone: {
         heading: "Everyone's print queues",
-        intro: "Every person with reprints in a print queue of their own, so one that was left behind can be put back in the program's print run.",
+        intro: "Every person with reprints in a print queue of their own, so one that was left behind can be put back in the regular print run.",
         none: "Nobody has reprints in a print queue.",
         colPerson: "Person",
         colWaiting: "Waiting",
         colHeld: "Held back",
         colSince: "Oldest",
-        handBack: "Put back in the program's print run",
-        handBackHint: "Moves everything waiting or held in this queue to the program's print run. The requests are not changed.",
+        handBack: "Put back in the regular print run",
+        handBackHint: "Moves everything waiting or held in this queue back to the regular print run: the program's, or the atlas's when it prints its own labels. The requests are not changed.",
       },
       waiting: {
-        heading: "Reprints waiting for the program's print run",
+        heading: "Reprints waiting for the regular print run",
         intro: "Move reprints into your print queue to print them yourself. The request keeps its reason, note and date.",
-        none: "No reprints are waiting for the program's print run.",
+        none: "No reprints are waiting for the regular print run.",
         colAsked: "Asked by",
         colReason: "Reason",
         colPrintable: "Can print",

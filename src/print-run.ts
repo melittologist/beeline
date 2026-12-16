@@ -863,30 +863,16 @@ async function transition(
 
 /**
  * Whether every label in a run goes to the person whose print queue it
- * prints (beeline-h35m): the run has a print_run_person row, and each
- * label's recipient, the person its request names or else the sample's
- * primary collector, is that person. Then the labels are in the printer's
+ * prints (beeline-h35m): the view print_run_all_to_person states the rule
+ * (each label's recipient, the person its request names or else the sample's
+ * primary collector, is that person). Then the labels are in the printer's
  * hands when they print and nothing is posted, so marking the run printed
  * also marks it mailed. A run for one person that holds any label for
  * someone else keeps its mailed step, and so does every run with no such row.
  */
 export async function runKeptByPrinter(conn: DuckDBConnection, printRunId: number): Promise<boolean> {
-  const [row] = await rows<{ labels: bigint; elsewhere: bigint }>(
-    conn,
-    `SELECT count(*) AS labels,
-            count(*) FILTER (WHERE NOT coalesce(
-              q.send_to_person_id = rp.person_id
-              OR (q.send_to_person_id IS NULL AND EXISTS (
-                    SELECT 1 FROM sample_primary_collector pc WHERE pc.sample_id = sp.sample_id AND pc.person_id = rp.person_id)),
-              false)) AS elsewhere
-     FROM print_run_person rp
-     JOIN printed_label pl ON pl.print_run_id = rp.print_run_id
-     JOIN specimen sp ON sp.entity_id = pl.specimen_id
-     LEFT JOIN reprint_request q ON q.entity_id = pl.reprint_request_id
-     WHERE rp.print_run_id = $1`,
-    [printRunId],
-  );
-  return Number(row?.labels ?? 0) > 0 && Number(row?.elsewhere ?? 0) === 0;
+  const [row] = await rows<{ n: bigint }>(conn, `SELECT count(*) AS n FROM print_run_all_to_person WHERE print_run_id = $1`, [printRunId]);
+  return Number(row?.n ?? 0) > 0;
 }
 
 /** Proofed and good to print. */
@@ -1204,24 +1190,36 @@ export const withdrawReprint = (conn: DuckDBConnection, target: ReprintTarget, o
     return { withdrawn: Number(row?.n ?? 0) };
   });
 
+/** What a move did: how many were moved, and how many were left, by the reason. */
+export interface QueueMove {
+  moved: number;
+  /** Not waiting for a run: a run has taken it, or it was withdrawn. */
+  taken: number;
+  /** Already where the move would put it. */
+  alreadyThere: number;
+  /** Moving into a person's queue: it is in another person's queue, which only that person or a hand-back may empty. */
+  inOthersQueue: number;
+}
+
 /**
- * Put waiting reprints in a person's print queue, or back in the program's
- * run (beeline-h35m): one print_queue_event per request, the request itself
+ * Put waiting reprints in a person's print queue, or back in the regular run
+ * (beeline-h35m): one print_queue_event per request, the request itself
  * untouched. `toPersonId` null puts them back. Only requests waiting for a
- * run (pending_reprint) are moved: one a run has taken, or that was
- * withdrawn, is left alone and counted, as is one already where it is asked
- * to go. Behind the print-run lock, so a move is wholly before or wholly
- * after any freeze, and a request cannot be answered by the program's run
- * and queued in the same instant. Who may move what is the caller's to
- * decide; this writes it. A sample cannot be queued yet, and `sampleIds` is
- * refused rather than ignored.
+ * run (pending_reprint) are moved. A request already where it is asked to go
+ * is left alone and counted, and so is one in another person's queue when
+ * the move is into a person's queue: taking it would silently leave that
+ * person's run one label short, so the owner moves it back or an admin hands
+ * the whole queue back. Behind the print-run lock, so a move is wholly before
+ * or wholly after any freeze. Who may move what is the caller's to decide.
+ * A sample cannot be queued yet, and `sampleIds` is refused rather than
+ * ignored.
  */
 export const moveReprintsToQueue = (
   conn: DuckDBConnection,
   requestIds: readonly number[],
   opts: { toPersonId: number | null; decidedBy: number; note?: string | null; now?: Date; sampleIds?: readonly number[] },
 ) =>
-  withPrintRunLock(async () => {
+  withPrintRunLock(async (): Promise<QueueMove> => {
     if (opts.sampleIds !== undefined && opts.sampleIds.length > 0) {
       throw new PrintRunRefused({ code: "queue_sample_unsupported" });
     }
@@ -1230,26 +1228,37 @@ export const moveReprintsToQueue = (
       const [known] = await rows<{ n: bigint }>(conn, `SELECT count(*) AS n FROM person WHERE entity_id = $1`, [opts.toPersonId]);
       if (Number(known?.n ?? 0) === 0) throw new PrintRunRefused({ code: "queue_person_unknown", personId: opts.toPersonId });
     }
-    const ids = [...new Set(requestIds)].join(",");
+    const asked = [...new Set(requestIds)];
     const at = (opts.now ?? new Date()).toISOString();
     await conn.run("BEGIN TRANSACTION");
     try {
-      // Waiting, and not already in the place asked for: the first is the
-      // queue's person, or none (the program's run) when moving back.
-      const moved = await rows<{ reprint_request_id: number }>(
+      const where = await rows<{ reprint_request_id: number; queue_person_id: number | null }>(
         conn,
-        `INSERT INTO print_queue_event (person_id, reprint_request_id, decided_by, decided_at, note)
-         SELECT $2, p.reprint_request_id, $3, CAST($4 AS TIMESTAMPTZ), $5
-         FROM pending_reprint p
-         LEFT JOIN reprint_queue_person q ON q.reprint_request_id = p.reprint_request_id
-         WHERE CAST(p.reprint_request_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))
-           AND NOT (q.person_id IS NOT DISTINCT FROM CAST($2 AS INTEGER))
-         RETURNING reprint_request_id`,
-        [ids, opts.toPersonId, opts.decidedBy, at, opts.note ?? null],
+        `SELECT p.reprint_request_id, q.person_id AS queue_person_id
+         FROM pending_reprint p LEFT JOIN reprint_queue_person q ON q.reprint_request_id = p.reprint_request_id
+         WHERE CAST(p.reprint_request_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
+        [asked.join(",")],
       );
+      const result: QueueMove = { moved: 0, taken: asked.length - where.length, alreadyThere: 0, inOthersQueue: 0 };
+      const eligible: number[] = [];
+      for (const w of where) {
+        const queue = w.queue_person_id === null ? null : Number(w.queue_person_id);
+        if (queue === opts.toPersonId) result.alreadyThere++;
+        else if (opts.toPersonId !== null && queue !== null) result.inOthersQueue++;
+        else eligible.push(Number(w.reprint_request_id));
+      }
+      if (eligible.length > 0) {
+        await conn.run(
+          `INSERT INTO print_queue_event (person_id, reprint_request_id, decided_by, decided_at, note)
+           SELECT $2, p.reprint_request_id, $3, CAST($4 AS TIMESTAMPTZ), $5
+           FROM pending_reprint p
+           WHERE CAST(p.reprint_request_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
+          [eligible.join(","), opts.toPersonId, opts.decidedBy, at, opts.note ?? null],
+        );
+        result.moved = eligible.length;
+      }
       await conn.run("COMMIT");
-      const asked = ids === "" ? 0 : ids.split(",").length;
-      return { moved: moved.length, notMoved: asked - moved.length };
+      return result;
     } catch (err) {
       await conn.run("ROLLBACK");
       throw err;

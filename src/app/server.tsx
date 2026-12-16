@@ -136,6 +136,7 @@ import {
   markMailed,
   markPrinted,
   moveReprintsToQueue,
+  type QueueMove,
   prepareRun,
   PrintRunRefused,
   PrintRunTransitionError,
@@ -3925,7 +3926,7 @@ export function createApp({
       const v = Number(c.req.query(name) ?? 0);
       return Number.isSafeInteger(v) && v > 0 ? v : 0;
     };
-    const moved = c.req.query("moved") === undefined ? null : { moved: count("moved"), notMoved: count("notMoved") };
+    const moved = c.req.query("moved") === undefined ? null : { moved: count("moved"), taken: count("taken"), alreadyThere: count("there"), inOthersQueue: count("others") };
     return c.html(
       await page(
         c,
@@ -4197,11 +4198,13 @@ export function createApp({
   // as marking a reprint is. The way back is a path under /print-runs or a
   // specimen's page, so the field cannot send anyone elsewhere.
   const queueBack = (raw: string) => (/^\/(print-runs|specimens\/\d+)(\?|$)/.test(raw) ? raw : "/print-runs");
-  const withCounts = (back: string, done: { moved: number; notMoved: number }) => {
+  const withCounts = (back: string, done: QueueMove) => {
     if (!back.startsWith("/print-runs")) return back;
     const url = new URL(back, "http://beeline.invalid");
     url.searchParams.set("moved", String(done.moved));
-    url.searchParams.set("notMoved", String(done.notMoved));
+    url.searchParams.set("taken", String(done.taken));
+    url.searchParams.set("there", String(done.alreadyThere));
+    url.searchParams.set("others", String(done.inOthersQueue));
     return `${url.pathname}${url.search}`;
   };
   app.post("/print-queue/move", (c) =>

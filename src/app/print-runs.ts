@@ -48,13 +48,14 @@ export async function listRuns(db: Kysely<Database>): Promise<RunListRow[]> {
     .leftJoin("program as a", "a.entity_id", "r.atlas_id")
     .leftJoin("program_abbreviation as ab", "ab.program_id", "a.entity_id")
     .leftJoin("print_run_person as rpp", "rpp.print_run_id", "r.entity_id")
+    .leftJoin("print_run_kept_by_printer as kbp", "kbp.print_run_id", "r.entity_id")
     .leftJoin("person as qp", "qp.entity_id", "rpp.person_id")
     .select([
       "r.entity_id as print_run_id",
       "s.state",
       sql<string | null>`coalesce(ab.abbreviation, a.code)`.as("atlas_abbreviation"),
       "qp.display_name as for_person",
-      sql<boolean>`(rpp.print_run_id IS NOT NULL AND r.mailed_at IS NOT NULL AND r.mailed_at = r.printed_at)`.as("kept_by_printer"),
+      sql<boolean>`(kbp.person_id IS NOT NULL)`.as("kept_by_printer"),
       "p.display_name as prepared_by",
       "r.prepared_at",
       "r.approved_at",
@@ -193,7 +194,10 @@ export async function scopeCounts(db: Kysely<Database>, personId: number | null 
               SELECT CAST(count(DISTINCT p.specimen_id) AS INTEGER) AS n
               FROM printable_reprint p
               JOIN reprint_queue_person q ON q.reprint_request_id = p.reprint_request_id
-              WHERE q.person_id = ${personId}`.execute(db)
+              JOIN specimen sp ON sp.entity_id = p.specimen_id
+              -- The freeze holds a sample waiting for its elevation out of a run (src/print-run.ts).
+              WHERE q.person_id = ${personId}
+                AND NOT EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = sp.sample_id)`.execute(db)
           ).rows[0]?.n ?? 0,
         );
 
@@ -316,6 +320,7 @@ export async function loadRun(db: Kysely<Database>, printRunId: number): Promise
     .leftJoin("program as a", "a.entity_id", "r.atlas_id")
     .leftJoin("program_abbreviation as ab", "ab.program_id", "a.entity_id")
     .leftJoin("print_run_person as rpp", "rpp.print_run_id", "r.entity_id")
+    .leftJoin("print_run_kept_by_printer as kbp", "kbp.print_run_id", "r.entity_id")
     .leftJoin("person as qp", "qp.entity_id", "rpp.person_id")
     .where("r.entity_id", "=", printRunId)
     .select([
@@ -323,7 +328,7 @@ export async function loadRun(db: Kysely<Database>, printRunId: number): Promise
       "s.state",
       sql<string | null>`coalesce(ab.abbreviation, a.code)`.as("atlas_abbreviation"),
       "qp.display_name as for_person",
-      sql<boolean>`(rpp.print_run_id IS NOT NULL AND r.mailed_at IS NOT NULL AND r.mailed_at = r.printed_at)`.as("kept_by_printer"),
+      sql<boolean>`(kbp.person_id IS NOT NULL)`.as("kept_by_printer"),
       "a.name as atlas_name",
       "p.display_name as prepared_by",
       "r.prepared_at",
@@ -390,20 +395,10 @@ export async function loadRun(db: Kysely<Database>, printRunId: number): Promise
         ).rows.map((h) => ({ ...h, sample_id: Number(h.sample_id) }))
       : [];
   const outOfDate = row.state === "prepared" || row.state === "approved" ? await loadOutOfDate(db, printRunId) : [];
-  // The same rule as runKeptByPrinter (src/print-run.ts), read for the page.
-  const labelsElsewhere = await sql<{ labels: number; elsewhere: number }>`
-    SELECT CAST(count(*) AS INTEGER) AS labels,
-           CAST(count(*) FILTER (WHERE NOT coalesce(
-             q.send_to_person_id = rp.person_id
-             OR (q.send_to_person_id IS NULL AND EXISTS (
-                   SELECT 1 FROM sample_primary_collector pc WHERE pc.sample_id = sp.sample_id AND pc.person_id = rp.person_id)),
-             false)) AS INTEGER) AS elsewhere
-    FROM print_run_person rp
-    JOIN printed_label pl ON pl.print_run_id = rp.print_run_id
-    JOIN specimen sp ON sp.entity_id = pl.specimen_id
-    LEFT JOIN reprint_request q ON q.entity_id = pl.reprint_request_id
-    WHERE rp.print_run_id = ${printRunId}`.execute(db);
-  const kept = Number(labelsElsewhere.rows[0]?.labels ?? 0) > 0 && Number(labelsElsewhere.rows[0]?.elsewhere ?? 0) === 0;
+  const [allToPrinter] = (
+    await sql<{ n: number }>`SELECT CAST(count(*) AS INTEGER) AS n FROM print_run_all_to_person WHERE print_run_id = ${printRunId}`.execute(db)
+  ).rows;
+  const kept = Number(allToPrinter?.n ?? 0) > 0;
   return {
     ...row,
     kept_by_printer: Boolean(row.kept_by_printer),
@@ -557,6 +552,8 @@ export interface SpecimenLabelRow {
   printed_at: Date | null;
   mailed_at: Date | null;
   canceled_at: Date | null;
+  /** The run finished at printing because its printer kept every label: mailed_at is then the printing time and nothing was posted. */
+  kept_by_printer: boolean;
   /** The run's scope, for its name: an atlas as people abbreviate it, or null for the program's run. */
   atlas_abbreviation: string | null;
   /** A reprint, with the request it answered where one can be found (gh-218). */
@@ -604,6 +601,7 @@ export async function specimenLabels(db: Kysely<Database>, specimenId: number): 
       "l.printed_at",
       "l.mailed_at",
       "l.canceled_at",
+      "l.kept_by_printer",
       sql<string | null>`coalesce(ab.abbreviation, a.code)`.as("atlas_abbreviation"),
       "l.reprint",
       "pl.reprint_request_id as answered_request_id",
@@ -634,6 +632,7 @@ export async function specimenLabels(db: Kysely<Database>, specimenId: number): 
       sheet: Number(r.sheet),
       cell: Number(r.cell),
       reprint: Boolean(r.reprint),
+      kept_by_printer: Boolean(r.kept_by_printer),
       request,
       recipient: r.recipient ?? null,
       texts:
@@ -838,6 +837,8 @@ export interface QueueRow {
   /** For a held row: the rules of the flags that hold it (qc_rule names, as the sample's flags are named), and whether it has no field number. */
   held_rules: string[];
   held_no_number: boolean;
+  /** The sample's elevation is being read again (sample_elevation_pending); a run holds it out until the nightly has. */
+  held_elevation: boolean;
   /** waiting: the next run takes it. held: a flag or a missing number stops it. withdrawn, answered: nothing more to print. */
   status: PrintQueueStatus;
 }
@@ -857,6 +858,7 @@ export async function personQueue(
     reprint_request_id: number; specimen_id: number; field_number: string | null; sample_id: number; sample_number: string;
     requested_by: string; requested_at: Date; reason: ReprintReason | null; note: string | null; goes_to: string | null; status: PrintQueueStatus;
     held_rules: string | null;
+    held_elevation: boolean;
   }>`
     SELECT q.reprint_request_id, q.specimen_id, q.field_number, q.sample_id, s.sample_number,
            p.display_name AS requested_by, q.requested_at, q.reason, q.note, q.status,
@@ -865,7 +867,8 @@ export async function personQueue(
                 THEN rcp.display_name END AS goes_to,
            CASE WHEN q.status = 'held' THEN (
              SELECT string_agg(DISTINCT f.rule_name, ',') FROM sample_qc_finding f
-             JOIN qc_rule_unwaivable u ON u.name = f.rule_name WHERE f.sample_id = q.sample_id) END AS held_rules
+             JOIN qc_rule_unwaivable u ON u.name = f.rule_name WHERE f.sample_id = q.sample_id) END AS held_rules,
+           (q.status = 'held' AND EXISTS (SELECT 1 FROM sample_elevation_pending e WHERE e.sample_id = q.sample_id)) AS held_elevation
     FROM print_queue q
     JOIN sample s ON s.entity_id = q.sample_id
     JOIN person p ON p.entity_id = q.requested_by
@@ -873,9 +876,10 @@ export async function personQueue(
     WHERE q.person_id = ${personId}
     ORDER BY q.field_number NULLS LAST, q.specimen_id, q.reprint_request_id`.execute(db);
   const collectors = await collectorsOf(db, found.rows.map((r) => Number(r.sample_id)));
-  const listed = found.rows.filter((r) => r.status !== "answered");
+  // Answered ones pile up as the person prints, and withdrawn ones are gone: neither is a row to act on.
+  const listed = found.rows.filter((r) => r.status !== "answered" && r.status !== "withdrawn");
   return {
-    answered: found.rows.length - listed.length,
+    answered: found.rows.filter((r) => r.status === "answered").length,
     rows: listed.map((r) => ({
       ...r,
       reprint_request_id: Number(r.reprint_request_id),
@@ -885,6 +889,7 @@ export async function personQueue(
       collectors: (collectors.get(Number(r.sample_id)) ?? []).map((c) => c.label),
       held_rules: r.held_rules === null ? [] : r.held_rules.split(","),
       held_no_number: r.status === "held" && r.field_number === null,
+      held_elevation: Boolean(r.held_elevation),
     })),
   };
 }

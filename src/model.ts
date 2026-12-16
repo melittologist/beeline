@@ -2482,6 +2482,18 @@ export interface SpecimenLabelView {
   canceled_at: Date | null;
   /** The run did not mint this number: a reprint. */
   reprint: boolean;
+  /** The run finished at printing because its printer kept every label: mailed_at is the printing time, nothing was posted. */
+  kept_by_printer: boolean;
+}
+
+export interface PrintRunAllToPersonView {
+  print_run_id: number;
+  person_id: number;
+}
+
+export interface PrintRunKeptByPrinterView {
+  print_run_id: number;
+  person_id: number;
 }
 
 export interface SpecimenMintedFieldNumberView {
@@ -2889,6 +2901,8 @@ export interface Database {
   sample_awaiting_place_pending: SampleAwaitingPlacePendingView;
   print_run: PrintRunTable;
   print_run_person: PrintRunPersonTable;
+  print_run_all_to_person: PrintRunAllToPersonView;
+  print_run_kept_by_printer: PrintRunKeptByPrinterView;
   print_queue_event: PrintQueueEventTable;
   minted_field_number: MintedFieldNumberTable;
   printed_label: PrintedLabelTable;
