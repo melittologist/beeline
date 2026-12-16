@@ -46,7 +46,7 @@ import { basename, join } from "node:path";
 import { GBIF_ACCEPT_LOSS_JOB, describeGbif, gbifTrouble, readGbif, type ReadGbifOptions } from "../../load-gbif.js";
 import { describeDiscoverLife, refreshDiscoverLife } from "../../load-discoverlife.js";
 import { fetchEcdysisTaxonomyInChild } from "../../fetch-ecdysis-taxonomy-child.js";
-import type { Job, JobContext } from "./framework.js";
+import { JobInterrupted, type Job, type JobContext } from "./framework.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { APPLY_JOB, applyPending, applyWaiting, describeApply } from "../samples-upload-apply.js";
 import { runAnnouncements } from "../../announcements.js";
@@ -1238,6 +1238,8 @@ export function buildJobs(
                   return "announcements: failed for a reason Beeline did not expect";
                 }
               });
+        // A shutdown during the step ends the run as interrupted, not as a success.
+        if (ctx.signal.aborted) throw new JobInterrupted("announcements group (finished)");
         return `${describeRegistrants(recorded)}; ${fingerprints}; ${group}`;
       },
     },

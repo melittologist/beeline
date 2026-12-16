@@ -108,7 +108,9 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
   /** A request, with a thrown network error replaced by fixed text so its cause reaches nobody. */
   async function send(url: string, init: RequestInit, signal: AbortSignal | undefined): Promise<Response> {
     try {
-      return await doFetch(url, { ...init, signal: withTimeout(signal) });
+      // A redirect could carry the address or the assertion to another
+      // origin, so it is an error, treated like a network failure.
+      return await doFetch(url, { ...init, redirect: "error", signal: withTimeout(signal) });
     } catch {
       throw new NetworkTrouble();
     }
@@ -116,6 +118,13 @@ export function createGroupsClient(opts: { key: ServiceAccountKey; group: string
 
   async function accessToken(signal: AbortSignal | undefined): Promise<string> {
     if (token !== null && token.expires > Date.now()) return token.value;
+    let secure = false;
+    try {
+      secure = new URL(opts.key.token_uri).protocol === "https:";
+    } catch {
+      secure = false;
+    }
+    if (!secure) throw new AnnouncementsError("could not sign in: the groups key names a token address that is not https");
     let assertion: string;
     try {
       assertion = signedAssertion(opts.key, SCOPE);
@@ -276,6 +285,10 @@ export async function runAnnouncements(
   // The first night: remember who is registered now, and add nobody.
   const baselineRows = await db.selectFrom("announcement_baseline").select("ideal_logic_id").limit(1).execute();
   if (baselineRows.length === 0) {
+    // An empty fetch would write no rows, and the next night would then be taken as the baseline.
+    if (prints.size === 0) {
+      return { detail: "announcements: no registrations fetched; baseline not taken, nobody added", failed: false };
+    }
     const rows = [...prints].map(([ideal_logic_id, fingerprint]) => ({ ideal_logic_id, fingerprint }));
     await db.transaction().execute(async (trx) => {
       for (let i = 0; i < rows.length; i += 200) {
@@ -340,28 +353,34 @@ export async function runAnnouncements(
   let failure: string | null = null;
   for (const [index, r] of toAdd.entries()) {
     if (index > 0) await sleep(settings.pauseMs ?? ADDITION_PAUSE_MS, signal);
+    // Recorded before sending, so that a crash between Google accepting and
+    // the record being written can only miss a person, never add them twice.
+    const id = r.id;
+    await db
+      .insertInto("announcement_addition")
+      .values({ ideal_logic_id: id, fingerprint: prints.get(id)!, outcome: "added" })
+      .execute();
+    const unrecord = () => db.deleteFrom("announcement_addition").where("ideal_logic_id", "=", id).execute();
     let outcome: AddOutcome;
     try {
       outcome = await settings.client.addMember(r.email, signal);
     } catch (e) {
+      await unrecord();
       failure = failureText(e);
       left = toAdd.length - index;
       break;
     }
     if (outcome.kind === "stop") {
+      await unrecord();
       stopped = outcome.why;
       left = toAdd.length - index;
       break;
     }
-    const recorded = outcome.kind === "refused" ? "refused" : "added";
-    await db
-      .insertInto("announcement_addition")
-      .values({ ideal_logic_id: r.id, fingerprint: prints.get(r.id)!, outcome: recorded })
-      .onConflict((oc) => oc.column("ideal_logic_id").doNothing())
-      .execute();
-    if (outcome.kind === "added") added++;
-    else if (outcome.kind === "already_member") already++;
-    else refused++;
+    if (outcome.kind === "refused") {
+      await db.updateTable("announcement_addition").set({ outcome: "refused" }).where("ideal_logic_id", "=", id).execute();
+      refused++;
+    } else if (outcome.kind === "added") added++;
+    else already++;
   }
   const counts = `${added} added, ${already} already a member, ${refused} refused`;
   if (failure !== null) return { detail: `announcements: ${failure}; ${counts}; ${left} not tried`, failed: true };

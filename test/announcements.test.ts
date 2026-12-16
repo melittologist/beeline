@@ -37,10 +37,13 @@ interface Call {
   url: string;
   method: string;
   body: string;
+  redirect?: string;
+  /** The rows of announcement_addition when the request arrived, as id and outcome. */
+  stored?: unknown[][];
 }
 
 /** A fake Google: scripted answers for the group check and for each address added. */
-function fakeGoogle(script: { token?: number; check?: Reply; add?: (email: string) => Reply } = {}) {
+function fakeGoogle(script: { token?: number; check?: Reply; add?: (email: string) => Reply; onRequest?: (call: Call) => void | Promise<void> } = {}) {
   const calls: Call[] = [];
   const respond = (reply: Reply): Response => {
     if (reply === "throw") throw new TypeError("fetch failed: marker-in-error@leak.example");
@@ -50,7 +53,11 @@ function fakeGoogle(script: { token?: number; check?: Reply; add?: (email: strin
   };
   const fetchFn = async (url: string, init?: RequestInit): Promise<Response> => {
     const body = init?.body === undefined ? "" : String(init.body);
-    calls.push({ url, method: init?.method ?? "GET", body });
+    const call: Call = { url, method: init?.method ?? "GET", body, redirect: init?.redirect };
+    if (script.onRequest) await script.onRequest(call);
+    calls.push(call);
+    // A real fetch fails once its signal has aborted.
+    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
     if (url === KEY.token_uri) {
       return script.token === undefined || script.token === 200
         ? new Response(JSON.stringify({ access_token: "tok" }), { status: 200 })
@@ -98,9 +105,9 @@ interface Night {
 
 async function night(
   registrants: Registrant[],
-  opts: { google: ReturnType<typeof fakeGoogle>; mode?: "off" | "dry-run" | "add"; cap?: number; key?: Buffer | null; configured?: boolean },
+  opts: { google: ReturnType<typeof fakeGoogle>; mode?: "off" | "dry-run" | "add"; cap?: number; key?: Buffer | null; configured?: boolean; signal?: AbortSignal; clientKey?: typeof KEY },
 ): Promise<Night> {
-  const client = createGroupsClient({ key: KEY, group: GROUP, fetch: opts.google.fetch });
+  const client = createGroupsClient({ key: opts.clientKey ?? KEY, group: GROUP, fetch: opts.google.fetch });
   const config = {
     ...configFromEnv({ BEELINE_ORIGIN: "https://melittologist.org" }),
     idealLogic: { fetchRegistrants: async () => registrants } as never,
@@ -109,7 +116,7 @@ async function night(
       opts.configured === false ? null : { mode: opts.mode ?? "add", cap: opts.cap ?? 25, client, pauseMs: 0 },
   };
   const job = buildJobs(config).find((j) => j.name === "ideal-logic-registrants")!;
-  await runJob({ db, conn }, job);
+  await runJob({ db, conn }, job, opts.signal);
   const [run] = await rows(conn, `SELECT entity_id, outcome, detail FROM job_run WHERE job_name = 'ideal-logic-registrants' ORDER BY entity_id DESC LIMIT 1`);
   const step = await rows(conn, `SELECT failed FROM job_step WHERE job_run_id = ${run![0]} AND label = 'announcements group'`);
   return { outcome: String(run![1]), detail: String(run![2]), groupStepFailed: step.length === 0 ? null : Boolean(step[0]![0]) };
@@ -469,15 +476,6 @@ describe("no address is kept or told", () => {
       await night([old, ...fresh], { google });
       expect([name, google.calls.length > 0]).toEqual([name, true]);
     }
-    // The catch-all of the step: a table that is gone makes the step throw something that is not ours.
-    round++;
-    await conn.run(`DROP TABLE announcement_addition`);
-    const google = fakeGoogle();
-    const broken = await night([old, atlas(`R${round}`, { email: `marker-r${round}@leak.example` })], { google });
-    expect(broken.detail).toContain("announcements: failed for a reason Beeline did not expect");
-    expect(broken.groupStepFailed).toBe(true);
-    await conn.run(`CREATE TABLE announcement_addition (ideal_logic_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, outcome TEXT NOT NULL, decided_at TIMESTAMP NOT NULL DEFAULT current_timestamp)`);
-
     const tables = (await rows(conn, `SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE'`)).map((r) => String(r[0]));
     for (const table of tables) {
       const [hit] = await rows(conn, `SELECT count(*) FROM "${table}" t WHERE CAST(t AS VARCHAR) ILIKE '%leak.example%'`);
@@ -487,5 +485,81 @@ describe("no address is kept or told", () => {
     expect(details![0]).toBe(0n);
     expect(logged.length).toBeGreaterThan(0);
     expect(logged.filter((line) => line.includes("leak.example"))).toEqual([]);
+  });
+
+  it("keeps the fixed text when the step breaks for a reason of its own", async () => {
+    await baseline([atlas("A-1", { email: "marker-a1@leak.example" })]);
+    await conn.run(`DROP TABLE announcement_addition`);
+    const google = fakeGoogle();
+    const broken = await night(
+      [atlas("A-1", { email: "marker-a1@leak.example" }), atlas("R-1", { email: "marker-r1@leak.example" })],
+      { google },
+    );
+    expect(broken.detail).toContain("announcements: failed for a reason Beeline did not expect");
+    expect(broken.groupStepFailed).toBe(true);
+    expect(logged.filter((line) => line.includes("leak.example"))).toEqual([]);
+  });
+});
+
+describe("the empty fetch, redirects, the token address and shutdown", () => {
+  it("takes no baseline from a fetch of nobody, so a later night still can", async () => {
+    const google = fakeGoogle();
+    const empty = await night([], { google });
+    expect(empty.detail).toContain("no registrations fetched; baseline not taken, nobody added");
+    const next = await night([atlas("A-1")], { google });
+    expect(next.detail).toContain("baseline taken of 1 registrations");
+  });
+
+  it("refuses redirects on every request to Google", async () => {
+    await baseline([atlas("A-1")]);
+    const google = fakeGoogle();
+    await night([atlas("A-1"), atlas("N-1")], { google });
+    expect(google.calls.length).toBeGreaterThan(2);
+    expect(google.calls.map((c) => c.redirect)).toEqual(google.calls.map(() => "error"));
+  });
+
+  it("will not send the assertion to a token address that is not https", async () => {
+    await baseline([atlas("A-1")]);
+    const google = fakeGoogle();
+    const run = await night([atlas("A-1"), atlas("N-1")], { google, clientKey: { ...KEY, token_uri: "http://token.test/token" } });
+    expect(run.groupStepFailed).toBe(true);
+    expect(run.detail).toContain("the groups key names a token address that is not https");
+    expect(google.calls).toEqual([]);
+  });
+
+  it("records the run as interrupted, and leaves nobody recorded, when shutdown comes during the step", async () => {
+    await baseline([atlas("A-1")]);
+    const stop = new AbortController();
+    const google = fakeGoogle({ onRequest: (c) => void (c.method === "POST" && c.url !== KEY.token_uri && stop.abort()) });
+    const run = await night([atlas("A-1"), atlas("N-1"), atlas("N-2")], { google, signal: stop.signal });
+    expect(run.outcome).toBe("failed");
+    expect(run.detail).toContain("interrupted");
+    expect(await additions()).toEqual([]);
+  });
+});
+
+describe("recording before sending", () => {
+  it("has the person recorded as added when the request reaches Google", async () => {
+    await baseline([atlas("A-1")]);
+    const seen: unknown[][][] = [];
+    const google = fakeGoogle({
+      onRequest: async (c) => {
+        if (c.method === "POST" && c.url !== KEY.token_uri) seen.push(await additions());
+      },
+    });
+    await night([atlas("A-1"), atlas("N-1")], { google });
+    expect(seen).toEqual([[["N-1", "added"]]]);
+  });
+
+  it.each<[string, Reply]>([
+    ["a rate limit", 429],
+    ["a failure", 401],
+    ["a network error", "throw"],
+    ["a 409 that is not a duplicate", { status: 409, reason: "conflict" }],
+  ])("leaves no row behind after %s", async (_name, reply) => {
+    await baseline([atlas("A-1")]);
+    const google = fakeGoogle({ add: () => reply });
+    await night([atlas("A-1"), atlas("N-1")], { google });
+    expect(await additions()).toEqual([]);
   });
 });
