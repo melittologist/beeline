@@ -329,7 +329,7 @@ describe("POST /api/v1/people/:id/expert and GET /api/v1/experts", () => {
     const w = await world();
     const res = await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, reason: "Bee taxonomist", reference: "issue 9" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ person_id: w.people.ada, display_name: "Ada Collector", outcome: "saved", expert: true });
+    expect(await res.json()).toEqual({ person_id: w.people.ada, display_name: "Ada Collector", outcome: "saved", expert: true, taxon: null });
     expect(await marks(w)).toEqual([[w.people.ada, true, "samstaff", "Bee taxonomist", "issue 9"]]);
     expect(await rows(w.conn, `SELECT route, subject, outcome, reference, status FROM api_key_use`)).toEqual([
       ["/api/v1/people/:id/expert", String(w.people.ada), "saved", "issue 9", 200],
@@ -340,7 +340,7 @@ describe("POST /api/v1/people/:id/expert and GET /api/v1/experts", () => {
     const w = await world();
     expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: true })).json()).toMatchObject({ outcome: "saved", expert: true });
     expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: true, reference: "again" })).json()).toMatchObject({ outcome: "unchanged", expert: true });
-    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: false })).json()).toEqual({ person_id: w.people.vol, display_name: "Vol Unteer", outcome: "saved", expert: false });
+    expect(await (await w.sendExpert(w.keys.staff, "vol", { expert: false })).json()).toEqual({ person_id: w.people.vol, display_name: "Vol Unteer", outcome: "saved", expert: false, taxon: null });
     // Not marked, and said not to be: nothing to record.
     expect(await (await w.sendExpert(w.keys.staff, w.people.ada, { expert: false })).json()).toMatchObject({ outcome: "unchanged", expert: false });
     expect(await marks(w)).toEqual([
@@ -362,6 +362,64 @@ describe("POST /api/v1/people/:id/expert and GET /api/v1/experts", () => {
     }
     expect((await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, reason: "x".repeat(200) })).status).toBe(200);
     expect(await marks(w)).toHaveLength(1);
+  });
+
+  it("applies several changes in one transaction: narrowing every name to some families, and refusing all when one is refused", async () => {
+    const w = await world();
+    await w.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('family', 'Apidae'), ('family', 'Halictidae'), ('subfamily', 'Apinae')`);
+    await w.sendExpert(w.keys.staff, w.people.ada, { expert: true });
+    const bad = await w.sendExpert(w.keys.staff, w.people.ada, {
+      marks: [{ expert: false }, { expert: true, taxon: "Apidae", taxon_rank: "family" }, { expert: true, taxon: "Apinae", taxon_rank: "subfamily" }],
+    });
+    expect(bad.status).toBe(400);
+    expect(((await (await w.listExperts(w.keys.staff)).json()) as { experts: Array<{ taxon: unknown }> }).experts.map((e) => e.taxon)).toEqual([null]);
+    const res = await w.sendExpert(w.keys.staff, w.people.ada, {
+      marks: [{ expert: false }, { expert: true, taxon: "Apidae", taxon_rank: "family" }, { expert: true, taxon: "Halictidae", taxon_rank: "family" }],
+      reason: "Narrowed to the families they identify",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ outcome: "saved", expert: true, taxon: null, marks: [{ expert: false, taxon: null }, { expert: true, taxon: { name: "Apidae" } }, { expert: true, taxon: { name: "Halictidae" } }] });
+    expect(((await (await w.listExperts(w.keys.staff)).json()) as { experts: Array<{ taxon: { name: string } | null }> }).experts.map((e) => e.taxon?.name)).toEqual(["Apidae", "Halictidae"]);
+    expect(await rows(w.conn, "SELECT count(*) FROM expert_coverage")).toEqual([[2n]]);
+    // marks replaces the single form; sending both, an empty list or a non-object entry is a 400.
+    for (const body of [{ expert: true, marks: [{ expert: true }] }, { marks: [] }, { marks: ["x"] }, { marks: [{ taxon: "Apidae", taxon_rank: "family" }] }]) {
+      expect((await w.sendExpert(w.keys.staff, w.people.ada, body as never)).status).toBe(400);
+    }
+  });
+
+  it("never reads an empty or blank taxon as an every-name mark, alone or inside marks", async () => {
+    const w = await world();
+    const blank = [
+      { taxon: "", taxon_rank: "" },
+      { taxon: "  ", taxon_rank: " " },
+      { taxon: "", taxon_rank: "genus" },
+      { taxon: "Bombus" },
+    ];
+    for (const extra of blank) {
+      expect((await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, ...extra })).status).toBe(400);
+      expect((await w.sendExpert(w.keys.staff, w.people.ada, { marks: [{ expert: true, ...extra }] } as never)).status).toBe(400);
+    }
+    expect(await rows(w.conn, "SELECT count(*) FROM person_expert_event")).toEqual([[0n]]);
+  });
+
+  it("marks a person for one taxon, lists the mark with its taxon, narrows it, and refuses a rank that can be refiled", async () => {
+    const w = await world();
+    await w.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('family', 'Apidae'), ('genus', 'Bombus'), ('subfamily', 'Apinae')`);
+    const res = await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, taxon: "Bombus", taxon_rank: "genus", reason: "Bumble bees" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ outcome: "saved", expert: true, taxon: { rank: "genus", name: "Bombus" } });
+    // The same mark again changes nothing; another taxon is a second mark.
+    expect(await (await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, taxon: "Bombus", taxon_rank: "genus" })).json()).toMatchObject({ outcome: "unchanged" });
+    expect((await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, taxon: "Apidae", taxon_rank: "family" })).status).toBe(200);
+    const listed = (await (await w.listExperts(w.keys.staff)).json()) as { experts: Array<{ taxon: unknown }> };
+    expect(listed.experts.map((e) => e.taxon)).toEqual([{ rank: "family", name: "Apidae" }, { rank: "genus", name: "Bombus" }]);
+    // Taking one mark away leaves the other.
+    expect(await (await w.sendExpert(w.keys.staff, w.people.ada, { expert: false, taxon: "Bombus", taxon_rank: "genus" })).json()).toMatchObject({ outcome: "saved", expert: false });
+    expect(((await (await w.listExperts(w.keys.staff)).json()) as { experts: unknown[] }).experts).toHaveLength(1);
+    // A subfamily may be refiled, an unknown name is no node, and a name without its rank is incomplete.
+    expect((await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, taxon: "Apinae", taxon_rank: "subfamily" })).status).toBe(400);
+    expect((await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, taxon: "Nomia", taxon_rank: "genus" })).status).toBe(400);
+    expect((await w.sendExpert(w.keys.staff, w.people.ada, { expert: true, taxon: "Bombus" })).status).toBe(400);
   });
 
   it("lists exactly the people marked now, by name, with their latest mark's details", async () => {

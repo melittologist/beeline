@@ -78,8 +78,8 @@ export async function commitDeterminationDrafts(conn: DuckDBConnection): Promise
       JOIN animal a ON a.entity_id = ${DRAFT_NODE}
       LEFT JOIN (
         SELECT specimen_id, animal_id, sex, caste FROM (
-          SELECT d.*, row_number() OVER (PARTITION BY d.specimen_id ORDER BY d.recorded_at DESC, d.entity_id DESC) AS rn
-          FROM determination d WHERE NOT d.is_expert
+          SELECT d.*, row_number() OVER (PARTITION BY d.specimen_id ORDER BY d.outranked ASC, d.recorded_at DESC, d.entity_id DESC) AS rn
+          FROM determination_judged d WHERE NOT d.source_said_expert
         ) ranked WHERE rn = 1
       ) vol ON vol.specimen_id = dd.specimen_id
       WHERE dd.updated_at <= now()`);

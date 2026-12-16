@@ -368,3 +368,36 @@ export async function writeOldSnapshot(
   const head = origin === null ? header : `store,${csvCell(origin.identity)},${origin.highestId},colliding_by_id\n${`sample_id,${header}`}`;
   await writeFile(path, `${head}\n${rows}`);
 }
+
+/** A staff mark for every name, for a test where what matters is that this person counts as an expert (beeline-jwjf). */
+export async function markEveryName(conn: DuckDBConnection, personId: number): Promise<void> {
+  await conn.run(
+    `INSERT INTO person_expert_event (person_id, is_expert, decided_by)
+     SELECT ${personId}, true, 'test' WHERE ${personId} NOT IN (SELECT person_id FROM expert_determiner WHERE animal_id IS NULL)`,
+  );
+}
+
+/**
+ * Staff mark this person as competent in no name (beeline-jwjf), after a mark for every name. Their determinations that the source
+ * called expert then stay `source_said_expert` and stop being `counts_as_expert`: the combination a per-reader test needs.
+ */
+export async function unmarkEveryName(conn: DuckDBConnection, personId: number): Promise<void> {
+  await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (${personId}, false, 'test')`);
+}
+
+/**
+ * Staff marks, for every name, each person a stored-expert determination names as its determiner by id (beeline-jwjf). A fixture written before determinations counted as an expert's by staff's marks says
+ * "expert" in the determination, and this gives that its old meaning. Call it after the determinations are inserted, and
+ * again after more are. Use it only in a test that is not about who counts as an expert: it makes the stored flag stand
+ * for a mark, which hides the rule. A test of the rule writes the combination production holds (a determination not
+ * said to be expert, by a person staff marked) and marks the person itself.
+ */
+export async function markStoredExperts(conn: DuckDBConnection): Promise<void> {
+  await conn.run(
+    `INSERT INTO person_expert_event (person_id, is_expert, decided_by)
+     SELECT DISTINCT p.entity_id, true, 'test'
+     FROM determination d
+     JOIN person p ON p.entity_id = d.determiner_id
+     WHERE d.is_expert AND p.entity_id NOT IN (SELECT person_id FROM expert_determiner WHERE animal_id IS NULL)`,
+  );
+}

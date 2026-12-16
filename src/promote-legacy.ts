@@ -1,4 +1,6 @@
 import { DuckDBConnection } from "@duckdb/node-api";
+import { rebuildExpertCoverage } from "./expert-coverage.js";
+import { loadDeterminerAliases } from "./determiner-aliases.js";
 import { openDuckDb } from "./db.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -174,6 +176,8 @@ export async function promoteLegacy(
   );
   const seedSql = await readFile(`${INGEST_DIR}seed-animals.sql`, "utf8");
   await conn.run(seedSql.replaceAll("{{TAXONOMY_CSV}}", taxonomyCsv.replaceAll("'", "''")));
+  // The seed writes animal, so the nodes each mark covers are worked out again (beeline-jwjf).
+  await rebuildExpertCoverage(conn);
   // The taxonomists' decisions, after the seed so their nodes are there to be
   // decided about, and before the match so a homonym resolution is honoured
   // by it. applyTaxonCuration ends by matching, against whatever thesaurus
@@ -205,6 +209,9 @@ export async function promoteLegacy(
   await refreshPlantCommonNames(conn).catch((err: unknown) =>
     console.error(`could not refresh the plant name copies after promotion: ${String(err)}`),
   );
+  // Promotion creates people, and an alias binds to the person who has the display name: bring the bindings level with the
+  // curated file now, so a build or reseed ends with current ones (beeline-jwjf).
+  await loadDeterminerAliases(conn);
 
   return {
     staged: await scalar("SELECT count(*) FROM legacy_occurrence"),

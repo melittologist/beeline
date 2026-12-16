@@ -198,10 +198,10 @@ export async function identificationBatches(
   // the query from 86 ms to 23 ms. With the count, every expert-named one, so
   // the count is of the same stretches the batches are made of.
   const specimens = db
-    .selectFrom("determination as d")
+    .selectFrom("determination_judged as d")
     .innerJoin("specimen as sp", "sp.entity_id", "d.specimen_id")
     .where(mine(personId))
-    .where("d.is_expert", "=", true)
+    .where("d.counts_as_expert", "=", true)
     .$if(!countUndated, (q) =>
       q.where((eb) =>
         eb.or([eb("d.channel", "<>", "legacy_import"), eb.and([eb("d.determined_on", "is not", null), eb("d.determined_on_precision", "is", null)])]),

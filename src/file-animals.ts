@@ -1,4 +1,5 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
+import { rebuildExpertCoverage } from "./expert-coverage.js";
 
 /**
  * File each node of the tree under the subfamily, tribe or subtribe Ecdysis
@@ -229,6 +230,8 @@ export async function fileAnimalsByEcdysis(conn: DuckDBConnection): Promise<Fili
     WHERE t.ecdysis_tid IS NOT NULL AND t.filed_under_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM animal_filing_rule r WHERE r.entity_id = t.entity_id)
       AND NOT EXISTS (SELECT 1 FROM animal_filing f WHERE f.animal_id = t.entity_id AND f.source = 'discoverlife')`)) as [[bigint]];
+  // Moving a node moves what an expert mark covers (beeline-jwjf).
+  await rebuildExpertCoverage(conn);
   return { moved, created, unplaced, emptyIntermediates: Number(empty), unreached: Number(unreached), needsCachedLoad: false, subgenera: NO_SUBGENERA };
 }
 
@@ -301,6 +304,7 @@ export async function createSubgenusNodes(conn: DuckDBConnection): Promise<strin
       ORDER BY target_name
       RETURNING scientific_name`)
   ).getRows()) as [string][];
+  if (rows.length > 0) await rebuildExpertCoverage(conn);
   return rows.map(([name]) => name).sort();
 }
 
@@ -333,6 +337,7 @@ export async function fileSubgenera(conn: DuckDBConnection, created: string[], b
     WHEN NOT MATCHED AND s.filed_under_id IS DISTINCT FROM s.created_under_id THEN
       INSERT (animal_id, parent_id, source, discoverlife_release) VALUES (s.entity_id, s.filed_under_id, 'discoverlife', s.release)
     WHEN NOT MATCHED BY SOURCE AND f.source = 'discoverlife' THEN DELETE`);
+  await rebuildExpertCoverage(conn);
   const after = await speciesFiledUnder(conn);
   let moved = 0;
   for (const [id, parent] of after) if (before.has(id) && before.get(id) !== parent) moved += 1;

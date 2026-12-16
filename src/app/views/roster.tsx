@@ -45,6 +45,7 @@ import {
   Pager,
   SearchForm,
   SelectField,
+  TaxonFilterField,
   TextField,
   type FilterPill,
   type TableColumn,
@@ -601,24 +602,50 @@ function LabelsCard({
 }
 
 /**
- * Whether the person is an expert determiner, and why (beeline-kgyd.16). One button, which says the opposite of
- * what is so (mark, or mark as not); the earlier marks are listed under it.
+ * The names the person is an expert determiner for (beeline-kgyd.16, beeline-jwjf): their live marks, each with a button
+ * to remove it, then a form to mark a taxon picked from the list, and a button for every name. The earlier marks and
+ * removals are listed under them.
  */
 function ExpertCard({ m, expert, action }: { m: Messages; expert: ExpertStanding; action: string }) {
   const p = m.people;
-  const on = expert.decidedAt === null ? "" : m.format.date(expert.decidedAt);
-  const by = expert.decidedBy ?? "";
-  const now = expert.basis === "marked" ? (expert.isExpert ? p.expertNowMarked(by, on) : p.expertNowUnmarked(by, on)) : p.expertNowNone;
+  // Only a mark with no node covers every name; one whose node has left the tree is said to be so, never "every name".
+  const what = (x: { animalId: number | null; rank: string | null; name: string | null }) =>
+    x.animalId === null ? p.expertEveryName : x.name === null ? p.expertNodeGone : `${x.name} (${x.rank})`;
+  const everyNameLive = expert.live.some((x) => x.animalId === null);
   return (
     <Card>
       <h2>{p.expertHeading}</h2>
       <Meta block>{p.expertHint}</Meta>
-      <p id="expert-now">{now}</p>
-      <form method="post" action={`${action}/expert`} class="form-column">
-        <input type="hidden" name="expert" value={expert.isExpert ? "no" : "yes"} />
+      {expert.live.length === 0 ? (
+        <p id="expert-now">{p.expertNone}</p>
+      ) : (
+        <ul id="expert-now">
+          {expert.live.map((x) => (
+            <li>
+              <form method="post" action={`${action}/expert`} class="row">
+                <input type="hidden" name="expert" value="no" />
+                <input type="hidden" name="scope" value={x.animalId === null ? "all" : "node"} />
+                {x.animalId !== null && <input type="hidden" name="animal_id" value={String(x.animalId)} />}
+                <span>
+                  <strong>{what(x)}</strong> <Meta>{p.expertMarkLine(x.decidedBy, m.format.date(x.decidedAt), x.reason)}</Meta>
+                </span>
+                <Button variant="outlined">{p.expertRemoveLabel(what(x))}</Button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>{p.expertAddHeading}</h3>
+      {/* One form, so the reason typed once goes with either button: the pressed button says which (scope). */}
+      <form method="post" action={`${action}/expert`} class="form-column" id="expert-add">
+        <input type="hidden" name="expert" value="yes" />
+        <TaxonFilterField id="expert_taxon" name="taxon" rankName="taxon_rank" label={p.expertTaxon} text="" pickedRank="" hint={p.expertTaxonHint} />
         <TextField id="expert_reason" name="reason" label={p.expertReason} hint={p.expertReasonHint} maxLength={EXPERT_REASON_MAX} />
         <p class="row">
-          <Button>{expert.isExpert ? p.expertUnmark : p.expertMark}</Button>
+          <Button name="scope" value="taxon">{p.expertMarkTaxon}</Button>
+          {!everyNameLive && (
+            <Button variant="outlined" name="scope" value="all">{p.expertMarkEveryName}</Button>
+          )}
         </p>
       </form>
       {expert.marks.length > 0 && (
@@ -626,7 +653,7 @@ function ExpertCard({ m, expert, action }: { m: Messages; expert: ExpertStanding
           <h3>{p.expertMarksHeading}</h3>
           <ul id="expert-marks">
             {expert.marks.map((x) => (
-              <li>{p.expertMarkLine(x.isExpert, x.decidedBy, m.format.date(x.decidedAt), x.reason)}</li>
+              <li>{p.expertHistoryLine(x.isExpert, what(x), x.decidedBy, m.format.date(x.decidedAt), x.reason)}</li>
             ))}
           </ul>
         </>

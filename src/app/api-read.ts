@@ -243,7 +243,7 @@ export const SPECIMEN_PUBLISHED: Publish<Omit<SpecimenDetail, "sample">> = {
 };
 export const SPECIMEN_ROW_PUBLISHED: Publish<SampleSpecimenRow> = {
   specimen_id: true, specimen_number: true, field_number: true, label_state: true, label_at: true, reprint_requested: true, reprint_to: true,
-  from_request: true, rank: true, scientific_name: true, authorship: true, qualifier: true, sex: true, determiner: true, is_expert: true,
+  from_request: true, rank: true, scientific_name: true, authorship: true, qualifier: true, sex: true, determiner: true, counts_as_expert: true,
   // Whose print queue a waiting reprint is in is shown on the page, and is not published (beeline-h35m).
   reprint_queue: false,
 };
@@ -253,7 +253,7 @@ export const FINDING_PUBLISHED: Publish<RecordFinding> = {
 };
 export const DETERMINATION_PUBLISHED: Publish<DeterminationEvent> = {
   entity_id: true, rank: true, scientific_name: true, authorship: true, qualifier: true, verbatim_identification: true,
-  sex: true, caste: true, determiner: true, is_expert: true, channel: true, determined_on: true, determined_on_precision: true,
+  sex: true, caste: true, determiner: true, counts_as_expert: true, source_said_expert: false, channel: true, determined_on: true, determined_on_precision: true,
   recorded_at: true, notes: true, of_record: true, upload_id: false,
 };
 export const LABEL_PUBLISHED: Publish<SpecimenLabelRow> = {

@@ -36,7 +36,7 @@ import {
 } from "../src/app/ecdysis-upload.js";
 /** Four trap methods, as fixed words: what is asserted below is written for these, and must not move when the `method` table gains one. */
 const TRAP_METHODS = ["vane trap", "pan trap", "malaise trap", "trap nest"] as const;
-import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample, rows } from "./helpers.js";
+import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample, rows, unmarkEveryName } from "./helpers.js";
 import { BC, BC_OFFERED_YEARS_IN_CODE, fixture, HOUR, WABA } from "./ecdysis-upload-fixture.js";
 
 /**
@@ -497,6 +497,16 @@ describe("the upload archive", () => {
     expect(name.map((c) => a.occurrence.cell(row(nobody.id), c))).toEqual(["", "", "", "", "", "", ""]);
   });
 
+  it("does not name the record from a determination the source called expert when staff have not marked its determiner (beeline-jwjf)", async () => {
+    const f = await fixture();
+    const s = await f.specimen({ field: "2500006" });
+    await f.determine(s.id, "Bombus mixtus", { person: f.eva }, true, { on: "2026-06-02" });
+    await unmarkEveryName(f.conn, f.eva);
+    const a = await archiveOf(f, [s.id]);
+    expect(["scientificName", "identifiedBy"].map((c) => a.occurrence.cell(0, c))).toEqual(["", ""]);
+    expect(a.identification.body.map((r) => [r[a.identification.header.indexOf("scientificName")], r[a.identification.header.indexOf("identificationIsCurrent")]])).toEqual([["Bombus mixtus", "0"]]);
+  });
+
   it("names the record from an expert's determination whose determiner has no name", async () => {
     const f = await fixture();
     const s = await f.specimen({ field: "2500006" });
@@ -545,7 +555,7 @@ describe("the upload archive", () => {
     expect(symbiotaKey("  Pérez   Cruz ")).toBe("perez cruz");
     expect(symbiotaKey("PEREZ\tCRUZ")).toBe("perez cruz");
     const d = (id: number, determiner: string, current: boolean) =>
-      ({ specimen_id: 1, determination_id: id, scientific_name: "Bombus mixtus", authorship: null, rank: "species", qualifier: null, verbatim_identification: null, determiner, determiner_orcid: null, determined_on: null, determined_on_precision: null, sex: null, caste: null, is_expert: true, of_record: current }) as never;
+      ({ specimen_id: 1, determination_id: id, scientific_name: "Bombus mixtus", authorship: null, rank: "species", qualifier: null, verbatim_identification: null, determiner, determiner_orcid: null, determined_on: null, determined_on_precision: null, sex: null, caste: null, counts_as_expert: true, of_record: current }) as never;
     const merged = uploadIdentificationRows([d(1, "José Pérez", false), d(2, "Jose  PEREZ", true), d(3, "José Perez Other", false)]);
     expect(merged.map((r) => [r[4], r[6], r[7]])).toEqual([["Jose  PEREZ", 1, 2], ["José Perez Other", 0, 3]]);
   });

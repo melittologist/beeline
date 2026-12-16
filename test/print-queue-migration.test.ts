@@ -7,12 +7,12 @@ import { migrate, MIGRATIONS_DIR, schemaDrift } from "../src/migrate.js";
 import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
 
 /**
- * migrations/0151 brings a deployed store to the print queue (beeline-h35m):
+ * migrations/0152 brings a deployed store to the print queue (beeline-h35m):
  * two tables, three views, and print_scope_reprint restated. Checked by
  * making the store as it was, with a reprint request waiting, and migrating it.
  */
 
-const FILE = "0151-print-queue.sql";
+const FILE = "0152-print-queue.sql";
 const VIEWS = ["reprint_queue_person", "pending_reprint_queue", "print_scope_reprint", "print_queue", "print_run_all_to_person", "print_run_kept_by_printer", "specimen_label"];
 const TABLES = ["print_queue_event", "print_run_person"];
 
@@ -31,7 +31,7 @@ const runComments = async (conn: DuckDBConnection) =>
 const tableComments = async (conn: DuckDBConnection) =>
   rows(conn, `SELECT table_name, comment FROM duckdb_tables() WHERE table_name IN (${TABLES.map((t) => `'${t}'`).join(", ")}) ORDER BY 1`);
 
-describe("migration 0151: a person's print queue", () => {
+describe("migration 0152: a person's print queue", () => {
   it("leaves a deployed store as the schema makes it, comments included, and every waiting reprint stays in the program's run", async () => {
     const { conn } = await createMemoryDb();
     const built = { runs: await runComments(conn), views: await definitions(conn), columns: await columns(conn), tables: await tableComments(conn) };
@@ -63,7 +63,7 @@ describe("migration 0151: a person's print queue", () => {
     expect(await definitions(conn)).not.toEqual(built.views);
     expect(await rows(conn, "SELECT count(*) FROM print_scope_reprint")).toEqual([[1n]]);
 
-    const dir = await mkdtemp(join(tmpdir(), "migration-0151-"));
+    const dir = await mkdtemp(join(tmpdir(), "migration-0152-"));
     await copyFile(join(MIGRATIONS_DIR, FILE), join(dir, "9999-under-test.sql"));
     expect(await migrate(conn, { dir })).toEqual(["9999-under-test.sql"]);
 

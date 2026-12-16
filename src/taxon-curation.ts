@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseCsv } from "./corrections.js";
+import { rebuildExpertCoverage } from "./expert-coverage.js";
 import { openDuckDb } from "./db.js";
 import { NO_FILING, type FilingResult } from "./file-animals.js";
 import { matchAndFileAnimals } from "./load-ecdysis-taxonomy.js";
@@ -256,6 +257,8 @@ export async function applyTaxonCuration(conn: DuckDBConnection, rows: readonly 
     result.applied += 1;
   }
   result.filing = await matchAndFileAnimals(conn);
+  // New nodes may sit under a marked node (beeline-jwjf).
+  await rebuildExpertCoverage(conn);
   return result;
 }
 

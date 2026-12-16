@@ -6,6 +6,7 @@ import { CURATED_OVERLAY, mergeOverlays, readOverlay } from "../person-overlay.j
 import { cachedPipelineJwt } from "../inat-jwt.js";
 import { kyselyReader, recordPersonChanges } from "../person-change.js";
 import { bootSampleHistory, bootStopReason, readSampleChanges } from "../sample-change.js";
+import { loadDeterminerAliasesAtBoot } from "../determiner-aliases.js";
 import { loadPlantListAtBoot } from "../load-plant-list.js";
 import { ensureSampleOverlayFile } from "../sample-overlay.js";
 import { ensureProgramContactsFile } from "../program-contacts.js";
@@ -84,6 +85,8 @@ if (seeded > 0) console.log(`seeded ${seeded} admin(s) from the checked-in list`
 // cannot be read costs common names, not the service, so it is reported and
 // the boot goes on.
 await loadPlantListAtBoot(() => instance.connect(), { report: (err) => reportError(err, { step: "boot" }) });
+// The determiner aliases (ingest/determiner-aliases.csv), which determination_judged reads: a deploy is what changes the file.
+await loadDeterminerAliasesAtBoot(() => instance.connect(), (err) => reportError(err, { step: "boot" }));
 
 // Reconcile the change log with the store before serving anything
 // (beeline-o22). Coverage is the point: a rebuild promoted while the app was

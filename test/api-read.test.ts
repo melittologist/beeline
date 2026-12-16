@@ -28,7 +28,7 @@ import { createApp } from "../src/app/server.js";
 import { duckdbReader } from "../src/person-change.js";
 import { recordSampleChanges } from "../src/sample-change.js";
 import { refreshPlantCommonNames } from "../src/plant-common-names.js";
-import { CURRENT_SEASON, createMemoryDb, insertCleanSample, rows, SETTLED_SEASON, scratchPaths } from "./helpers.js";
+import { CURRENT_SEASON, createMemoryDb, insertCleanSample, rows, SETTLED_SEASON, scratchPaths, markStoredExperts, unmarkEveryName } from "./helpers.js";
 
 /**
  * Reading through the API (beeline-pnqr.2): that a key sees what its person
@@ -133,6 +133,7 @@ async function world({ extras = false }: { extras?: boolean } = {}) {
      SELECT sp.entity_id, an.entity_id, true, 'legacy_import', ${bob}, 'Bombus sp.'
      FROM specimen sp, animal an WHERE sp.field_number = 'OBA00001' AND an.scientific_name = 'Bombus'`,
   );
+  await markStoredExperts(conn);
   await conn.run(
     `INSERT INTO specimen_catalog_number (specimen_id, catalog_number) SELECT entity_id, 'OSAC_0001234' FROM specimen WHERE field_number = 'OBA00001'`,
   );
@@ -384,10 +385,12 @@ describe("the listings", () => {
          SELECT sp.entity_id, an.entity_id, false, 'in_app', 'x', now() - INTERVAL '2 days' FROM specimen sp, animal an WHERE sp.field_number = '${field}' AND an.scientific_name = '${name}'`,
       );
     const expert = (field: string, name: string, by: number) =>
-      w.conn.run(
-        `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_id, verbatim_identification)
-         SELECT sp.entity_id, an.entity_id, true, 'ecdysis_import', ${by}, 'x' FROM specimen sp, animal an WHERE sp.field_number = '${field}' AND an.scientific_name = '${name}'`,
-      );
+      w.conn
+        .run(
+          `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_id, verbatim_identification)
+           SELECT sp.entity_id, an.entity_id, true, 'ecdysis_import', ${by}, 'x' FROM specimen sp, animal an WHERE sp.field_number = '${field}' AND an.scientific_name = '${name}'`,
+        )
+        .then(() => markStoredExperts(w.conn));
     await volunteer("OBA00001", "Bombus mixtus");
     // OBA00002 and WABA0001: a volunteer's Osmia against an expert's Bombus: disagreed.
     await volunteer("OBA00002", "Osmia lignaria");
@@ -676,6 +679,17 @@ describe("one record", () => {
     expect(JSON.stringify(description)).toContain("send_to");
   });
 
+  it("says a determination the source called expert does not count when staff have not marked its determiner (beeline-jwjf)", async () => {
+    const w = await world();
+    const id = (await w.json(w.keys.alice, `/samples/${w.ids.a1}`)).specimens.rows[0].id;
+    expect((await w.json(w.keys.alice, `/specimens/${id}`)).determinations[0]).toMatchObject({ counts_as_expert: true });
+    const [[bob]] = (await rows(w.conn, `SELECT determiner_id FROM determination WHERE verbatim_identification = 'Bombus sp.'`)) as [[number]];
+    await unmarkEveryName(w.conn, bob);
+    const body = await w.json(w.keys.alice, `/specimens/${id}`);
+    expect(body.determinations[0]).toMatchObject({ scientific_name: "Bombus", counts_as_expert: false });
+    expect(await rows(w.conn, `SELECT is_expert FROM determination WHERE verbatim_identification = 'Bombus sp.'`)).toEqual([[true]]);
+  });
+
   it("includes a specimen's determinations, labels and sample", async () => {
     const w = await world();
     const id = (await w.json(w.keys.alice, `/samples/${w.ids.a1}`)).specimens.rows[0].id;
@@ -684,7 +698,7 @@ describe("one record", () => {
     expect(body.specimen).toMatchObject({ id, field_number: "OBA00001", specimen_number: 1 });
     expect(body.sample.sample_number).toBe("A-1");
     expect(body.determinations).toHaveLength(1);
-    expect(body.determinations[0]).toMatchObject({ scientific_name: "Bombus", is_expert: true, of_record: true });
+    expect(body.determinations[0]).toMatchObject({ scientific_name: "Bombus", counts_as_expert: true, of_record: true });
     expect(typeof body.determinations[0].recorded_at).toBe("string");
   });
 
@@ -944,7 +958,7 @@ describe("what the API publishes of a record, field by field", () => {
     expect(Object.keys(sample.sample.collectors[0]).sort()).toEqual(["display", "label", "orcid"]);
     expect(Object.keys(sample).sort()).toEqual(["additional_specimens", "findings", "history", "hold", "sample", "specimens", "waivers"]);
     expect(Object.keys(sample.specimens.rows[0]).sort()).toEqual(
-      ["authorship", "determiner", "field_number", "from_request", "id", "is_expert", "label_at", "label_state", "qualifier", "rank", "reprint_requested", "reprint_to", "scientific_name", "sex", "specimen_id", "specimen_number", "url"].sort(),
+      ["authorship", "counts_as_expert", "determiner", "field_number", "from_request", "id", "label_at", "label_state", "qualifier", "rank", "reprint_requested", "reprint_to", "scientific_name", "sex", "specimen_id", "specimen_number", "url"].sort(),
     );
     const specimen = await w.json(w.keys.alice, `/specimens/${sample.specimens.rows[0].id}`);
     expect(Object.keys(specimen.specimen).sort()).toEqual(
@@ -956,7 +970,7 @@ describe("what the API publishes of a record, field by field", () => {
     expect(Object.keys(specimen.sample).sort()).toEqual(Object.keys(sample.sample).sort());
     for (const own of ["specimen_number", "field_number", "disposition", "remarks"]) expect(specimen.sample).not.toHaveProperty(own);
     expect(Object.keys(specimen.determinations[0]).sort()).toEqual(
-      ["authorship", "caste", "channel", "determined_on", "determined_on_precision", "determiner", "entity_id", "is_expert", "notes", "of_record", "qualifier", "rank", "recorded_at", "scientific_name", "sex", "verbatim_identification"].sort(),
+      ["authorship", "caste", "channel", "counts_as_expert", "determined_on", "determined_on_precision", "determiner", "entity_id", "notes", "of_record", "qualifier", "rank", "recorded_at", "scientific_name", "sex", "verbatim_identification"].sort(),
     );
     const withHistory = await w.json(w.keys.bob, `/samples/${w.ids.b2}`);
     expect(Object.keys(withHistory.history[0]).sort()).toEqual(["author", "at", "field", "new_value", "old_value", "reason", "source"].sort());

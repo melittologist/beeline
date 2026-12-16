@@ -46,6 +46,7 @@ async function imported(sampleId: number, numbers: number[]): Promise<number[]> 
   return ids;
 }
 
+// The determiner is a name with no person behind it, so the source's word (the flag) is what decides.
 const determine = (specimenId: number, expert: boolean, name: string | null = "Ada Ash") =>
   conn.run(
     `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, determiner_name)

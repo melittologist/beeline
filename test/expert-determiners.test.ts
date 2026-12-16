@@ -8,7 +8,7 @@ import { determinationPlan, recordDeterminations } from "../src/app/upload-deter
 import { planUpload } from "../src/app/upload-plan.js";
 import { decideExpert, expertsAmong, expertStanding } from "../src/expert-determiners.js";
 import { migrate, MIGRATIONS_DIR } from "../src/migrate.js";
-import { CURRENT_SEASON, createMemoryDb, rows } from "./helpers.js";
+import { CURRENT_SEASON, createMemoryDb, insertCleanSample, rows } from "./helpers.js";
 import { UPLOAD_TODAY, edited, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 
 /**
@@ -43,7 +43,7 @@ describe("the rule: only the latest staff mark decides", () => {
     const plain = await person(f, "Pat Plain");
     expect(await isExpert(f, old)).toBe(false);
     expect(await isExpert(f, plain)).toBe(false);
-    expect((await expertStanding(f.db, old)).basis).toBe("none");
+    expect((await expertStanding(f.db, old)).live).toEqual([]);
     expect((await expertStanding(f.db, old)).isExpert).toBe(false);
   });
 
@@ -58,7 +58,7 @@ describe("the rule: only the latest staff mark decides", () => {
     expect(await isExpert(f, old)).toBe(false);
     expect(await marks(f)).toEqual([[newcomer, true, "staffer", "Joel's word"], [old, true, "staffer", null], [old, false, "staffer", null]]);
     const standing = await expertStanding(f.db, newcomer);
-    expect([standing.isExpert, standing.basis, standing.decidedBy]).toEqual([true, "marked", "staffer"]);
+    expect([standing.isExpert, standing.live.map((x) => [x.animalId, x.decidedBy])]).toEqual([true, [[null, "staffer"]]]);
   });
 
   it("lets the latest mark win in both directions, keeps every mark, and records nothing for a repeat", async () => {
@@ -192,93 +192,164 @@ describe("the Expert determiner card on a person's page", () => {
       body: new URLSearchParams(body),
     });
 
-  it("says why somebody is or is not an expert, and marks and unmarks them", async () => {
+  it("offers both adds in one form, so the reason typed goes with either, and keeps it for every name", async () => {
+    const f = await uploadFixture();
+    const nia = await person(f, "Nia Newcomer");
+    const html = await (await f.app.request(`/people/${nia}`)).text();
+    const form = /<form[^>]*id="expert-add"[\s\S]*?<\/form>/.exec(html)![0];
+    expect(form).toContain('name="scope" value="taxon"');
+    expect(form).toContain('name="scope" value="all"');
+    expect(form).toContain('name="reason"');
+    expect(html).not.toContain('id="expert-add-all"');
+    await post(f, "staffer", `/people/${nia}/expert`, { expert: "yes", scope: "all", reason: "Trained at the lab" });
+    expect(await rows(f.conn, `SELECT reason FROM person_expert_event WHERE person_id = ${nia}`)).toEqual([["Trained at the lab"]]);
+  });
+
+  it("lists the live marks, adds one for a taxon or every name, and removes one", async () => {
     const f = await uploadFixture();
     const old = await person(f, "Ed Expert", true);
     const newcomer = await person(f, "Nia Newcomer");
     const at = (id: number) => `/people/${id}`;
-    expect(await (await f.app.request(at(old))).text()).toContain(p.expertNowNone);
-    expect(await (await f.app.request(at(newcomer))).text()).toContain(p.expertNowNone);
+    expect(await (await f.app.request(at(old))).text()).toContain(p.expertNone);
 
-    const saved = await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "yes", reason: "Joel vouches" });
+    const saved = await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "yes", scope: "taxon", taxon: "Bombus", taxon_rank: "genus", reason: "Joel vouches" });
     expect(saved.status).toBe(200);
-    expect(await saved.text()).toContain(p.expertSavedYes);
+    expect(await saved.text()).toContain(p.expertSavedMark("Bombus (genus)"));
     const body = await (await f.app.request(at(newcomer))).text();
-    expect(body).toContain("An expert determiner. Marked so by staffer on");
-    expect(body).toContain(p.expertUnmark);
+    expect(body).toContain("Bombus (genus)");
     expect(body).toContain("Joel vouches");
-    expect(body).toContain(p.expertUnmark);
+    expect(body).toContain(p.expertRemoveLabel("Bombus (genus)"));
+    expect(body).toContain(p.expertMarkEveryName);
+    const [[bombus]] = (await rows(f.conn, `SELECT entity_id FROM animal WHERE scientific_name = 'Bombus'`)) as [[number]];
     expect(await marks(f)).toEqual([[newcomer, true, "staffer", "Joel vouches"]]);
+    expect(await rows(f.conn, `SELECT animal_id FROM person_expert_event`)).toEqual([[bombus]]);
 
-    expect(await (await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "yes" })).text()).toContain(p.expertUnchanged);
-    expect(await (await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "no" })).text()).toContain(p.expertSavedNo);
-    expect(await (await f.app.request(at(newcomer))).text()).toContain("Not an expert determiner. Marked so by staffer on");
-    expect(await isExpert(f, newcomer)).toBe(false);
-    // A person nobody has marked: saying "not an expert" changes nothing.
-    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "no" })).text()).toContain(p.expertUnchanged);
-    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "maybe" })).text()).toContain(p.expertBadChoice);
-    expect((await post(f, "staffer", `/people/999999/expert`, { expert: "yes" })).status).toBe(404);
+    expect(await (await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "yes", scope: "taxon", taxon: "Bombus", taxon_rank: "genus" })).text()).toContain(p.expertUnchanged);
+    const all = await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "yes", scope: "all" });
+    expect(await all.text()).toContain(p.expertSavedMark(p.expertEveryName));
+    expect(await (await f.app.request(at(newcomer))).text()).not.toContain(p.expertMarkEveryName);
+
+    expect(await (await post(f, "staffer", `${at(newcomer)}/expert`, { expert: "no", scope: "taxon", taxon: "Bombus", taxon_rank: "genus" })).text()).toContain(
+      p.expertSavedRemoved("Bombus (genus)"),
+    );
+    expect((await expertStanding(f.db, newcomer)).live.map((x) => x.animalId)).toEqual([null]);
+    // A person with no mark: removing one changes nothing.
+    // A mark whose node has left the tree is not read as "every name", and its remove button names it by id.
+    await f.conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by, animal_id) VALUES (${old}, true, 'staffer', 987654)`);
+    const gone = await (await f.app.request(at(old))).text();
+    expect(gone).toContain(p.expertNodeGone);
+    expect(gone).toContain(`name="animal_id" value="987654"`);
+    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "no", scope: "node", animal_id: "987654" })).text()).toContain(p.expertSavedRemoved(p.expertNodeGone));
+    expect((await expertStanding(f.db, old)).live).toEqual([]);
+    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "no", scope: "all" })).text()).toContain(p.expertUnchanged);
+    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "maybe", scope: "all" })).text()).toContain(p.expertBadChoice);
+    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "yes", scope: "taxon" })).text()).toContain(p.expertTaxonMissing);
+    expect(await (await post(f, "staffer", `${at(old)}/expert`, { expert: "yes", scope: "taxon", taxon: "Nowhere", taxon_rank: "genus" })).text()).toContain(
+      p.expertTaxonUnknown("genus", "Nowhere"),
+    );
+    expect((await post(f, "staffer", `/people/999999/expert`, { expert: "yes", scope: "all" })).status).toBe(404);
   });
 
   it("is refused for somebody who is not staff, while viewing as somebody else, and from another origin", async () => {
     const f = await uploadFixture();
     const newcomer = await person(f, "Nia Newcomer");
     const path = `/people/${newcomer}/expert`;
-    expect((await post(f, "volunteer", path, { expert: "yes" })).status).toBe(403);
+    expect((await post(f, "volunteer", path, { expert: "yes", scope: "all" })).status).toBe(403);
 
     const as = `${IMPERSONATING_COOKIE}=${encodeURIComponent("Nia Newcomer")}`;
-    const impersonating = await post(f, "staffer", path, { expert: "yes" }, { cookie: as });
+    const impersonating = await post(f, "staffer", path, { expert: "yes", scope: "all" }, { cookie: as });
     expect(impersonating.status).toBe(403);
     expect(await impersonating.text()).toContain(en.errors.readOnlyImpersonating);
 
-    const across = await post(f, "staffer", path, { expert: "yes" }, { origin: "http://evil.example" });
+    const across = await post(f, "staffer", path, { expert: "yes", scope: "all" }, { origin: "http://evil.example" });
     expect(across.status).toBe(403);
     expect(await marks(f)).toEqual([]);
   });
 });
 
-describe("migration 0149: the expert marks", () => {
-  it("brings a deployed store to the schema's table and view, with their comments", async () => {
-    const { conn } = await createMemoryDb();
-    const describeBoth = async () => ({
-      columns: await rows(conn, `SELECT column_name, data_type, is_nullable, comment FROM duckdb_columns() WHERE table_name = 'person_expert_event' ORDER BY column_index`),
-      table: await rows(conn, `SELECT comment FROM duckdb_tables() WHERE table_name = 'person_expert_event'`),
-      view: await rows(conn, `SELECT comment FROM duckdb_views() WHERE view_name = 'expert_determiner'`),
-    });
-    const built = await describeBoth();
-    expect(built.columns).toHaveLength(7);
-    await conn.run("DROP VIEW expert_determiner");
-    await conn.run("DROP TABLE person_expert_event");
-    const dir = await mkdtemp(join(tmpdir(), "migration-0149-"));
-    await copyFile(join(MIGRATIONS_DIR, "0149-person-expert-event.sql"), join(dir, "9998-under-test.sql"));
-    await copyFile(join(MIGRATIONS_DIR, "0150-person-expert-event-reference.sql"), join(dir, "9999-under-test.sql"));
-    expect(await migrate(conn, { dir })).toEqual(["9998-under-test.sql", "9999-under-test.sql"]);
-    expect(await describeBoth()).toEqual(built);
-    await conn.run(`INSERT INTO person (entity_id, display_name) VALUES (1, 'Nia Newcomer')`);
-    await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (1, true, 'staffer')`);
-    expect(await rows(conn, `SELECT person_id, decided_by FROM expert_determiner`)).toEqual([[1, "staffer"]]);
-  });
-});
+/** Drops what migrations 0149 to 0151 make, so a test can run them in order on a store built from the schema. */
+async function dropExpertObjects(conn: Awaited<ReturnType<typeof createMemoryDb>>["conn"]) {
+  for (const view of ["expert_coverage_stale", "expert_coverage_rule", "determination_judged", "determination_by_source", "expert_determiner"]) {
+    await conn.run(`DROP VIEW ${view}`);
+  }
+  await conn.run("DROP TABLE expert_coverage");
+  await conn.run("DROP TABLE determiner_alias");
+  await conn.run("ALTER TABLE ecdysis_identification DROP COLUMN renames_determination_id");
+  await conn.run("DROP TABLE person_expert_event");
+}
 
-describe("migration 0150: the expert marks gain a reference", () => {
-  it("adds the column to a store that has the table as 0149 made it, keeping its rows", async () => {
+describe("migrations 0149 to 0151: the expert marks", () => {
+  const describeAll = async (conn: Awaited<ReturnType<typeof createMemoryDb>>["conn"]) => ({
+    columns: await rows(conn, `SELECT table_name, column_name, data_type, is_nullable, comment FROM duckdb_columns() WHERE table_name IN ('person_expert_event', 'expert_coverage', 'determiner_alias') ORDER BY table_name, column_index`),
+    comments: await rows(conn, `SELECT table_name, comment FROM duckdb_tables() WHERE table_name IN ('person_expert_event', 'expert_coverage', 'determiner_alias') ORDER BY table_name`),
+    views: await rows(
+      conn,
+      `SELECT view_name, comment FROM duckdb_views() WHERE view_name IN ('expert_determiner', 'determination_judged', 'determination_by_source', 'expert_coverage_rule', 'expert_coverage_stale', 'determination_of_record', 'expert_identification', 'specimen_stage') ORDER BY view_name`,
+    ),
+  });
+  const copyAll = async (names: string[]) => {
+    const dir = await mkdtemp(join(tmpdir(), "migration-0151-"));
+    for (const [i, name] of names.entries()) await copyFile(join(MIGRATIONS_DIR, name), join(dir, `999${i}-under-test.sql`));
+    return dir;
+  };
+
+  it("brings a deployed store to the schema's tables and views, with their comments", async () => {
     const { conn } = await createMemoryDb();
-    const describeColumns = () =>
-      rows(conn, `SELECT column_name, data_type, is_nullable, comment FROM duckdb_columns() WHERE table_name = 'person_expert_event' ORDER BY column_index`);
-    const built = await describeColumns();
-    await conn.run("DROP VIEW expert_determiner");
-    await conn.run("DROP TABLE person_expert_event");
-    const dir0149 = await mkdtemp(join(tmpdir(), "migration-0150-a-"));
-    await copyFile(join(MIGRATIONS_DIR, "0149-person-expert-event.sql"), join(dir0149, "9998-under-test.sql"));
-    await migrate(conn, { dir: dir0149 });
-    expect(await describeColumns()).toHaveLength(6);
+    const built = await describeAll(conn);
+    expect(built.columns.filter((c) => c[0] === "person_expert_event")).toHaveLength(8);
+    await dropExpertObjects(conn);
+    const dir = await copyAll(["0149-person-expert-event.sql", "0150-person-expert-event-reference.sql", "0151-expert-marks-cover-nodes.sql"]);
+    expect(await migrate(conn, { dir })).toEqual(["9990-under-test.sql", "9991-under-test.sql", "9992-under-test.sql"]);
+    expect(await describeAll(conn)).toEqual(built);
     await conn.run(`INSERT INTO person (entity_id, display_name) VALUES (1, 'Nia Newcomer')`);
     await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (1, true, 'staffer')`);
-    const dir = await mkdtemp(join(tmpdir(), "migration-0150-b-"));
-    await copyFile(join(MIGRATIONS_DIR, "0150-person-expert-event-reference.sql"), join(dir, "9999-under-test.sql"));
+    expect(await rows(conn, `SELECT person_id, animal_id, decided_by FROM expert_determiner`)).toEqual([[1, null, "staffer"]]);
+  });
+
+  it("keeps the marks a store already holds as marks for every name, and fills the table of covered nodes from the node marks it has", async () => {
+    const { conn } = await createMemoryDb();
+    await dropExpertObjects(conn);
+    const first = await copyAll(["0149-person-expert-event.sql", "0150-person-expert-event-reference.sql"]);
+    await migrate(conn, { dir: first });
+    await conn.run(`INSERT INTO person (entity_id, display_name) VALUES (1, 'Nia Newcomer')`);
+    await conn.run(`INSERT INTO person_expert_event (person_id, is_expert, decided_by) VALUES (1, true, 'staffer')`);
+    const dir = await mkdtemp(join(tmpdir(), "migration-0151-b-"));
+    await copyFile(join(MIGRATIONS_DIR, "0151-expert-marks-cover-nodes.sql"), join(dir, "9999-under-test.sql"));
     expect(await migrate(conn, { dir })).toEqual(["9999-under-test.sql"]);
-    expect(await describeColumns()).toEqual(built);
-    expect(await rows(conn, `SELECT person_id, decided_by, reference FROM person_expert_event`)).toEqual([[1, "staffer", null]]);
-    expect(await rows(conn, `SELECT person_id FROM expert_determiner`)).toEqual([[1]]);
+    expect(await rows(conn, `SELECT person_id, animal_id FROM expert_determiner`)).toEqual([[1, null]]);
+    expect(await rows(conn, `SELECT count(*) FROM expert_coverage`)).toEqual([[0n]]);
+    expect(await rows(conn, `SELECT count(*) FROM expert_coverage_stale`)).toEqual([[0n]]);
+  });
+
+  it("links the adjustments a store already holds, to the nearest earlier identification of the same occurrence", async () => {
+    const { conn } = await createMemoryDb();
+    await dropExpertObjects(conn);
+    const first = await copyAll(["0149-person-expert-event.sql", "0150-person-expert-event-reference.sql"]);
+    await migrate(conn, { dir: first });
+    const one = async (sql: string) => Number(((await rows(conn, sql)) as [[number]])[0][0]);
+    const collector = await one(`INSERT INTO person (display_name) VALUES ('Cleo Collector') RETURNING entity_id`);
+    const sample = await insertCleanSample(conn, { collector_id: String(collector) });
+    const specimen = await one(`INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${sample}, 1, 'OBA1') RETURNING entity_id`);
+    const bombus = await one(`INSERT INTO animal (rank, scientific_name) VALUES ('genus', 'Bombus') RETURNING entity_id`);
+    const det = (at: string, channel = "ecdysis_import") =>
+      one(`INSERT INTO determination (specimen_id, animal_id, is_expert, channel, verbatim_identification, recorded_at)
+           VALUES (${specimen}, ${bombus}, true, '${channel}', 'x', TIMESTAMPTZ '${at}+00') RETURNING entity_id`);
+    const ident = (id: number, occurrence: string | null, adjustment: boolean) =>
+      conn.run(`INSERT INTO ecdysis_identification (record_id, determination_id, occurrence_id, nomenclatural_adjustment) VALUES ('r${id}', ${id}, ${occurrence === null ? "NULL" : `'${occurrence}'`}, ${adjustment})`);
+    const older = await det("2026-01-01 00:00:00");
+    const nearer = await det("2026-02-01 00:00:00");
+    const elsewhere = await det("2026-02-15 00:00:00");
+    const adjustment = await det("2026-03-01 00:00:00");
+    const unnumbered = await det("2026-03-02 00:00:00");
+    await ident(older, "occ-1", false);
+    await ident(nearer, "occ-1", false);
+    await ident(elsewhere, "occ-2", false);
+    await ident(adjustment, "occ-1", true);
+    await ident(unnumbered, null, true);
+    // The column is not there yet in a store from before the migration: the helper dropped it with the objects above.
+    const dir = await mkdtemp(join(tmpdir(), "migration-0151-c-"));
+    await copyFile(join(MIGRATIONS_DIR, "0151-expert-marks-cover-nodes.sql"), join(dir, "9999-under-test.sql"));
+    await migrate(conn, { dir });
+    expect(await rows(conn, "SELECT determination_id, renames_determination_id FROM ecdysis_identification WHERE renames_determination_id IS NOT NULL")).toEqual([[adjustment, nearer]]);
   });
 });

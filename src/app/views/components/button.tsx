@@ -37,10 +37,7 @@ export function Button({
    * run's note goes with Approve and with Cancel alike). Native HTML.
    */
   formaction?: string;
-  /**
-   * The name and value this button sends with its form, so that two buttons of
-   * one form can say which was pressed (native HTML, no script).
-   */
+  /** With `value`, what this button adds to the form's fields when it is the one pressed: two buttons that choose between two actions on the same fields. Native HTML. */
   name?: string;
   value?: string;
   children: Child;
