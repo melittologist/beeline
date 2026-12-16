@@ -49,6 +49,7 @@ import { fetchEcdysisTaxonomyInChild } from "../../fetch-ecdysis-taxonomy-child.
 import type { Job, JobContext } from "./framework.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { APPLY_JOB, applyPending, applyWaiting, describeApply } from "../samples-upload-apply.js";
+import { runAnnouncements } from "../../announcements.js";
 import { clearEmailFingerprints, describeRegistrants, recordEmailFingerprints, recordRegistrants } from "../../registrations.js";
 
 /** A fresh JWT per run (src/inat-jwt.ts); a failed mint aborts the job. */
@@ -893,6 +894,7 @@ export function buildJobs(
         | "ecdysisDir"
         | "idealLogic"
         | "registrationEmailKey"
+        | "announcements"
         | "driveBackup"
         | "oldBeeline"
         | "backupsDir"
@@ -1217,7 +1219,26 @@ export function buildJobs(
           key === null
             ? cleared
             : `${await ctx.step("fingerprint emails", () => recordEmailFingerprints(ctx.db, registrants, key))} email fingerprints`;
-        return `${describeRegistrants(recorded)}; ${fingerprints}`;
+        // The announcements group (beeline-w8ab.9). Tolerant: trouble with
+        // Google is recorded and shown but does not fail the run, since a
+        // failed run is retried every 15 minutes and each retry spends a
+        // request of Ideal Logic's day. Everything it returns is fixed text.
+        const announcements = config.announcements ?? null;
+        const group =
+          announcements === null
+            ? "announcements: not set up"
+            : await tolerantStep(ctx, "announcements group", async (onFailure) => {
+                try {
+                  const result = await runAnnouncements(ctx.db, registrants, key, announcements, ctx.signal);
+                  if (result.failed) onFailure();
+                  return result.detail;
+                } catch {
+                  // Nothing from the error is kept: it could carry an address.
+                  onFailure();
+                  return "announcements: failed for a reason Beeline did not expect";
+                }
+              });
+        return `${describeRegistrants(recorded)}; ${fingerprints}; ${group}`;
       },
     },
     {
