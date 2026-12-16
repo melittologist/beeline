@@ -1029,7 +1029,9 @@ function PrintRelease({ m, sample, queue }: { m: Messages; sample: SampleDetail;
         ? t.awaitingCoordinates
         : sample.awaiting_place
           ? t.awaitingPlace
-          : t.releasedHint(queue);
+          : queue === null
+            ? t.releasedHint
+            : t.releasedHintQueued(queue);
     return (
       <>
         <Meta block>

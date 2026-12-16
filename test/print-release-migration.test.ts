@@ -36,12 +36,21 @@ const LATER = "0133-a-bc-samples-county-follows-its-regional-district.sql";
 // in this store already (asBefore leaves them), so only its views run, last.
 const LAST = "0136-additional-specimens.sql";
 
+// Migration 0153 (beeline-h35m) restates print_scope_sample, which 0111's text restates too, so its view runs after
+// them: the store here has its new views already, so only that statement is taken.
+const PRINT_QUEUE = "0153-print-queue-samples.sql";
+
 async function onlyThisMigration(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "migration-0111-"));
   await copyFile(join(MIGRATIONS_DIR, FILE), join(dir, "9997-under-test.sql"));
   await copyFile(join(MIGRATIONS_DIR, LATER), join(dir, "9998-under-test-later.sql"));
   const last = await readFile(join(MIGRATIONS_DIR, LAST), "utf8");
   await writeFile(join(dir, "9999-under-test-last.sql"), last.slice(last.indexOf("CREATE OR REPLACE VIEW")));
+  const queue = await readFile(join(MIGRATIONS_DIR, PRINT_QUEUE), "utf8");
+  await writeFile(
+    join(dir, "99999-under-test-queue.sql"),
+    queue.slice(queue.indexOf("CREATE OR REPLACE VIEW print_scope_sample"), queue.indexOf("-- A person's queued samples")),
+  );
   return dir;
 }
 
@@ -98,7 +107,7 @@ describe("migration 0111: a settled sample prints once staff have released it", 
     expect(await definitions(conn)).not.toEqual(built.views);
     expect(await rows(conn, "SELECT sample_id FROM pending_print_sample")).toEqual([]);
 
-    expect(await migrate(conn, { dir: await onlyThisMigration() })).toEqual(["9997-under-test.sql", "9998-under-test-later.sql", "9999-under-test-last.sql"]);
+    expect(await migrate(conn, { dir: await onlyThisMigration() })).toEqual(["9997-under-test.sql", "9998-under-test-later.sql", "9999-under-test-last.sql", "99999-under-test-queue.sql"]);
     expect(await definitions(conn)).toEqual(built.views);
     expect(await columns(conn)).toEqual(built.columns);
     expect(await tableComments(conn)).toEqual(built.tables);

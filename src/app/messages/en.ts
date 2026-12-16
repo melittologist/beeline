@@ -1697,8 +1697,9 @@ export const en = {
         released: (by: string | null, day: string) => `Released for printing${by === null ? "" : ` by ${by}`} on ${day}.`,
         because: (reason: string) => `Reason: ${reason}`,
         /** Shown on a settled sample whose release stands and that waits for nothing else, not on an active one. */
-        releasedHint: (queue: string | null = null) =>
-          queue === null ? "The next print run labels the bees that have no label yet." : `${queue}'s next print run labels the bees that have no label yet.`,
+        releasedHint: "The next print run labels the bees that have no label yet.",
+        /** The same, when the sample's labels are in a person's print queue (beeline-h35m). */
+        releasedHintQueued: (queue: string) => `${queue}'s next print run labels the bees that have no label yet.`,
         /** Said to staff on a released settled sample that has a point and follows it, and has not been placed yet. */
         awaitingPlace: "Its labels print after the nightly update works out its county and state from its coordinates.",
         /** Said to staff on a released settled sample that has no coordinates: it cannot print without them. */
