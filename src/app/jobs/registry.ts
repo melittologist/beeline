@@ -50,6 +50,7 @@ import { JobInterrupted, type Job, type JobContext } from "./framework.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { APPLY_JOB, applyPending, applyWaiting, describeApply } from "../samples-upload-apply.js";
 import { runAnnouncements } from "../../announcements.js";
+import type { DecisionQueue } from "../decision-queue.js";
 import { runMembershipFromRegistration } from "../../membership-from-registration.js";
 import { clearEmailFingerprints, describeRegistrants, recordEmailFingerprints, recordRegistrants } from "../../registrations.js";
 
@@ -910,7 +911,7 @@ export function buildJobs(
       >
     >,
   /** What a job needs that is not configuration: the print runs' connection, which the app opens (src/app/main.ts). */
-  extras: { printConn?: DuckDBConnection } = {},
+  extras: { printConn?: DuckDBConnection; decisionQueue?: DecisionQueue; curatedOverlayPath?: string } = {},
 ): Job[] {
   const samplePaths: SampleLogPaths = { log: config.sampleChangesPath, journal: config.sampleJournalPath, state: config.sampleStatePath };
   return [
@@ -1235,13 +1236,17 @@ export function buildJobs(
               config.membershipFromRegistration ?? "off",
               {
                 overlay: config.personOverlayPath ?? deploymentPath("data/person-overlay.csv"),
+                curatedOverlay: extras.curatedOverlayPath,
                 changeLog: config.personChangesPath,
               },
+              extras.decisionQueue,
             );
             if (result.failed) onFailure();
             return result.detail;
-          } catch {
-            // Nothing from the error is kept: it could carry an address.
+          } catch (err) {
+            // Only the kind of error is kept, never its message, which could
+            // carry an address.
+            console.error(`[ideal-logic-registrants] memberships step failed: ${err instanceof Error ? err.name : "not an Error"}`);
             onFailure();
             return "memberships: failed for a reason Beeline did not expect";
           }

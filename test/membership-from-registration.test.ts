@@ -7,12 +7,13 @@ import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroupsClient } from "../src/announcements.js";
 import { configFromEnv } from "../src/app/config.js";
+import { createDecisionQueue, type DecisionQueue } from "../src/app/decision-queue.js";
+import { upsertOverlay } from "../src/person-overlay.js";
 import { runJob } from "../src/app/jobs/framework.js";
 import { buildJobs } from "../src/app/jobs/registry.js";
 import { createKysely } from "../src/db.js";
 import type { Registrant, RegistrantAddress } from "../src/ideal-logic.js";
 import {
-  combineDecisions,
   decideFromRegistration,
   parseMembershipFromRegistrationMode,
   type MembershipFromRegistrationMode,
@@ -39,6 +40,7 @@ let conn: DuckDBConnection;
 let db: Kysely<Database>;
 let dir: string;
 let overlay: string;
+let curated: string;
 let changes: string;
 const logged: string[] = [];
 
@@ -48,6 +50,7 @@ beforeEach(async () => {
   db = createKysely(m.instance);
   dir = await mkdtemp(join(tmpdir(), "beeline-membership-"));
   overlay = join(dir, "person-overlay.csv");
+  curated = join(dir, "curated-overlay.csv");
   changes = join(dir, "person-change.csv");
   logged.length = 0;
   for (const level of ["log", "warn", "error", "info"] as const) {
@@ -93,7 +96,7 @@ interface Night {
   adds: string[];
 }
 
-async function night(registrants: Registrant[], mode: MembershipFromRegistrationMode, announce = false): Promise<Night> {
+async function night(registrants: Registrant[], mode: MembershipFromRegistrationMode, announce = false, queue?: DecisionQueue, changeLogPath?: string): Promise<Night> {
   const calls: string[] = [];
   const fetchFn = async (url: string, init?: RequestInit): Promise<Response> => {
     if (url === KEY.token_uri) return new Response(JSON.stringify({ access_token: "tok" }), { status: 200 });
@@ -106,13 +109,13 @@ async function night(registrants: Registrant[], mode: MembershipFromRegistration
     idealLogic: { fetchRegistrants: async () => registrants } as never,
     registrationEmailKey: EMAIL_KEY,
     personOverlayPath: overlay,
-    personChangesPath: changes,
+    personChangesPath: changeLogPath ?? changes,
     membershipFromRegistration: mode,
     announcements: announce
       ? { mode: "add" as const, cap: 25, client: createGroupsClient({ key: KEY, group: "announcements@group.test", fetch: fetchFn }), pauseMs: 0 }
       : null,
   };
-  const job = buildJobs(config).find((j) => j.name === "ideal-logic-registrants")!;
+  const job = buildJobs(config, { decisionQueue: queue, curatedOverlayPath: curated }).find((j) => j.name === "ideal-logic-registrants")!;
   await runJob({ db, conn }, job);
   const [run] = await rows(conn, `SELECT entity_id, outcome, detail FROM job_run WHERE job_name = 'ideal-logic-registrants' ORDER BY entity_id DESC LIMIT 1`);
   const step = await rows(conn, `SELECT failed FROM job_step WHERE job_run_id = ${run![0]} AND label = 'memberships from registrations'`);
@@ -138,14 +141,6 @@ describe("what one registration says", () => {
   ])("%s", (_name, address, answers, expected) => {
     const d = decideFromRegistration(address, answers);
     expect(d.kind === "set" ? d.program : null).toBe(expected);
-  });
-
-  it("a person whose registrations decide differently gets none", () => {
-    const oba = decideFromRegistration("OBA", []);
-    expect(combineDecisions([oba, decideFromRegistration("OBA", [])])).toEqual(oba);
-    expect(combineDecisions([oba, decideFromRegistration("WaBA", [])]).kind).toBe("ambiguous");
-    expect(combineDecisions([oba, decideFromRegistration("OBA", ["WaBA"])]).kind).toBe("ambiguous");
-    expect(combineDecisions([]).kind).toBe("ambiguous");
   });
 
   it("rejects a mode it does not know", () => {
@@ -177,11 +172,10 @@ describe("the nightly job", () => {
     expect(run.outcome).toBe("succeeded");
   });
 
-  it("writes the overlay row and the change-log entry with the job as author", async () => {
+  it("writes the store and the change log with the job as author, and not the overlay", async () => {
     await person("Pat Linked", "R-1");
     await night([reg("R-1", { address: where("OR") })], "on");
-    const file = await readFile(overlay, "utf8");
-    expect(file).toContain("name:Pat Linked,home_atlas,OBA,Beeline nightly (Ideal Logic),home address and atlas answer");
+    await expect(readFile(overlay, "utf8")).rejects.toThrow();
     const log = await readFile(changes, "utf8");
     expect(log).toContain("name:Pat Linked");
     expect(log).toContain("ideal_logic_registrants");
@@ -189,10 +183,23 @@ describe("the nightly job", () => {
     expect(log).toContain("home address and atlas answer");
   });
 
-  it("files Master Melittology as the overlay spells it", async () => {
+  it("sets a person nothing can name in the change log, and enters no change", async () => {
+    await person("Pat Twin", "R-1");
+    await person("Pat Twin", null);
+    await night([reg("R-1", { address: where("OR") })], "on");
+    expect((await rows(conn, `SELECT count(*) FROM person_membership`))[0]![0]).toBe(1n);
+  });
+
+  it("reads a state where the registration has no street", async () => {
     await person("Pat Linked", "R-1");
-    await night([reg("R-1", { address: null })], "on");
-    expect(await readFile(overlay, "utf8")).toContain("name:Pat Linked,home_atlas,program,");
+    await night([reg("R-1", { address: null, region: { country: "USA", stateProvince: "WA", contradicted: false } })], "on");
+    expect(await membershipOf("Pat Linked")).toEqual(["WaBA"]);
+  });
+
+  it("takes a US state beside a Canadian postal code for no address atlas", async () => {
+    await person("Pat Linked", "R-1");
+    await night([reg("R-1", { region: { country: "USA", stateProvince: "OR", contradicted: true } })], "on");
+    expect(await membershipOf("Pat Linked")).toEqual(["MM"]);
   });
 
   it("counts, in on mode, what it set, left for staff and found ambiguous", async () => {
@@ -211,7 +218,7 @@ describe("the nightly job", () => {
       ],
       "on",
     );
-    expect(run.detail).toContain("memberships: 3 set (MM 1, OBA 2), 1 left for staff (address and answer disagree), 1 ambiguous");
+    expect(run.detail).toContain("memberships: 3 set (MM 1: 0 in a place with no atlas, 1 with no usable address, OBA 2), 1 left for staff (address and answer disagree), 1 ambiguous");
   });
 
   it("gives two people sharing a registration the same answer", async () => {
@@ -231,12 +238,57 @@ describe("the nightly job", () => {
     await expect(readFile(overlay, "utf8")).rejects.toThrow();
   });
 
+  const HEADER = "person_ref,field,value,author,reason\n";
   it("never fills a membership staff cleared in the overlay", async () => {
     await person("Pat Linked", "R-1");
-    await writeFile(overlay, "person_ref,field,value,author,reason\nname:Pat Linked,home_atlas,,staff,asked to be left out\n");
+    await writeFile(overlay, `${HEADER}name:Pat Linked,home_atlas,,staff,asked to be left out\n`);
     const run = await night([reg("R-1", { address: where("OR") })], "on");
     expect(await membershipOf("Pat Linked")).toEqual([]);
     expect(run.detail).toContain("1 already decided by staff");
+  });
+
+  it("respects a clear written under a person's old name, after a rename", async () => {
+    await person("Pat New", "R-1");
+    await writeFile(
+      overlay,
+      `${HEADER}name:Pat Old,display_name,Pat New,staff,renamed\nname:Pat Old,home_atlas,,staff,asked to be left out\n`,
+    );
+    await night([reg("R-1", { address: where("OR") })], "on");
+    expect(await membershipOf("Pat New")).toEqual([]);
+  });
+
+  it("respects a row that names the person by their iNaturalist account", async () => {
+    const id = await person("Pat Linked", "R-1");
+    await conn.run(`INSERT INTO inat_account (person_id, inat_user_id, login) VALUES (${id}, 424242, 'patlinked')`);
+    await writeFile(overlay, `${HEADER}inat:424242,home_atlas,,staff,asked to be left out\n`);
+    await night([reg("R-1", { address: where("OR") })], "on");
+    expect(await membershipOf("Pat Linked")).toEqual([]);
+  });
+
+  it("respects a row in the curated file", async () => {
+    await person("Pat Linked", "R-1");
+    await writeFile(curated, `${HEADER}name:Pat Linked,home_atlas,WaBA,staff,decided in git\n`);
+    await night([reg("R-1", { address: where("OR") })], "on");
+    expect(await membershipOf("Pat Linked")).toEqual([]);
+  });
+
+  it("leaves a staff decision made between its deciding and its writing standing", async () => {
+    await person("Pat One", "R-1");
+    await person("Pat Two", "R-2");
+    const queue = createDecisionQueue();
+    // The job decides before it takes its turn; staff's turn is queued first.
+    const turn: DecisionQueue = (work) => {
+      void queue(async () => {
+        await conn.run(`INSERT INTO person_membership (person_id, program_id) SELECT p.entity_id, a.entity_id FROM person p, program a WHERE p.display_name = 'Pat One' AND a.code = 'ID'`);
+        await upsertOverlay(overlay, [{ person_ref: "name:Pat Two", field: "home_atlas", value: "", author: "staff", reason: "left out" }]);
+      });
+      return queue(work);
+    };
+    const run = await night([reg("R-1", { address: where("OR") }), reg("R-2", { address: where("OR") })], "on", false, turn);
+    expect(await membershipOf("Pat One")).toEqual(["ID"]);
+    expect(await membershipOf("Pat Two")).toEqual([]);
+    expect(run.detail).toContain("memberships: 0 set");
+    expect(run.detail).toContain("2 already decided by staff");
   });
 
   it("ignores a person linked to nothing, and a registration that left the fetch", async () => {
@@ -271,7 +323,6 @@ describe("the modes", () => {
     const run = await night([reg("R-1", { address: where("OR") })], "dry-run");
     expect(run.detail).toContain("memberships: 1 would be set (OBA 1), 0 left for staff (address and answer disagree), 0 ambiguous");
     expect(await membershipOf("Pat Linked")).toEqual([]);
-    await expect(readFile(overlay, "utf8")).rejects.toThrow();
     await expect(readFile(changes, "utf8")).rejects.toThrow();
   });
 });
@@ -304,7 +355,7 @@ describe("addresses are never kept", () => {
       const all = await rows(conn, `SELECT * FROM "${String(t)}"`);
       parts.push(JSON.stringify(all, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
     }
-    for (const f of [overlay, changes]) parts.push(await readFile(f, "utf8").catch(() => ""));
+    for (const f of [overlay, changes]) parts.push(await readFile(f, "utf8").catch((err: NodeJS.ErrnoException) => { if (err.code !== "ENOENT") throw err; return ""; }));
     parts.push(...logged);
     return parts.join("\n");
   }
@@ -328,14 +379,28 @@ describe("addresses are never kept", () => {
     for (const marker of MARKERS) expect(all).not.toContain(marker);
   });
 
-  it("says nothing of an address when it fails", async () => {
+  it("says nothing of an address when the write fails after the decision", async () => {
     await person("Pat One", "R-1");
-    await conn.run(`DROP TABLE person_membership CASCADE`).catch(() => {});
-    await conn.run(`ALTER TABLE atlas_region RENAME TO atlas_region_gone`).catch(() => {});
-    const run = await night([reg("R-1", { address: where("OR") })], "on");
+    // The change log is a directory, so the write fails once the decision is made.
+    const run = await night([reg("R-1", { address: where("OR") })], "on", true, undefined, dir);
     expect(run.stepFailed).toBe(true);
     expect(run.detail).toContain("memberships: failed for a reason Beeline did not expect");
-    const all = await everything().catch(() => run.detail);
+    expect(logged.some((l) => l.includes("memberships step failed:"))).toBe(true);
+    const all = await everything();
+    expect(all.length).toBeGreaterThan(1000);
     for (const marker of MARKERS) expect(all).not.toContain(marker);
+  });
+});
+
+describe("the Master Melittology split", () => {
+  it("says why a person was given it, in dry-run and on", async () => {
+    await person("Pat One", "R-1");
+    await person("Pat Two", "R-2");
+    await person("Pat Three", "R-3");
+    const registrants = [reg("R-1", { address: where("NV") }), reg("R-2", { address: null }), reg("R-3", { address: where("ZZ") })];
+    const dry = await night(registrants, "dry-run");
+    expect(dry.detail).toContain("3 would be set (MM 3: 1 in a place with no atlas, 2 with no usable address)");
+    const on = await night(registrants, "on");
+    expect(on.detail).toContain("3 set (MM 3: 1 in a place with no atlas, 2 with no usable address)");
   });
 });
