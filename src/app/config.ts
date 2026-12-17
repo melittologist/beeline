@@ -6,6 +6,12 @@ import { parseEmailKey } from "../email-fingerprint.js";
 import { createIdealLogicClient, type IdealLogicClient } from "../ideal-logic.js";
 import type { FlyMetricsTarget } from "../fly-usage.js";
 import type { OldBeelineCredentials } from "../legacy-copy.js";
+import {
+  DEFAULT_ADDITION_CAP,
+  createGroupsClient,
+  parseAnnouncementsMode,
+  type AnnouncementsSettings,
+} from "../announcements.js";
 import { OLD_BEELINE_ORIGIN } from "./old-beeline.js";
 import { CHANGE_LOG } from "../person-change.js";
 import { SAMPLE_CHANGE_LOG, SAMPLE_JOURNAL, SAMPLE_STATE_SNAPSHOT } from "../sample-change.js";
@@ -149,6 +155,15 @@ export interface AppConfig {
    * linked at sign-in. Boot refuses a key under 32 bytes.
    */
   registrationEmailKey: Buffer | null;
+  /**
+   * Filling the announcements group from the nightly Ideal Logic fetch
+   * (beeline-w8ab.9), or null where it is not set up: it needs the service
+   * account's key (`BEELINE_GROUPS_KEY`) and the group's address
+   * (`ANNOUNCEMENTS_GROUP`) together. `ANNOUNCEMENTS_MODE` is off (the
+   * default), dry-run or add; `ANNOUNCEMENTS_CAP` raises the most one night
+   * may add (25 otherwise).
+   */
+  announcements: AnnouncementsSettings | null;
   /** Where the Ecdysis archive and its change-probe baseline are kept between runs. */
   ecdysisDir: string;
   /**
@@ -287,6 +302,24 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   const driveBackup =
     driveKey !== null && backupFolder !== null ? { key: parseServiceAccountKey(driveKey), folderId: backupFolder } : null;
+  const groupsKey = env.BEELINE_GROUPS_KEY?.trim() || null;
+  const announcementsGroup = env.ANNOUNCEMENTS_GROUP?.trim() || null;
+  if ((groupsKey === null) !== (announcementsGroup === null)) {
+    throw new Error("BEELINE_GROUPS_KEY and ANNOUNCEMENTS_GROUP must be set together");
+  }
+  const announcementsMode = parseAnnouncementsMode(env.ANNOUNCEMENTS_MODE);
+  const announcementsCap = env.ANNOUNCEMENTS_CAP?.trim() ? Number(env.ANNOUNCEMENTS_CAP.trim()) : DEFAULT_ADDITION_CAP;
+  if (!Number.isInteger(announcementsCap) || announcementsCap < 1) {
+    throw new Error("ANNOUNCEMENTS_CAP must be a whole number of at least 1");
+  }
+  const announcements: AnnouncementsSettings | null =
+    groupsKey !== null && announcementsGroup !== null
+      ? {
+          mode: announcementsMode,
+          cap: announcementsCap,
+          client: createGroupsClient({ key: parseServiceAccountKey(groupsKey, "BEELINE_GROUPS_KEY"), group: announcementsGroup }),
+        }
+      : null;
   const oldUser = env.OLD_BEELINE_USERNAME?.trim() || null;
   const oldPassword = env.OLD_BEELINE_PASSWORD || null;
   if ((oldUser === null) !== (oldPassword === null)) {
@@ -367,6 +400,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
         : null,
     ecdysis: ecdysisUser !== null && ecdysisPassword !== null ? { username: ecdysisUser, password: ecdysisPassword } : null,
     registrationEmailKey: parseEmailKey(env.REGISTRATION_EMAIL_KEY),
+    announcements,
     idealLogic: env.IDEAL_LOGIC_KEY?.trim() ? createIdealLogicClient({ key: env.IDEAL_LOGIC_KEY.trim() }) : null,
     ecdysisDir: env.BEELINE_ECDYSIS ?? "data/ecdysis",
     driveBackup,
