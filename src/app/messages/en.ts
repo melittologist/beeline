@@ -4562,6 +4562,7 @@ export const en = {
         observation_promotion: "an iNaturalist sync",
         inat_backfill: "an iNaturalist login lookup",
         inat_orcid_fetch: "an iNaturalist ORCID lookup",
+        ideal_logic_registrants: "their Ideal Logic registration",
         sign_in: "their sign-in",
         reconcile: "found at startup",
       },

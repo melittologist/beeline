@@ -72,6 +72,25 @@ A decision is made by `POST /registrations/:id/link`, `/none` or `/unlink`, whic
 
 A failed run is retried every 15 minutes until 5am, like every night job, which is about a dozen requests at worst.
 
+## Membership from the registration
+
+Everyone Ideal Logic returns is enrolled in Master Melittology (`MM`), which Paul confirmed and Peter decided on 2026-12-17. The atlas affiliation field is unreliable, so a step of the nightly job (`src/membership-from-registration.ts`, beeline-w8ab.11) sets a membership from two things in the registration: the **address atlas**, the program `atlas_region` gives for the home address's country and state or province (none where there is no address, the region is unknown or no atlas covers it), and the **answers**, the atlases the registrant ticked, less "No Atlas Affiliation", which means none.
+
+| Address atlas | Answers | Membership set |
+|---|---|---|
+| A | none | A |
+| A | include A | A |
+| A | some, not A | none: address and answer disagree, left for staff |
+| none | exactly one | that one |
+| none | several | none: ambiguous |
+| none | none | `MM` |
+
+**It only fills a gap.** A person who already has a `person_membership` row, or any `home_atlas` row in either overlay file (an empty one too, which is how staff clear it), is never changed: staff's answer wins. A person linked to several registrations whose decisions differ gets none.
+
+**It writes as staff do.** The overlay row first (field `home_atlas`, author "Beeline nightly (Ideal Logic)", reason "home address and atlas answer"), then `applyPersonOverlay`, then an entry in the person change log with the source `ideal_logic_registrants`. A decision the store refuses is taken back out of the overlay file. Only the program is stored; the address is read for its country and state and dropped, and the detail carries counts and program codes only: "memberships: 3 set (OBA 2, MM 1), 1 left for staff (address and answer disagree), 0 ambiguous".
+
+**The step.** It is a tolerant step of the `ideal-logic-registrants` job, run on the job's one fetch (no extra request) and **before** the announcements step, since a new membership makes a person qualify for the group that same night. `MEMBERSHIP_FROM_REGISTRATION` is `off` (the default; the detail says so), `dry-run` (counts, "would be set", writes nothing) or `on`. [The runbook](../runbooks/membership-from-registration.md) gives the order to switch it on in.
+
 ## The announcements group
 
 The weekly communique goes to one Google Group, announcements@melittologist.org (beeline-w8ab.9). It replaces OSU's Mailman list. Staff moved the Mailman list's subscribers into the group by hand, once. From then on a step of the nightly job (`src/announcements.ts`) adds each **new** registration that belongs, so nobody keeps a roster by hand.

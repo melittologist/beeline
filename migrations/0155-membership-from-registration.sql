@@ -1,0 +1,3 @@
+-- Migration for schema/010_people_atlases.sql (beeline-w8ab.11): the comment on person_membership.program_id now says the nightly Ideal Logic job may set it. No structural change.
+
+COMMENT ON COLUMN person_membership.program_id IS 'The program: an atlas, or MM. Set by staff, or by the nightly Ideal Logic job from the registration''s home address and atlas answer where staff have not answered (never over staff''s answer); never inferred from where their samples landed — a Washington volunteer collecting in Oregon is still WaBA. Taking part in a program that is neither (the BLM surveys) is beeline-85m.4''s to shape, and this column is where it would land.';
