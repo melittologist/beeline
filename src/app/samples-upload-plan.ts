@@ -117,6 +117,8 @@ const FORM_COLUMNS: Record<keyof TrapSampleForm, readonly string[]> = {
   state_province: ["stateProvince"],
   county: ["county"],
   locality: ["locality"],
+  // A file names no program: its new rows file under their state's, so the check never finds a problem with one.
+  program: [],
 };
 
 export interface SampleUnitDifference {

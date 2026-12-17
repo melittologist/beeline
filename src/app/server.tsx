@@ -248,9 +248,11 @@ import {
   checkTrapSample,
   collectorChoices,
   methodCodes,
+  programChoices,
   createTrapSample,
   deletable,
   deleteTrapSample,
+  lastEnteredProgram,
   loadTrapSample,
   mayEditTrapSample,
   mayEnterTrapSamples,
@@ -1663,6 +1665,7 @@ export function createApp({
       state_province: one("state_province"),
       county: one("county"),
       locality: one("locality"),
+      program: one("program"),
     };
   };
   // Entering a new sample asks whether this person may enter trap samples;
@@ -1695,6 +1698,7 @@ export function createApp({
         problems={problems}
         collectorNames={await collectorChoices(conn!)}
         methods={await methodCodes(conn!, { trapOnly: true })}
+        programs={await programChoices(conn!)}
         action={action}
         sampleId={sampleId}
         // A new sample's form shows staff the note from the start, worded for either season,
@@ -1723,6 +1727,8 @@ export function createApp({
       state_province: "OR",
       county: "",
       locality: "",
+      // Blank until this person has entered a sample, then the program of the last one (beeline-3vs.12).
+      program: await lastEnteredProgram(conn!, c.get("session").personId),
     };
     return c.html(await trapPage(c, c.get("m").trapSample.newTitle, blank, {}, "/trap-samples/new"));
   });
@@ -1780,7 +1786,7 @@ export function createApp({
     // place editor writes a trap sample's locality too, and without a turn
     // here one author's history entry could record the other's value.
     const updated = await onSample(id, async () => {
-      const outcome = await updateTrapSample(printWriter!, id, checked.sample, staffRelease(c));
+      const outcome = await updateTrapSample(printWriter!, id, checked.sample, staffRelease(c), c.get("session").personId);
       if (outcome !== "printed" && outcome !== "taken") await recordTrapChange(c, id);
       return outcome;
     });
