@@ -40,7 +40,6 @@
   position: relative; /* the photos' offsetParent, for islands/carousel.ts */
   display: flex; gap: var(--space-3);
   overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
-  scrollbar-color: var(--md-sys-color-outline) var(--md-sys-color-surface-variant);
 }
 .carousel-track > li { flex: none; scroll-snap-align: start; }
 /* min-content, so a caption wraps to its photo's width rather than widening it. */

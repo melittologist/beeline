@@ -1929,7 +1929,7 @@ export function SpecimenPage({
   /** The sample's findings: its own become chips, this specimen's a card. */
   findings: readonly RecordFinding[];
   labels: readonly SpecimenLabelRow[];
-  /** The current label drawn as it printed, or null where there is none to draw (an imported specimen). */
+  /** Every label the specimen got, newest first, each drawn as it printed; empty for an imported specimen, or where the location is withheld. */
   labelPictures: readonly LabelPicture[];
   /** A reprint waiting, and whether staff may ask for one (gh-218). */
   reprint: SpecimenReprint;
