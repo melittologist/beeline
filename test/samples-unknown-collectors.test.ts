@@ -184,8 +184,8 @@ describe("the collectors the preview cannot place", () => {
     const html = await pageOf(f, location);
     expect(html).toContain(`action="${location}/add-collectors"`);
     expect(html).toContain('name="add" value="zedzebra"');
-    expect(html).toContain('name="given:zedzebra" value="Zed"');
-    expect(html).toContain('name="family:zedzebra" value="Zebra"');
+    expect(html).toContain('name="given:zedzebra" type="text" value="Zed"');
+    expect(html).toContain('name="family:zedzebra" type="text" value="Zebra"');
     expect(html).toContain('name="existing:zedzebra"');
     expect(html).toContain(esc(en.uploads.page.collectorsAddButton));
   });
@@ -291,9 +291,9 @@ describe("adding the people", () => {
     expect(html).not.toContain(esc(p.collectorRefusedTaken("Zed Zebra", "Zed Zebra")));
     // The choices stay: ticked boxes and what was typed.
     expect(html).toMatch(/name="add" value="zedzebra" checked/);
-    expect(html).toContain('name="family:blankpart" value=""');
-    expect(html).toContain('name="given:twintwo" value="Tim"');
-    expect(html).toContain('name="existing:badid" value="999999"');
+    expect(html).toContain('name="family:blankpart" type="text" value=""');
+    expect(html).toContain('name="given:twintwo" type="text" value="Tim"');
+    expect(html).toContain('name="existing:badid" type="text" value="999999"');
     expect(await countPeople(f)).toBe(before + 0);
     expect(await links(f)).toEqual([]);
   });
@@ -394,6 +394,94 @@ describe("a person made but not linked (bug 1)", () => {
     await upsertOverlay(f.paths.personOverlayPath, [{ person_ref: "name:Zedediah Zebra", field: "create", value: "yes", author: "staffer", reason: "Added by hand" }]);
     expect((await addPeople(f, location, { add: [["jzebra", "Zedediah", "Zebra"]] })).status).toBe(409);
     expect(await links(f)).toEqual([]);
+  });
+});
+
+describe("a person made but not linked, added exactly as the file spells the name", () => {
+  it("is found by the reason and linked on the retry, though the name now resolves as known", async () => {
+    const f = await uploadFixture();
+    const { location, id } = await upload(f, [newRow(1, { recordedBy: "Ada Collector" })]);
+    const reason = en.uploads.page.collectorAddedReason(id, "samples.xlsx", "adacollector");
+    await f.conn.run(`INSERT INTO person (display_name, given_name, family_name) VALUES ('Ada Collector', 'Ada', 'Collector')`);
+    await upsertOverlay(f.paths.personOverlayPath, [
+      { person_ref: "name:Ada Collector", field: "create", value: "yes", author: "staffer", reason },
+      { person_ref: "name:Ada Collector", field: "given_name", value: "Ada", author: "staffer", reason },
+    ]);
+    const before = await countPeople(f);
+    expect((await addPeople(f, location, { add: [["adacollector", "Ada", "Collector"]] })).status).toBe(303);
+    expect(await countPeople(f)).toBe(before);
+    const ada = (await personNamed(f, "Ada Collector"))[0]![0];
+    expect(await links(f)).toEqual([["adacollector", ada, true]]);
+    const page = await pageOf(f, location);
+    expect(page).toContain(esc(en.uploads.page.collectorLinkedAdded));
+    expect(page).toContain('name="action" value="remove"');
+  });
+
+  it("does not link a person of that name whom no try of this decision made", async () => {
+    const f = await uploadFixture();
+    const { location } = await upload(f, [newRow(1, { recordedBy: "Ada Collector" })]);
+    await f.conn.run(`INSERT INTO person (display_name) VALUES ('Ada Collector')`);
+    await addPeople(f, location, { add: [["adacollector", "Ada", "Collector"]] });
+    expect(await links(f)).toEqual([]);
+  });
+});
+
+describe("a link outranks an exact display name (bug 1)", () => {
+  it("keeps the linked person when somebody is later added with exactly the file's spelling, so the page and the rows agree", async () => {
+    const f = await uploadFixture();
+    const { location, id } = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
+    expect((await addPeople(f, location, { add: [["jzebra", "Zedediah", "Zebra"]] })).status).toBe(303);
+    const zed = (await personNamed(f, "Zedediah Zebra"))[0]![0] as number;
+    await f.conn.run(`INSERT INTO person (display_name) VALUES ('J Zebra')`);
+    const p = await plan(f, [newRow(1, { recordedBy: "J Zebra" })], { uploadId: id });
+    expect(newRows(p)[0]!.create!.form.collectors).toEqual([String(zed)]);
+    const other = (await personNamed(f, "J Zebra"))[0]![0] as number;
+    expect(newRows(await plan(f, [newRow(1, { recordedBy: "J Zebra" })]))[0]!.create!.form.collectors).toEqual([String(other)]);
+  });
+
+  it("reads the link before an exact name in findName, and as before where there is no link", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`INSERT INTO person (display_name) VALUES ('J Zebra')`);
+    const people = await readPeople(f.conn);
+    const linked = people.find((x) => x.person_id === f.volunteer)!;
+    expect(await findName(f.conn, "J Zebra", people, true, (key) => (key === "jzebra" ? linked : undefined))).toMatchObject({ person: { person_id: f.volunteer }, viaLink: true });
+    expect(await findName(f.conn, "J Zebra", people, true)).toMatchObject({ person: { display_name: "J Zebra" } });
+    expect(await findName(f.conn, String(f.volunteer), people, true, () => people.find((x) => x.display_name === "J Zebra"))).toMatchObject({ person: { person_id: f.volunteer } });
+  });
+});
+
+describe("the add action plans outside the queue (bug 2)", () => {
+  it("refuses as changed when a link was written between the plan and the turn, and writes nothing", async () => {
+    let written = false;
+    let at: (() => Promise<void>) | null = null;
+    const f = await uploadFixture("staffer", { applyPause: async () => (await at?.(), void 0) });
+    const { location, id } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" }), newRow(2, { recordedBy: "Yara Yak" })]);
+    at = async () => {
+      if (written) return;
+      written = true;
+      await f.conn.run(`INSERT INTO upload_collector VALUES (${id}, 'yarayak', 1, 'Yara Yak', ${f.volunteer}, false, ${f.staffer}, current_timestamp)`);
+    };
+    const before = await countPeople(f);
+    const res = await addPeople(f, location, { add: [["zedzebra", "Zed", "Zebra"]] });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain(esc(en.uploads.page.samplesChangedSince));
+    expect(await countPeople(f)).toBe(before);
+    expect(await links(f)).toEqual([["yarayak", f.volunteer, false]]);
+  });
+
+  it("refuses as changed when a person was added meanwhile", async () => {
+    let written = false;
+    const f = await uploadFixture("staffer", {
+      applyPause: async () => {
+        if (written) return;
+        written = true;
+        await f.conn.run(`INSERT INTO person (display_name) VALUES ('Somebody Else')`);
+      },
+    });
+    const { location } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" })]);
+    const res = await addPeople(f, location, { add: [["zedzebra", "Zed", "Zebra"]] });
+    expect(res.status).toBe(409);
+    expect(await personNamed(f, "Zed Zebra")).toEqual([]);
   });
 });
 
@@ -523,13 +611,13 @@ describe("the file's spelling, suggestions and what the page shows", () => {
     await changeLink(f, first.location, "jzebra", "change", String(f.volunteer));
     const second = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
     const html = await pageOf(f, second.location);
-    expect(html).toContain(`name="existing:jzebra" value="${f.volunteer}"`);
+    expect(html).toContain(`name="existing:jzebra" type="text" value="${f.volunteer}"`);
     expect(html).toContain(esc(en.uploads.page.collectorSuggested("Vera Volunteer", first.id, "samples.xlsx")));
     // Only a suggestion: nothing is linked until it is submitted.
     expect(await readLinks(f.conn, second.id)).toEqual(new Map());
     // A link taken back is not suggested.
     await changeLink(f, first.location, "jzebra", "remove");
-    expect(await pageOf(f, second.location)).not.toContain(`name="existing:jzebra" value="${f.volunteer}"`);
+    expect(await pageOf(f, second.location)).not.toContain(`name="existing:jzebra" type="text" value="${f.volunteer}"`);
   });
 
   it("lists a name added exactly as the file wrote it, which now resolves as known", async () => {

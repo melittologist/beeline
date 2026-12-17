@@ -426,7 +426,7 @@ export interface AppDeps {
    * workstation without the key. Absent ⇒ the file is kept on disk only.
    */
   uploadArchive?: UploadArchive | null;
-  /** For tests only: awaited when saving an upload, after what saving depends on is read and before the plan is worked out, so a test can act in between. */
+  /** For tests only: awaited when saving an upload, after what saving depends on is read and before the plan is worked out, and when adding a samples file's collectors, after the plan and before the turn, so a test can act in between. */
   uploadApplyPause?: (uploadId: number) => Promise<void>;
   /** For tests only: the day a samples upload is planned on, so a test does not depend on the date it runs on. Absent ⇒ today in Oregon. */
   uploadToday?: () => string;
@@ -3594,13 +3594,27 @@ export function createApp({
     if (kept.upload.layout.kind !== "samples") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
     const p = m.uploads.page;
     const field = (name: string) => String(body.get(name) ?? "").trim();
+    // The file is planned outside the queue every decision about a person takes, as Apply does it: planning a large file
+    // is slow and sign-ins wait on that queue. What is read before planning is a marker: the count of this upload's
+    // collector links (rows are only ever added) and the count and highest id of the people (people are only ever added),
+    // so a link written or a person added elsewhere meanwhile is seen in the turn, which then refuses as changed. What
+    // must see the people as they are now (the checks that a name is taken) is read inside the turn.
+    const marker = async () => {
+      const links = await db.selectFrom("upload_collector").select((eb) => eb.fn.countAll<number>().as("n")).where("upload_id", "=", row.entity_id).executeTakeFirstOrThrow();
+      const people = await db.selectFrom("person").select((eb) => [eb.fn.countAll<number>().as("n"), eb.fn.max("entity_id").as("top")]).executeTakeFirstOrThrow();
+      return `${Number(links.n)}/${Number(people.n)}/${Number(people.top ?? 0)}`;
+    };
+    const before = await marker();
+    const outcome = await uploadOutcome(c, row, kept);
+    if (outcome.kind !== "samples" || outcome.plan === null) return errorResponse(c, "notFound", { message: p.notFound });
+    const plan = outcome.plan;
+    await uploadApplyPause?.(row.entity_id);
     const turn = await oneDecisionAtATime(async () => {
       // Read again inside the turn: Apply may have claimed the file while this waited, and nothing is written after.
       if (await isApplied(row.entity_id)) return { applied: true as const };
-      const outcome = await uploadOutcome(c, row, kept);
-      if (outcome.kind !== "samples" || outcome.plan === null) return { missing: true as const };
+      if ((await marker()) !== before) return { changed: true as const };
       // A name the file has and a link by id can place; one the page cannot place is not offered, and a request for it is not read.
-      const offered = new Map(outcome.plan.unknownCollectors.filter((g) => g.linkable).map((g) => [g.key, g]));
+      const offered = new Map(plan.unknownCollectors.filter((g) => g.linkable).map((g) => [g.key, g]));
       const ticked = new Set(body.getAll("add").map(String));
       const form = new Map<string, { add: boolean; given: string; family: string; existing: string }>();
       const choices: CollectorChoice[] = [];
@@ -3632,6 +3646,16 @@ export function createApp({
         const found = await findUnlinked(conn, people, await overlayNow(), row.entity_id, choice.key, reasonFor(choice.key));
         if (found !== null) earlier.set(choice.key, found);
       }
+      // A person this upload made exactly as the file spells the name, whose link then failed, makes the name known, so
+      // the name is no longer offered: the same lookup finds them, for a name the request ticked that is not offered and
+      // that this upload has not linked. The link keeps their display name, which is the file's spelling.
+      const linkedNow = await readLinks(conn, row.entity_id);
+      const recovered = new Map<string, { name: string; personId: number }>();
+      for (const key of ticked) {
+        if (offered.has(key) || linkedNow.has(key)) continue;
+        const found = await findUnlinked(conn, people, await overlayNow(), row.entity_id, key, reasonFor(key));
+        if (found !== null) recovered.set(key, { name: people.find((x) => x.person_id === found)!.display_name, personId: found });
+      }
       refusals.push(...(await checkChoices(conn, people, choices, await overlayNow(), new Set(earlier.keys()))));
       const say = (r: CollectorRefusal): string => {
         const name = offered.get(r.key)!.name;
@@ -3652,7 +3676,9 @@ export function createApp({
       };
       if (refusals.length > 0) return { shown: { form, refusals: { lead: p.collectorsRefused, lines: refusals.map(say) } } };
       const link = (key: string, personId: number, created: boolean) => writeLink(db, { uploadId: row.entity_id, key, name: offered.get(key)!.name, personId, created, by });
+      const link2 = (key: string, name: string, personId: number) => writeLink(db, { uploadId: row.entity_id, key, name, personId, created: true, by });
       for (const choice of choices.filter((x) => x.existing !== undefined)) await link(choice.key, choice.existing!, false);
+      for (const [key, r] of recovered) await link2(key, r.name, r.personId);
       const notes: string[] = [];
       for (const choice of choices.filter((x) => x.add !== undefined && x.existing === undefined)) {
         const name = offered.get(choice.key)!.name;
@@ -3676,8 +3702,8 @@ export function createApp({
       return { done: true as const };
     });
     if ("applied" in turn || "done" in turn) return c.redirect(uploadHref(row.entity_id), 303);
-    if ("missing" in turn) return errorResponse(c, "notFound", { message: p.notFound });
-    // Planned again for the page, outside the queue: the turn only needed it for the checks.
+    // Planned again for the page, outside the queue.
+    if ("changed" in turn) return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, "changed")).text(), 409);
     return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, turn.shown)).text(), 409);
   });
 

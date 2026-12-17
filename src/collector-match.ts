@@ -25,8 +25,8 @@ import type { DuckDBConnection } from "@duckdb/node-api";
  * promotion recorded for a person. The trap form and staff's collector
  * correction use only these three rules. The samples file reads two more where
  * these find nobody, in src/app/samples-upload-collectors.ts: the person
- * staff linked the name to from that upload's preview (read after an id, an
- * `inat:` entry and an exact display name, and before the folded match, so a
+ * staff linked the name to from that upload's preview (read after an id and an
+ * `inat:` entry, and before any display-name match, so a
  * person added or renamed later cannot take the name from the person staff
  * chose), then the spellings legacy promotion recorded, folded as below. It is also wider than promotion's own key
  * (`legacy_name_key`, ingest/promote-legacy.sql), which keeps only a to z and
@@ -73,7 +73,8 @@ export async function findName(
   staff: boolean,
   /**
    * The person a folded name was linked to, for a caller that has links (the samples file's preview). Read after an
-   * id, an `inat:` entry and one exact display-name match, before the folded match; a link also settles a name that
+   * id and an `inat:` entry, before any display-name match, so the link and the rows name the same person even where someone is
+   * later added or renamed to exactly the linked name; a link also settles a name that
    * two people answer to. Absent: the three rules above, as every other caller reads them.
    */
   linked?: (key: string) => MatchedCollector | undefined,
@@ -102,11 +103,11 @@ export async function findName(
     const person = found[0] === undefined ? undefined : people.find((p) => p.person_id === Number(found[0]!.person_id));
     return person === undefined ? refused(`Beeline knows nobody by the iNaturalist ${byId ? "user id" : "login"} ${handle}`) : { person };
   }
-  const exact = people.filter((p) => p.display_name === entry);
-  if (exact.length === 1) return { person: exact[0]! };
   const key = foldName(entry);
   const viaLink = key === "" ? undefined : linked?.(key);
   if (viaLink !== undefined) return { person: viaLink, viaLink: true };
+  const exact = people.filter((p) => p.display_name === entry);
+  if (exact.length === 1) return { person: exact[0]! };
   if (exact.length > 1) return refused(`${exact.length} people are called ${entry}; ${tellApart}`);
   if (key === "") return refused(`${JSON.stringify(entry)} is not a name`);
   const folded = people.filter((p) => foldName(p.display_name) === key);

@@ -1194,3 +1194,4 @@ code.secret { user-select: all; overflow-wrap: anywhere; }
 /* Samples file, collectors Beeline doesn't know: a name's given and family boxes
    show once it is ticked to be added, so the table stays short until then. */
 td:has(> label > input[name="add"]:not(:checked)) > .collector-names { display: none; }
+.collector-names { display: flex; flex-wrap: wrap; gap: 0 var(--space-3, 1rem); }

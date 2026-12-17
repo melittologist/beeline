@@ -3230,12 +3230,9 @@ export const en = {
       collectorAdd: (name: string) => `Add ${name}`,
       collectorGivenLabel: "Given name",
       collectorFamilyLabel: "Family name",
-      collectorGiven: (name: string) => `Given name of ${name}`,
-      collectorFamily: (name: string) => `Family name of ${name}`,
       collectorExistingLabel: "or the id of the person it means",
       /** The id box of a name that cannot be added, only placed by an id. */
       collectorExistingOnlyLabel: "The id of the person it means",
-      collectorExisting: (name: string) => `Id of the person ${name} means`,
       collectorSuggested: (person: string, upload: number, file: string) => `Filled in because upload ${upload} (${file}) linked this name to ${person}. Check it: it is only used when you submit.`,
       collectorCannotPlace: "This can only be corrected in the file.",
       collectorsAddButton: "Add these people and links",

@@ -270,24 +270,20 @@ function CollectorsUnknown({ m, upload, collectors, samples }: { m: Messages; up
                       <input type="checkbox" name="add" value={c.key} checked={kept?.add ?? false} aria-label={p.collectorAdd(c.name)} /> {p.collectorAdd(c.name)}
                     </label>
                     <div class="collector-names">
-                      <label>
-                        {p.collectorGivenLabel}
-                        <input type="text" name={`given:${c.key}`} value={kept?.given ?? c.given} aria-label={p.collectorGiven(c.name)} />
-                      </label>
-                      <label>
-                        {p.collectorFamilyLabel}
-                        <input type="text" name={`family:${c.key}`} value={kept?.family ?? c.family} aria-label={p.collectorFamily(c.name)} />
-                      </label>
+                      <TextField id={`collector-given-${c.key}`} name={`given:${c.key}`} label={p.collectorGivenLabel} value={kept?.given ?? c.given} />
+                      <TextField id={`collector-family-${c.key}`} name={`family:${c.key}`} label={p.collectorFamilyLabel} value={kept?.family ?? c.family} />
                     </div>
                   </>
                 ) : (
                   <div>{c.problem}</div>
                 )}
-                <label>
-                  {c.addable ? p.collectorExistingLabel : p.collectorExistingOnlyLabel}
-                  <input type="text" name={`existing:${c.key}`} value={kept?.existing ?? (suggested ? String(c.suggestion!.person_id) : "")} inputmode="numeric" size={6} aria-label={p.collectorExisting(c.name)} />
-                </label>
-                {suggested && <div>{p.collectorSuggested(c.suggestion!.display_name, c.suggestion!.upload_id, c.suggestion!.file_name)}</div>}
+                <TextField
+                  id={`collector-existing-${c.key}`}
+                  name={`existing:${c.key}`}
+                  label={c.addable ? p.collectorExistingLabel : p.collectorExistingOnlyLabel}
+                  value={kept?.existing ?? (suggested ? String(c.suggestion!.person_id) : "")}
+                  hint={suggested ? p.collectorSuggested(c.suggestion!.display_name, c.suggestion!.upload_id, c.suggestion!.file_name) : undefined}
+                />
               </>
             );
           },
@@ -507,13 +503,11 @@ export function UploadPreview({
                 {samples?.canAddPeople === true && (
                   <form method="post" action={`${uploadHref(upload.entity_id)}/collector-link`}>
                     <input type="hidden" name="key" value={l.key} />
-                    <label>
-                      {p.collectorChangeLabel(l.name)} <input type="text" name="existing" value={String(l.person_id)} inputmode="numeric" size={6} />
-                    </label>
-                    <Button name="action" value="change">
+                    <TextField id={`collector-change-${l.key}`} name="existing" label={p.collectorChangeLabel(l.name)} value={String(l.person_id)} />
+                    <Button variant="outlined" name="action" value="change">
                       {p.collectorChange}
                     </Button>
-                    <Button name="action" value="remove">
+                    <Button variant="outlined" name="action" value="remove">
                       {p.collectorRemove}
                     </Button>
                   </form>
