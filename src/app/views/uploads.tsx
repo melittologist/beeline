@@ -4,7 +4,7 @@ import type { PersonChoice } from "../samples-upload-collectors.js";
 import type { UnknownCollector } from "../samples-upload-plan.js";
 import type { SamplesSummary, StaffSummary, VolunteerSummary } from "../upload-notes.js";
 import type { SeasonSplit, UnrecognisedColumn } from "../upload-plan.js";
-import { Button, Callout, Card, DataTable, EmptyState, Field, LinkButton, Meta, PageHeader, TextField } from "./components/index.js";
+import { Button, Callout, Card, DataTable, EmptyState, Field, LinkButton, Meta, PageHeader, Quiet, TextField } from "./components/index.js";
 import { Combobox } from "./components/combobox.js";
 
 /**
@@ -283,9 +283,9 @@ function WhoChoices({
       {radio(
         "other",
         p.collectorChoiceOther,
-        p.collectorChoiceOtherHint,
+        undefined,
         <div class="collector-other">
-          <Combobox id={`collector-other-${fieldKey}`} name={`other:${fieldKey}`} label={p.collectorOtherLabel} value={state.other} src="/suggestions/collectors.json" free />
+          <Combobox id={`collector-other-${fieldKey}`} name={`other:${fieldKey}`} label={p.collectorOtherLabel} hint={p.collectorChoiceOtherHint} value={state.other} src="/suggestions/collectors.json" free />
         </div>,
       )}
       {newPerson !== null &&
@@ -298,7 +298,7 @@ function WhoChoices({
             <TextField id={`collector-family-${fieldKey}`} name={`family:${fieldKey}`} label={p.collectorFamilyLabel} value={newPerson.family} />
           </div>,
         )}
-      {leave && radio("leave", p.collectorChoiceLeave, p.collectorChoiceLeaveNote)}
+      {leave && radio("leave", p.collectorChoiceLeave)}
     </fieldset>
   );
 }
@@ -552,28 +552,31 @@ export function UploadPreview({
                 {l.spellings.length > 0 ? p.collectorLinkedFile(m.format.list(l.spellings)) : p.collectorLinkedName(l.name)}
                 <a href={`/people/${l.person_id}`}>{l.display_name}</a>
                 {l.created ? p.collectorLinkedAdded : p.collectorLinkedExisting}
-                {l.note !== "" && <Meta> {l.note}</Meta>}
+                {l.note !== "" && <Quiet block>{l.note}</Quiet>}
                 {samples?.canAddPeople === true && (
                   <form method="post" action={`${uploadHref(upload.entity_id)}/collector-link`}>
                     <input type="hidden" name="key" value={l.key} />
-                    <details class="collector-change" open={samples.collectorForm.has(l.key)}>
-                      <summary>{p.collectorChangeSummary(l.name)}</summary>
-                      <WhoChoices
-                        m={m}
-                        fieldKey={l.key}
-                        candidates={[...(samples.collectorMore.get(l.key) ?? []).filter((x) => x.person_id !== l.person_id && !l.candidates.some((y) => y.person_id === x.person_id)), ...l.candidates]}
-                        state={samples.collectorForm.get(l.key) ?? { choice: "", other: "", given: "", family: "" }}
-                        fallback=""
-                        newPerson={null}
-                        leave={false}
-                      />
-                      <Button variant="outlined" name="action" value="change">
-                        {p.collectorChange}
+                    <input type="hidden" name="seq" value={String(l.seq)} />
+                    <div class="collector-link-actions">
+                      <details class="collector-change" open={samples.collectorForm.has(l.key)}>
+                        <summary>{p.collectorChangeSummary(l.name)}</summary>
+                        <WhoChoices
+                          m={m}
+                          fieldKey={l.key}
+                          candidates={[...(samples.collectorMore.get(l.key) ?? []).filter((x) => x.person_id !== l.person_id && !l.candidates.some((y) => y.person_id === x.person_id)), ...l.candidates]}
+                          state={samples.collectorForm.get(l.key) ?? { choice: "", other: "", given: "", family: "" }}
+                          fallback=""
+                          newPerson={null}
+                          leave={false}
+                        />
+                        <Button variant="outlined" name="action" value="change">
+                          {p.collectorChange}
+                        </Button>
+                      </details>
+                      <Button variant="outlined" name="action" value="remove">
+                        {p.collectorRemove}
                       </Button>
-                    </details>
-                    <Button variant="outlined" name="action" value="remove">
-                      {p.collectorRemove}
-                    </Button>
+                    </div>
                   </form>
                 )}
               </li>

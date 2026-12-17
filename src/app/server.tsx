@@ -98,7 +98,7 @@ import { specimenWorkbook } from "./specimen-workbook.js";
 import { samplesFileRow, samplesWorkbook } from "./sample-workbook.js";
 import { SAMPLES_UNITS, planSamples, type SamplesUnit } from "./samples-upload-plan.js";
 import { readPeople } from "../collector-match.js";
-import { checkChoices, describePeople, displayNameOf, findUnlinked, newPersonRows, readLinkedCollectors, readLinks, resolveOther, writeLink, type CollectorChoice, type CollectorRefusal, type PersonChoice } from "./samples-upload-collectors.js";
+import { changedNames, checkChoices, describePeople, displayNameOf, newPersonRows, readLinkedCollectors, readLinks, resolveOther, writeLink, type ChosenName, type CollectorChoice, type CollectorRefusal, type PersonChoice } from "./samples-upload-collectors.js";
 import { APPLY_JOB, claimUpload, clearStopped, digestOf, readOutcomes, rowsToApply, settleUndone, unitsToApply } from "./samples-upload-apply.js";
 import {
   MAX_FILE_BYTES,
@@ -426,7 +426,7 @@ export interface AppDeps {
    * workstation without the key. Absent ⇒ the file is kept on disk only.
    */
   uploadArchive?: UploadArchive | null;
-  /** For tests only: awaited when saving an upload, after what saving depends on is read and before the plan is worked out, and when adding a samples file's collectors, after the plan and before the turn, so a test can act in between. */
+  /** For tests only: awaited when saving an upload, after what saving depends on is read and before the plan is worked out, and when adding a samples file's collectors or applying one, after the plan and before the turn, so a test can act in between. */
   uploadApplyPause?: (uploadId: number) => Promise<void>;
   /** For tests only: the day a samples upload is planned on, so a test does not depend on the date it runs on. Absent ⇒ today in Oregon. */
   uploadToday?: () => string;
@@ -3573,10 +3573,11 @@ export function createApp({
    * written; the people are then added through `commitDecisions` as /people/new adds one, less the iNaturalist
    * account, and each is linked to its name in the same turn. In its turn behind every other decision about a person,
    * and behind Apply, which claims the file in a turn too: whether the file is applied is read inside the turn, so a
-   * link is never written after the file was claimed. The reason on a new person's overlay rows names the upload and
-   * the folded name, so that a try that made the person and failed to link them is finished by the next one (it finds
-   * the person by that reason, never by display name) and a retry is not refused as "taken". Refusals are drawn after
-   * the turn, outside the queue.
+   * link is never written after the file was claimed. Each name chosen is judged again inside the turn against the store as
+   * it is then (`changedNames`): one that now reaches a person or has a link is not written, and nothing is. The reason
+   * on a new person's overlay rows names the upload, which is that person's history. A person made whose link then
+   * failed is not looked for: they share the name's family name, so they are among the choices the next page offers.
+   * Refusals are drawn after the turn, outside the queue.
    */
   app.post("/uploads/:id{[0-9]+}/add-collectors", async (c) => {
     const refused = uploadsGate(c);
@@ -3616,17 +3617,17 @@ export function createApp({
       if ((await marker()) !== before) return { changed: true as const };
       // A name the file has and a link by id can place; one the page cannot place is not offered, and a request for it is not read.
       const offered = new Map(plan.unknownCollectors.filter((g) => g.linkable).map((g) => [g.key, g]));
-      // The names whose request chose to add a new person, offered or not: one a stale page still asks for is read below.
-      const ticked = new Set([...body.entries()].flatMap(([name, value]) => (name.startsWith("choice:") && value === "add" ? [name.slice("choice:".length)] : [])));
       const form = new Map<string, CollectorFormState>();
       const choices: CollectorChoice[] = [];
       const refusals: CollectorRefusal[] = [];
       const more = new Map<string, number[]>();
       const people = await readPeople(conn);
+      const asking: ChosenName[] = [];
       for (const [key, group] of offered) {
         const choice = field(`choice:${key}`);
         const asked: CollectorFormState = { choice: choice === "" ? "leave" : choice, other: field(`other:${key}`), given: field(`given:${key}`), family: field(`family:${key}`) };
         form.set(key, asked);
+        if (asked.choice !== "leave") asking.push({ key, spellings: group.spellings, add: asked.choice === "add" });
         if (asked.choice === "add") {
           if (group.addable) choices.push({ key, add: { given: asked.given, family: asked.family } });
         } else if (asked.choice === "other") {
@@ -3644,28 +3645,14 @@ export function createApp({
           else choices.push({ key, existing: Number(id) });
         }
       }
+      // What the marker cannot see, such as a person renamed meanwhile: each name chosen is read as it is now, so that
+      // nothing is written for a name that has since come to reach somebody or was linked.
+      if ((await changedNames(conn, people, row.entity_id, asking)).length > 0) return { changed: true as const };
       const author = c.get("session").login;
       const by = c.get("session").personId;
-      const reasonFor = (key: string) => p.collectorAddedReason(row.entity_id, row.file_name, key);
+      const reasonFor = p.collectorAddedReason(row.entity_id, row.file_name);
       const overlayNow = async () => mergeOverlays(await readOverlay(CURATED_OVERLAY), await readOverlay(overlayPath));
-      // A person an earlier try made and did not link: linked now, and their name is not checked as one that is taken.
-      const earlier = new Map<string, number>();
-      for (const choice of choices) {
-        if (choice.add === undefined || choice.existing !== undefined) continue;
-        const found = await findUnlinked(conn, people, await overlayNow(), row.entity_id, choice.key, reasonFor(choice.key));
-        if (found !== null) earlier.set(choice.key, found);
-      }
-      // A person this upload made exactly as the file spells the name, whose link then failed, makes the name known, so
-      // the name is no longer offered: the same lookup finds them, for a name the request ticked that is not offered and
-      // that this upload has not linked. The link keeps their display name, which is the file's spelling.
-      const linkedNow = await readLinks(conn, row.entity_id);
-      const recovered = new Map<string, { name: string; personId: number }>();
-      for (const key of ticked) {
-        if (offered.has(key) || linkedNow.has(key)) continue;
-        const found = await findUnlinked(conn, people, await overlayNow(), row.entity_id, key, reasonFor(key));
-        if (found !== null) recovered.set(key, { name: people.find((x) => x.person_id === found)!.display_name, personId: found });
-      }
-      refusals.push(...(await checkChoices(conn, people, choices, await overlayNow(), new Set(earlier.keys()))));
+      refusals.push(...(await checkChoices(conn, people, choices, await overlayNow())));
       const say = (r: CollectorRefusal): string => {
         const name = offered.get(r.key)!.name;
         switch (r.reason) {
@@ -3689,26 +3676,17 @@ export function createApp({
       };
       if (refusals.length > 0) return { shown: { form, refusals: { lead: p.collectorsRefused, lines: refusals.map(say) }, more: new Map(await Promise.all([...more].map(async ([k, ids]) => [k, await describePeople(conn, ids)] as const))) } };
       const link = (key: string, personId: number, created: boolean) => writeLink(db, { uploadId: row.entity_id, key, name: offered.get(key)!.name, personId, created, by });
-      const link2 = (key: string, name: string, personId: number) => writeLink(db, { uploadId: row.entity_id, key, name, personId, created: true, by });
       for (const choice of choices.filter((x) => x.existing !== undefined)) await link(choice.key, choice.existing!, false);
-      for (const [key, r] of recovered) await link2(key, r.name, r.personId);
       const notes: string[] = [];
       for (const choice of choices.filter((x) => x.add !== undefined && x.existing === undefined)) {
         const name = offered.get(choice.key)!.name;
-        const reused = earlier.get(choice.key);
-        if (reused !== undefined) {
-          await link(choice.key, reused, true);
-          continue;
-        }
         const display = displayNameOf(choice.add!);
-        const reason = reasonFor(choice.key);
-        const rows = newPersonRows(choice.add!, author, reason);
+        const rows = newPersonRows(choice.add!, author, reasonFor);
         const found = async () => (await db.selectFrom("person").select("entity_id").where("display_name", "=", display).executeTakeFirst())?.entity_id ?? null;
-        const made = await commitDecisions({ rows, ref: rows[0]!.person_ref, author, reason, personId: null, boundBefore: null, findAfter: found });
-        // The person may exist though a row was refused: found by this decision's own reason, not by their name.
-        const personId = made.problem === null ? made.personId : await findUnlinked(conn, await readPeople(conn), await overlayNow(), row.entity_id, choice.key, reason);
-        if (personId === null) return { shown: { form, refusals: { lead: null, lines: [...notes, p.collectorNotMade(name, made.problem ?? "the person was not made")] } } };
-        await link(choice.key, personId, true);
+        const made = await commitDecisions({ rows, ref: rows[0]!.person_ref, author, reason: reasonFor, personId: null, boundBefore: null, findAfter: found });
+        // The name was checked as nobody's inside this turn, so whoever has it now is the person just made, even where a row was reported against.
+        if (made.personId === null) return { shown: { form, refusals: { lead: null, lines: [...notes, p.collectorNotMade(name, made.problem ?? "the person was not made")] } } };
+        await link(choice.key, made.personId, true);
         if (made.problem !== null) notes.push(p.collectorMadeWithProblem(name, made.problem));
       }
       if (notes.length > 0) return { shown: { form: new Map(), refusals: { lead: null, lines: notes } } };
@@ -3746,11 +3724,15 @@ export function createApp({
     const remove = body.get("action") === "remove";
     const choice = String(body.get(`choice:${key}`) ?? "").trim();
     const typed = String(body.get(`other:${key}`) ?? "").trim();
+    // The number of the link row the form displayed.
+    const shownSeq = Number(body.get("seq") ?? "");
     const turn = await oneDecisionAtATime(async () => {
       if (await isApplied(row.entity_id)) return { applied: true as const };
       const current = (await readLinks(conn, row.entity_id)).get(key);
       // Only a link that counts now can be changed; a stale form is as if nothing was asked.
       if (current === undefined) return { done: true as const };
+      // The link was changed or removed from another page since this one was drawn: nothing is written, and the page shows the link as it is.
+      if (current.seq !== shownSeq) return { lines: [p.collectorLinkChangedSince(current.name)], state: null, more: [] as number[] };
       if (!remove) {
         const people = await readPeople(conn);
         let person: number;
@@ -3758,7 +3740,7 @@ export function createApp({
           const found = await resolveOther(conn, people, typed);
           if ("personId" in found) person = found.personId;
           else {
-            const reason = found.reason === "empty" ? p.collectorRefusedOtherEmpty(current.name) : found.reason === "nobody" ? p.collectorRefusedOtherNobody(current.name, typed) : p.collectorRefusedOtherMany(current.name, typed);
+            const reason = found.reason === "empty" ? p.collectorRefusedOtherEmpty(current.name) : found.reason === "nobody" ? p.collectorChangeNobody(current.name, typed) : p.collectorRefusedOtherMany(current.name, typed);
             return { lines: [reason], state: { choice, other: typed, given: "", family: "" }, more: found.reason === "many" ? found.more : [] };
           }
         } else {
@@ -3777,7 +3759,9 @@ export function createApp({
     });
     if ("applied" in turn || "done" in turn) return c.redirect(uploadHref(row.entity_id), 303);
     const more = new Map([[key, await describePeople(conn, turn.more)]]);
-    return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, { form: new Map([[key, turn.state]]), refusals: { lead: p.collectorLinkRefused, lines: turn.lines }, more })).text(), 409);
+    // A link that changed meanwhile is shown as it is now, with its Change form closed; a refusal keeps what was asked.
+    const shown = { form: new Map(turn.state === null ? [] : [[key, turn.state]]), refusals: { lead: turn.state === null ? null : p.collectorLinkRefused, lines: turn.lines }, more };
+    return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, shown)).text(), 409);
   });
 
   // Applying a staff member's samples file (beeline-kgyd.4.10): its new rows become trap samples. The plan is worked
@@ -3838,6 +3822,7 @@ export function createApp({
       const confirmed = new Set(String(body.get("confirm_elsewhere") ?? "").split(";"));
       if ((outcome.plan.otherPrograms ?? []).some((o) => !confirmed.has(o.code))) return { notice: "confirm_elsewhere" as const };
       const plan = outcome.plan;
+      await uploadApplyPause?.(row.entity_id);
       return oneDecisionAtATime(async () => {
         if ((await linkCount()) !== linksBefore) return { notice: "changed" as const };
         return { claimed: await claimUpload(db, { uploadId: row.entity_id, appliedBy: c.get("session").personId, plan, now: new Date(), messages: m }) };

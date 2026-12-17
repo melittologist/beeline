@@ -39,26 +39,42 @@ export interface PersonChoice {
 }
 
 /**
- * The people with these ids as the preview offers them, in the order given, each with a note made of what tells
- * look-alikes apart where the app already shows it: the iNaturalist login and the program the person belongs to.
- * An id that is nobody is left out.
+ * The people with these ids as the preview offers them, in the order given, each with a note that tells look-alikes
+ * apart by what they have collected: how many samples, in which years, for which programs, and the iNaturalist login
+ * where there is one. A sample counts for every collector listed on it (`sample_collector`), as the roster counts them.
+ * Everything is read in four queries however many people there are. An id that is nobody is left out.
  */
 export async function describePeople(conn: DuckDBConnection, ids: readonly number[]): Promise<PersonChoice[]> {
   const wanted = [...new Set(ids)].filter((id) => Number.isSafeInteger(id));
   if (wanted.length === 0) return [];
-  const reader = await conn.runAndReadAll(
-    `SELECT p.entity_id, p.display_name, a.login, g.code
-       FROM person p
-       LEFT JOIN inat_account a ON a.person_id = p.entity_id
-       LEFT JOIN person_membership m ON m.person_id = p.entity_id
-       LEFT JOIN program g ON g.entity_id = m.program_id
-      WHERE p.entity_id IN (${wanted.join(", ")})`,
+  const list = wanted.join(", ");
+  const all = async <T,>(sql: string): Promise<T[]> => (await conn.runAndReadAll(sql)).getRowObjectsJS() as unknown as T[];
+  const people = await all<{ entity_id: number | bigint; display_name: string }>(`SELECT entity_id, display_name FROM person WHERE entity_id IN (${list})`);
+  const logins = new Map(
+    (await all<{ person_id: number | bigint; login: string }>(`SELECT person_id, login FROM inat_account WHERE person_id IN (${list})`)).map((r) => [Number(r.person_id), r.login]),
+  );
+  const programs = new Map<number, string[]>();
+  for (const r of await all<{ person_id: number | bigint; code: string }>(
+    `SELECT m.person_id, g.code FROM person_membership m JOIN program g ON g.entity_id = m.program_id WHERE m.person_id IN (${list}) ORDER BY g.code`,
+  )) {
+    const own = programs.get(Number(r.person_id)) ?? programs.set(Number(r.person_id), []).get(Number(r.person_id))!;
+    if (!own.includes(r.code)) own.push(r.code);
+  }
+  const collected = new Map(
+    (
+      await all<{ person_id: number | bigint; samples: number | bigint; first: number | bigint | null; last: number | bigint | null }>(
+        `SELECT c.person_id, count(*) AS samples, min(year(s.date_start)) AS first, max(year(s.date_start)) AS last
+           FROM sample_collector c JOIN sample s ON s.entity_id = c.sample_id
+          WHERE c.person_id IN (${list}) GROUP BY c.person_id`,
+      )
+    ).map((r) => [Number(r.person_id), { samples: Number(r.samples), first: r.first === null ? null : Number(r.first), last: r.last === null ? null : Number(r.last) }]),
   );
   const found = new Map(
-    (reader.getRowObjectsJS() as Array<{ entity_id: number | bigint; display_name: string; login: string | null; code: string | null }>).map((r) => [
-      Number(r.entity_id),
-      { person_id: Number(r.entity_id), display_name: r.display_name, note: en.uploads.page.collectorPersonNote(r.login, r.code) },
-    ]),
+    people.map((r): [number, PersonChoice] => {
+      const id = Number(r.entity_id);
+      const own = collected.get(id) ?? { samples: 0, first: null, last: null };
+      return [id, { person_id: id, display_name: r.display_name, note: en.uploads.page.collectorPersonNote({ ...own, programs: programs.get(id) ?? [], login: logins.get(id) ?? null }) }];
+    }),
   );
   return wanted.flatMap((id) => found.get(id) ?? []);
 }
@@ -122,10 +138,13 @@ export interface CollectorLink {
   name: string;
   person_id: number;
   created: boolean;
+  /** The number of the row that makes this the link that counts: a form that shows the link carries it, so a change made meanwhile is seen. */
+  seq: number;
 }
 
 interface LinkRow {
   name_key: string;
+  seq: number | bigint;
   name: string;
   person_id: number | bigint | null;
   created: boolean;
@@ -134,7 +153,7 @@ interface LinkRow {
 /** What staff linked names of this upload to, by the folded name: for each name the newest row, left out where it is a removal. */
 export async function readLinks(conn: DuckDBConnection, uploadId: number): Promise<Map<string, CollectorLink>> {
   const reader = await conn.runAndReadAll(
-    `SELECT l.name_key, l.name, l.person_id, l.created
+    `SELECT l.name_key, l.seq, l.name, l.person_id, l.created
        FROM upload_collector l
       WHERE l.upload_id = $1
         AND l.seq = (SELECT max(m.seq) FROM upload_collector m WHERE m.upload_id = l.upload_id AND m.name_key = l.name_key)`,
@@ -143,7 +162,7 @@ export async function readLinks(conn: DuckDBConnection, uploadId: number): Promi
   const out = new Map<string, CollectorLink>();
   for (const r of reader.getRowObjectsJS() as unknown as LinkRow[]) {
     if (r.person_id === null) continue;
-    out.set(r.name_key, { key: r.name_key, name: r.name, person_id: Number(r.person_id), created: r.created });
+    out.set(r.name_key, { key: r.name_key, name: r.name, person_id: Number(r.person_id), created: r.created, seq: Number(r.seq) });
   }
   return out;
 }
@@ -324,33 +343,6 @@ export function newPersonRows(a: { given: string; family: string }, author: stri
   ).map(([field, value]) => ({ person_ref: ref, field, value, author, reason }));
 }
 
-/**
- * The person an earlier try at this decision made and did not link: one whose `create` row in the overlay has exactly
- * this reason, which names the upload and the folded name, and whom no row of this upload's links for this name has
- * named (a person whose link was taken back is not one lost, so adding the same name again is refused as taken).
- * Found by that identity and never by display name, which could be an unrelated person. Null where there is none.
- */
-export async function findUnlinked(
-  conn: DuckDBConnection,
-  people: readonly MatchedCollector[],
-  overlayRows: readonly PersonOverlayRow[],
-  uploadId: number,
-  key: string,
-  reason: string,
-): Promise<number | null> {
-  const made = overlayRows.filter((r) => r.field === "create" && r.reason === reason);
-  if (made.length === 0) return null;
-  const reader = await conn.runAndReadAll(`SELECT person_id FROM upload_collector WHERE upload_id = $1 AND name_key = $2 AND person_id IS NOT NULL`, [uploadId, key] as never);
-  const linkedBefore = new Set((reader.getRowObjectsJS() as Array<{ person_id: number | bigint }>).map((r) => Number(r.person_id)));
-  const overlay = await resolver(conn, overlayRows);
-  for (const r of made) {
-    const found = overlay.resolve(r.person_ref);
-    if (!("id" in found) || linkedBefore.has(found.id) || !people.some((p) => p.person_id === found.id)) continue;
-    return found.id;
-  }
-  return null;
-}
-
 /** Why one name's choice cannot be made. `reason` picks the sentence. */
 export type CollectorRefusal =
   | { key: string; reason: "name_part" }
@@ -369,16 +361,13 @@ export type CollectorRefusal =
  * person here, exactly or folded, by a spelling old Beeline recorded, exactly (the person overlay's resolver) or
  * folded, or by a reference the overlay already has rows for (`name:<display name>`), which the new rows would
  * overwrite, as when somebody was renamed in the app and so no longer has the name. `overlayRows` is the curated
- * overlay and the app's merged. An existing person must be a person. `reused` names the keys whose person an earlier
- * try already made (`findUnlinked`): they are linked, not made again, so their names are not checked. Returns the
- * refusals, none when the choices are good.
+ * overlay and the app's merged. An existing person must be a person. Returns the refusals, none when the choices are good.
  */
 export async function checkChoices(
   conn: DuckDBConnection,
   people: readonly MatchedCollector[],
   choices: readonly CollectorChoice[],
   overlayRows: readonly PersonOverlayRow[] = [],
-  reused: ReadonlySet<string> = new Set(),
 ): Promise<CollectorRefusal[]> {
   const refusals: CollectorRefusal[] = [];
   const legacy = choices.some((c) => c.add !== undefined) ? await readLegacySpellings(conn) : new Map<string, Set<number>>();
@@ -390,7 +379,7 @@ export async function checkChoices(
       if (!people.some((p) => p.person_id === c.existing)) refusals.push({ key: c.key, reason: "not_a_person", id: String(c.existing) });
       continue;
     }
-    if (c.add === undefined || reused.has(c.key)) continue;
+    if (c.add === undefined) continue;
     if (c.add.given.trim() === "" || c.add.family.trim() === "") {
       refusals.push({ key: c.key, reason: "name_part" });
       continue;
@@ -423,6 +412,36 @@ export async function readLinkedCollectors(conn: DuckDBConnection, uploadId: num
   const names = new Map((reader.getRowObjectsJS() as Array<{ entity_id: number | bigint; display_name: string }>).map((r) => [Number(r.entity_id), r.display_name]));
   return [...links.values()]
     .filter((l) => names.has(l.person_id))
-    .map((l) => ({ key: l.key, name: l.name, spellings: [], rows: 0, person_id: l.person_id, display_name: names.get(l.person_id)!, created: l.created, note: "", candidates: [] }))
+    .map((l) => ({ key: l.key, seq: l.seq, name: l.name, spellings: [], rows: 0, person_id: l.person_id, display_name: names.get(l.person_id)!, created: l.created, note: "", candidates: [] }))
     .sort((a, b) => (a.display_name < b.display_name ? -1 : a.display_name > b.display_name ? 1 : 0));
+}
+
+/** A name staff chose something for, with the spellings the file has for it: what `changedNames` judges. */
+export interface ChosenName {
+  key: string;
+  spellings: readonly string[];
+  /** The choice is to add a new person, which only a name nobody is called can have. */
+  add: boolean;
+}
+
+/**
+ * The keys of chosen names that are no longer as the page showed them, judged against the store now: a link was
+ * written for the name, or a spelling now reaches a person (somebody added, renamed, or given an old spelling), or an
+ * addition is asked for a name that is no longer one nobody answers to. A name that still has no person, and could be
+ * two, is as it was. Reads the links of the upload once and each spelling by the rule the preview plans with, which is
+ * cheap: the whole file is not planned here.
+ */
+export async function changedNames(conn: DuckDBConnection, people: readonly MatchedCollector[], uploadId: number, chosen: readonly ChosenName[]): Promise<string[]> {
+  if (chosen.length === 0) return [];
+  const resolver = await nameResolver(conn, people, uploadId);
+  const changed: string[] = [];
+  for (const c of chosen) {
+    let moved = resolver.links.has(c.key);
+    for (const spelling of c.spellings) {
+      const r = await resolver.resolve(spelling);
+      if (r.kind !== "unknown" || (c.add && !r.addable)) moved = true;
+    }
+    if (moved) changed.push(c.key);
+  }
+  return changed;
 }

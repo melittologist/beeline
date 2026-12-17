@@ -3228,15 +3228,24 @@ export const en = {
       collectorNotAdded: "Not added yet.",
       /** Said beside the choices for a name that more than one person fits, in place of the matcher's sentence, which tells the reader to type an id. */
       collectorSeveral: "More than one person fits this name. Choose who it is.",
-      /** The note beside a person offered as a choice: what tells people of one name apart. */
-      collectorPersonNote: (login: string | null, program: string | null) =>
-        login === null && program === null ? "No iNaturalist account, no program." : [login === null ? null : `iNaturalist @${login}`, program === null ? null : `program ${program}`].filter((x) => x !== null).join(", ") + ".",
+      /**
+       * The note beside a person offered as a choice, which tells look-alikes apart by what they have collected: how many
+       * samples, in which years, for which programs, and the iNaturalist login where there is one.
+       */
+      collectorPersonNote: (c: { samples: number; first: number | null; last: number | null; programs: readonly string[]; login: string | null }) =>
+        [
+          c.samples === 0 ? "No samples yet" : `${n(c.samples)} ${c.samples === 1 ? "sample" : "samples"}`,
+          c.samples === 0 || c.first === null || c.last === null ? null : c.first === c.last ? `${c.first}` : `${c.first}–${c.last}`,
+          c.programs.length === 0 ? null : c.programs.join(" / "),
+          c.login === null ? null : `iNaturalist @${c.login}`,
+        ]
+          .filter((x) => x !== null)
+          .join(", "),
       collectorChoiceOther: "Someone else",
       collectorChoiceOtherHint: "Type their name and choose it from the list.",
       collectorOtherLabel: "Name of the person",
       collectorChoiceNew: "Add as a new person",
       collectorChoiceLeave: "Leave it for now",
-      collectorChoiceLeaveNote: "Nothing is changed for this name.",
       collectorChoicesLegend: (name: string) => `Who ${name} is`,
       collectorChangeSummary: (name: string) => `Change who ${name} is`,
       collectorGivenLabel: "Given name",
@@ -3262,16 +3271,20 @@ export const en = {
       collectorRefusedOtherEmpty: (name: string) => `${name}: you chose Someone else but did not type a name.`,
       collectorRefusedOtherNobody: (name: string, typed: string) => `${name}: Beeline has nobody it can match to ${JSON.stringify(typed)}. Choose a name from the list, or add them as a new person.`,
       collectorRefusedOtherMany: (name: string, typed: string) => `${name}: more than one person fits ${JSON.stringify(typed)}. The people it could be are among the choices below; pick one.`,
+      /** The Change form has no way to add anybody, so a name that fits nobody is only to be checked or replaced by a person listed. */
+      collectorChangeNobody: (name: string, typed: string) => `${name}: Beeline has nobody it can match to ${JSON.stringify(typed)}. Check the name, or choose someone listed.`,
+      /** Said when a link was changed or removed from another page after this one was drawn; the page shows the link as it is now. */
+      collectorLinkChangedSince: (name: string) => `The link for ${name} was changed after this page was drawn, so nothing was written. It is shown as it is now.`,
       collectorRefusedPart: (name: string) => `${name}: a new person needs both a given name and a family name.`,
       collectorRefusedNotName: (name: string, display: string) => `${name}: ${JSON.stringify(display)} is not a name Beeline can use; it must not start with "inat:" and must have a letter or digit.`,
       collectorRefusedNotPerson: (name: string, id: string) => `${name}: ${JSON.stringify(id)} is not the id of a person in Beeline.`,
       collectorRefusedTwice: (name: string, display: string) => `${name}: another new person on this list is also called ${display}.`,
       collectorRefusedTaken: (name: string, display: string) =>
-        `${name}: ${display} is a name that already reaches somebody in Beeline. Change the given or family name, or give that person's id.`,
+        `${name}: ${display} is a name that already reaches somebody in Beeline. If you meant that person, choose them or "Someone else". If you meant a different person, change the given or family name.`,
       collectorNotMade: (name: string, why: string) => `${name} could not be added: ${why}. Those added before it are kept; submit again to add the rest.`,
       collectorMadeWithProblem: (name: string, why: string) => `${name} was added and linked, but Beeline reported: ${why}.`,
-      /** The reason the overlay rows of a person added from an upload carry; the name's folded key is what lets a retry find the person it already made. */
-      collectorAddedReason: (id: number, file: string, key: string) => `Added from upload ${id}, ${file}, for the name ${key}`,
+      /** The reason the overlay rows of a person added from an upload carry: that person's history says where they came from. */
+      collectorAddedReason: (id: number, file: string) => `Added from upload ${id}, ${file}`,
       samplesNothingChanged:
         "Nothing has been changed yet. Applying this file makes its new trap samples and makes the changes to existing samples that are ticked below.",
       samplesApply: "Apply",

@@ -93,15 +93,27 @@ const personNamed = (f: UploadFixture, name: string) => rows(f.conn, `SELECT ent
 const countPeople = async (f: UploadFixture) => Number((await rows(f.conn, `SELECT count(*) FROM person`))[0]![0]);
 const links = async (f: UploadFixture) => (await rows(f.conn, `SELECT name_key, person_id, created FROM upload_collector l WHERE seq = (SELECT max(seq) FROM upload_collector m WHERE m.upload_id = l.upload_id AND m.name_key = l.name_key) AND person_id IS NOT NULL ORDER BY name_key`));
 const history = (f: UploadFixture) => rows(f.conn, `SELECT name_key, seq, person_id, created FROM upload_collector ORDER BY name_key, seq`);
-const changeLink = (f: UploadFixture, location: string, key: string, action: "change" | "remove", existing = "", other = "") => {
+/** The number of the row that makes a name's link what it is, as the page's form carries it. */
+const seqOf = async (f: UploadFixture, key: string) => Number((await rows(f.conn, `SELECT coalesce(max(seq), 0) FROM upload_collector WHERE name_key = '${key}'`))[0]![0]);
+/** The Change or Remove form of a link; `seq` is what the page displayed, and is the link's current number unless a test says it was drawn earlier. */
+const changeLink = async (f: UploadFixture, location: string, key: string, action: "change" | "remove", existing = "", other = "", seq?: number) => {
   const body = new FormData();
   body.set("key", key);
+  body.set("seq", String(seq ?? (await seqOf(f, key))));
   body.set("action", action);
   if (other !== "") {
     body.set(`choice:${key}`, "other");
     body.set(`other:${key}`, other);
   } else if (existing !== "") body.set(`choice:${key}`, `person:${existing}`);
   return f.app.request(`${location}/collector-link`, { method: "POST", headers: { origin: ORIGIN }, body });
+};
+const NO_SAMPLES = { samples: 0, first: null, last: null, programs: [], login: null };
+/** A sample of this person, collected in this year, listing them first and then `others` as its collectors. */
+let sampleCounter = 0;
+const sampleOf = async (f: UploadFixture, person: number, year: number, others: number[] = []) => {
+  await f.conn.run(`INSERT INTO sample (kind, sample_number, date_start, date_end) VALUES ('net', 'T-${++sampleCounter}', '${year}-06-01', '${year}-06-01')`);
+  const id = Number((await rows(f.conn, `SELECT max(entity_id) FROM sample`))[0]![0]);
+  await f.conn.run(`INSERT INTO sample_collector (sample_id, person_id, position) VALUES ${[person, ...others].map((x, i) => `(${id}, ${x}, ${i + 1})`).join(", ")}`);
 };
 const legacyTable = (f: UploadFixture, names: Array<[string, number]>) =>
   f.conn.run(`CREATE TABLE legacy_person_name (name TEXT, name_key TEXT, person_id INTEGER); INSERT INTO legacy_person_name VALUES ${names.map(([n, id]) => `('${n}', '', ${id})`).join(", ")}`);
@@ -142,7 +154,7 @@ describe("the collectors the preview cannot place", () => {
       addable: true,
       given: "Zed",
       family: "Zebra",
-      candidates: [{ person_id: Number(zora), display_name: "Zora Zebra", note: en.uploads.page.collectorPersonNote(null, null) }],
+      candidates: [{ person_id: Number(zora), display_name: "Zora Zebra", note: en.uploads.page.collectorPersonNote(NO_SAMPLES) }],
     });
     expect(newRows(p).every((r) => r.create === null)).toBe(true);
     // The row says to add them only because they can be added.
@@ -383,63 +395,6 @@ describe("applying a file after adding people", () => {
   });
 });
 
-describe("a person made but not linked (bug 1)", () => {
-  it("is found by the reason the overlay rows carry and linked on the retry, not refused as taken", async () => {
-    const f = await uploadFixture();
-    const { location, id } = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
-    // What a failed try leaves: the person, added under other words than the file's, with this decision's reason, and no link.
-    const reason = en.uploads.page.collectorAddedReason(id, "samples.xlsx", "jzebra");
-    await f.conn.run(`INSERT INTO person (display_name, given_name, family_name) VALUES ('Zedediah Zebra', 'Zedediah', 'Zebra')`);
-    await upsertOverlay(f.paths.personOverlayPath, [
-      { person_ref: "name:Zedediah Zebra", field: "create", value: "yes", author: "staffer", reason },
-      { person_ref: "name:Zedediah Zebra", field: "given_name", value: "Zedediah", author: "staffer", reason },
-    ]);
-    const before = await countPeople(f);
-    expect((await addPeople(f, location, { add: [["jzebra", "Zedediah", "Zebra"]] })).status).toBe(303);
-    expect(await countPeople(f)).toBe(before);
-    const zed = (await personNamed(f, "Zedediah Zebra"))[0]![0];
-    expect(await links(f)).toEqual([["jzebra", zed, true]]);
-  });
-
-  it("still refuses a person of that name whom no try of this decision made", async () => {
-    const f = await uploadFixture();
-    const { location } = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
-    await f.conn.run(`INSERT INTO person (display_name) VALUES ('Zedediah Zebra')`);
-    await upsertOverlay(f.paths.personOverlayPath, [{ person_ref: "name:Zedediah Zebra", field: "create", value: "yes", author: "staffer", reason: "Added by hand" }]);
-    expect((await addPeople(f, location, { add: [["jzebra", "Zedediah", "Zebra"]] })).status).toBe(409);
-    expect(await links(f)).toEqual([]);
-  });
-});
-
-describe("a person made but not linked, added exactly as the file spells the name", () => {
-  it("is found by the reason and linked on the retry, though the name now resolves as known", async () => {
-    const f = await uploadFixture();
-    const { location, id } = await upload(f, [newRow(1, { recordedBy: "Ada Collector" })]);
-    const reason = en.uploads.page.collectorAddedReason(id, "samples.xlsx", "adacollector");
-    await f.conn.run(`INSERT INTO person (display_name, given_name, family_name) VALUES ('Ada Collector', 'Ada', 'Collector')`);
-    await upsertOverlay(f.paths.personOverlayPath, [
-      { person_ref: "name:Ada Collector", field: "create", value: "yes", author: "staffer", reason },
-      { person_ref: "name:Ada Collector", field: "given_name", value: "Ada", author: "staffer", reason },
-    ]);
-    const before = await countPeople(f);
-    expect((await addPeople(f, location, { add: [["adacollector", "Ada", "Collector"]] })).status).toBe(303);
-    expect(await countPeople(f)).toBe(before);
-    const ada = (await personNamed(f, "Ada Collector"))[0]![0];
-    expect(await links(f)).toEqual([["adacollector", ada, true]]);
-    const page = await pageOf(f, location);
-    expect(page).toContain(esc(en.uploads.page.collectorLinkedAdded));
-    expect(page).toContain('name="action" value="remove"');
-  });
-
-  it("does not link a person of that name whom no try of this decision made", async () => {
-    const f = await uploadFixture();
-    const { location } = await upload(f, [newRow(1, { recordedBy: "Ada Collector" })]);
-    await f.conn.run(`INSERT INTO person (display_name) VALUES ('Ada Collector')`);
-    await addPeople(f, location, { add: [["adacollector", "Ada", "Collector"]] });
-    expect(await links(f)).toEqual([]);
-  });
-});
-
 describe("a link outranks an exact display name (bug 1)", () => {
   it("keeps the linked person when somebody is later added with exactly the file's spelling, so the page and the rows agree", async () => {
     const f = await uploadFixture();
@@ -521,13 +476,45 @@ describe("Apply and the add action in one queue (bug 2)", () => {
     expect(await history(f)).toEqual([]);
   });
 
-  it("never records a link after the claim when the two requests overlap", async () => {
-    const f = await uploadFixture();
-    const { location } = await upload(f, [newRow(1), newRow(2, { recordedBy: "Zed Zebra" })]);
+  /** Starts one request, and at its pause (after its plan, before its turn) runs the other to the end, so the two meet in a known order. */
+  const meet = async (first: "add" | "apply") => {
+    let during: (() => Promise<Response> | Response) | null = null;
+    let second: Response | null = null;
+    const f = await uploadFixture("staffer", {
+      applyPause: async () => {
+        const run = during;
+        during = null;
+        if (run !== null) second = await run();
+      },
+    });
+    const { location, id } = await upload(f, [newRow(1), newRow(2, { recordedBy: "Zed Zebra" })]);
     const digest = digestOf(await pageOf(f, location));
-    await Promise.all([addPeople(f, location, { add: [["zedzebra", "Zed", "Zebra"]] }), apply(f, location, digest)]);
-    const late = (await rows(f.conn, `SELECT count(*) FROM upload_collector l JOIN upload_applied a ON a.upload_id = l.upload_id WHERE l.decided_at > a.applied_at`))[0]![0];
-    expect(late).toBe(0n);
+    const add = () => addPeople(f, location, { add: [["zedzebra", "Zed", "Zebra"]] });
+    const applyNow = () => apply(f, location, digest);
+    during = first === "add" ? applyNow : add;
+    const one = await (first === "add" ? add : applyNow)();
+    return { f, id, location, one, two: second! };
+  };
+
+  it("when Apply claims the file first, Add writes nothing and is taken to the applied page", async () => {
+    const { f, location, one, two } = await meet("add");
+    expect(two.status).toBe(303);
+    expect(one.status).toBe(303);
+    expect(one.headers.get("location")).toBe(location);
+    expect(await rows(f.conn, `SELECT count(*) FROM upload_applied`)).toEqual([[1n]]);
+    expect(await history(f)).toEqual([]);
+    expect(await personNamed(f, "Zed Zebra")).toEqual([]);
+  });
+
+  it("when Add records the link first, Apply refuses its stale plan as changed and claims nothing", async () => {
+    const { f, id, one, two } = await meet("apply");
+    expect(two.status).toBe(303);
+    expect(one.status).toBe(409);
+    expect(await one.text()).toContain(esc(en.uploads.page.samplesChangedSince));
+    expect(await rows(f.conn, `SELECT count(*) FROM upload_applied`)).toEqual([[0n]]);
+    const zed = (await personNamed(f, "Zed Zebra"))[0]![0];
+    expect(await links(f)).toEqual([["zedzebra", zed, true]]);
+    expect(Number((await rows(f.conn, `SELECT count(*) FROM upload_collector WHERE upload_id = ${id}`))[0]![0])).toBe(1);
   });
 });
 
@@ -741,7 +728,7 @@ describe("choosing who a name is, without typing an id (Peter, 2026-12-17)", () 
     const { location, id } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" })]);
     const html = await pageOf(f, location);
     expect(html).toContain(`name="choice:zedzebra" value="person:${zora}"`);
-    expect(html).toContain(esc(en.uploads.page.collectorPersonNote(null, null)));
+    expect(html).toContain(esc(en.uploads.page.collectorPersonNote(NO_SAMPLES)));
     expect(html).not.toContain('type="text" name="existing');
     expect((await addPeople(f, location, { existing: [["zedzebra", String(zora)]] })).status).toBe(303);
     expect(await links(f)).toEqual([["zedzebra", zora, false]]);
@@ -749,14 +736,33 @@ describe("choosing who a name is, without typing an id (Peter, 2026-12-17)", () 
     expect(newRows(p)[0]!.create!.form.collectors).toEqual([String(zora)]);
   });
 
-  it("tells look-alikes apart by iNaturalist login and program, in the note", async () => {
+  it("tells look-alikes apart by what they have collected, counting a shared sample for each collector, with the login after it", async () => {
     const f = await uploadFixture();
-    const [first] = await twins(f);
+    const [first, second] = await twins(f);
     await f.conn.run(`INSERT INTO inat_account (person_id, inat_user_id, login) VALUES (${first}, 424242, 'pat_one')`);
+    await f.conn.run(`INSERT INTO person_membership (person_id, program_id) SELECT ${first}, entity_id FROM program WHERE code = 'OBA'`);
+    await sampleOf(f, first!, 2023);
+    await sampleOf(f, first!, 2025, [second!]);
+    await sampleOf(f, first!, 2025);
+    await sampleOf(f, second!, 2024);
     const { location } = await upload(f, [newRow(1, { recordedBy: "pat twin" })]);
     const html = await pageOf(f, location);
-    expect(html).toContain(esc(en.uploads.page.collectorPersonNote("pat_one", null)));
-    expect(html).toContain(esc(en.uploads.page.collectorPersonNote(null, null)));
+    const note = en.uploads.page.collectorPersonNote;
+    expect(note({ samples: 3, first: 2023, last: 2025, programs: ["OBA"], login: "pat_one" })).toBe("3 samples, 2023–2025, OBA, iNaturalist @pat_one");
+    expect(html).toContain(esc(note({ samples: 3, first: 2023, last: 2025, programs: ["OBA"], login: "pat_one" })));
+    // The second twin has the shared sample and one of their own, in two different years.
+    expect(html).toContain(esc(note({ samples: 2, first: 2024, last: 2025, programs: [], login: null })));
+    expect(note({ samples: 1, first: 2024, last: 2024, programs: [], login: null })).toBe("1 sample, 2024");
+    expect(note(NO_SAMPLES)).toBe("No samples yet");
+  });
+
+  it("shows no grey hint under a choice except the type-a-name box, and the note of a link chosen from an earlier upload", async () => {
+    const f = await uploadFixture();
+    const { location } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" })]);
+    const html = await pageOf(f, location);
+    expect(html).not.toContain("Nothing is changed for this name");
+    expect(html).toContain(esc(en.uploads.page.collectorChoiceOtherHint));
+    expect(html.indexOf(esc(en.uploads.page.collectorChoiceOtherHint))).toBeGreaterThan(html.indexOf('name="other:zedzebra"'));
   });
 
   it("links the person whose name is typed under Someone else, by the rule the collectors page uses", async () => {
@@ -814,7 +820,10 @@ describe("choosing who a name is, without typing an id (Peter, 2026-12-17)", () 
     expect(html).not.toContain('name="choice:jzebra" value="add"');
     const refused = await changeLink(f, location, "jzebra", "change", "", "Nobody At All");
     expect(refused.status).toBe(409);
-    expect(await refused.text()).toContain(esc(en.uploads.page.collectorRefusedOtherNobody("J Zebra", "Nobody At All")));
+    const refusedHtml = await refused.text();
+    // The Change form has no way to add anybody, so it does not say to.
+    expect(refusedHtml).toContain(esc(en.uploads.page.collectorChangeNobody("J Zebra", "Nobody At All")));
+    expect(en.uploads.page.collectorChangeNobody("J Zebra", "Nobody At All")).not.toMatch(/add/i);
     expect(await history(f)).toHaveLength(1);
     expect((await changeLink(f, location, "jzebra", "change", "", "Sam Staff")).status).toBe(303);
     expect(await links(f)).toEqual([["jzebra", f.staffer, false]]);
@@ -834,5 +843,112 @@ describe("a spelling no link can place is never added (item 11)", () => {
       const r = await resolver.resolve(name);
       expect(r).toMatchObject({ kind: "unknown", addable: false, linkable: false });
     }
+  });
+});
+
+describe("a person added but not linked is among the choices (Peter, 2026-12-17)", () => {
+  it("is offered for the name, because they share its family name, and picking them links them without adding anybody", async () => {
+    const f = await uploadFixture();
+    const { location, id } = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
+    // What a failed try leaves: the person was made, under other words than the file's, and the link was not written.
+    const reason = en.uploads.page.collectorAddedReason(id, "samples.xlsx");
+    await f.conn.run(`INSERT INTO person (display_name, given_name, family_name) VALUES ('Zedediah Zebra', 'Zedediah', 'Zebra')`);
+    await upsertOverlay(f.paths.personOverlayPath, [{ person_ref: "name:Zedediah Zebra", field: "create", value: "yes", author: "staffer", reason }]);
+    const zed = Number((await personNamed(f, "Zedediah Zebra"))[0]![0]);
+    expect(await pageOf(f, location)).toContain(`name="choice:jzebra" value="person:${zed}"`);
+    const before = await countPeople(f);
+    expect((await addPeople(f, location, { existing: [["jzebra", String(zed)]] })).status).toBe(303);
+    expect(await countPeople(f)).toBe(before);
+    expect(await links(f)).toEqual([["jzebra", zed, false]]);
+  });
+
+  it("words the refusal of a taken name without asking for an id", () => {
+    const line = en.uploads.page.collectorRefusedTaken("M Mosby", "Mary Mosby");
+    expect(line).not.toMatch(/\bid\b/);
+    expect(line).toContain("Someone else");
+    expect(line).toContain("change the given or family name");
+  });
+});
+
+describe("the people one name may mean, over every spelling of it", () => {
+  it("offers those each spelling is answered by, once each", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`INSERT INTO person (display_name, family_name) VALUES ('Pat Twin', 'Twin'), ('Pat Twin', 'Twin'), ('Pat-Twin', 'Twin')`);
+    const [a, b, c] = (await rows(f.conn, `SELECT entity_id FROM person WHERE family_name = 'Twin' ORDER BY entity_id`)).map((r) => Number(r[0]));
+    // The first spelling is exactly two people's name; the second folds to all three.
+    const p = await plan(f, [newRow(1, { recordedBy: "Pat Twin" }), newRow(2, { recordedBy: "pat-twin" })]);
+    expect(p.unknownCollectors).toHaveLength(1);
+    expect(p.unknownCollectors[0]!.spellings).toEqual(["Pat Twin", "pat-twin"]);
+    expect(p.unknownCollectors[0]!.candidates.map((x) => x.person_id).sort()).toEqual([a, b, c].sort());
+  });
+});
+
+describe("two pages or two staff at once (Peter, 2026-12-17)", () => {
+  it("writes nothing when a link was changed from another page, and shows the link as it is", async () => {
+    const f = await uploadFixture();
+    const { location } = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
+    await addPeople(f, location, { existing: [["jzebra", String(f.volunteer)]] });
+    const drawn = await seqOf(f, "jzebra");
+    // Another tab changes the link.
+    expect((await changeLink(f, location, "jzebra", "change", String(f.staffer))).status).toBe(303);
+    const rowsBefore = (await history(f)).length;
+    const changed = await changeLink(f, location, "jzebra", "change", String(f.volunteer), "", drawn);
+    expect(changed.status).toBe(409);
+    const html = await changed.text();
+    expect(html).toContain(esc(en.uploads.page.collectorLinkChangedSince("J Zebra")));
+    expect(html).toContain(`href="/people/${f.staffer}"`);
+    const removed = await changeLink(f, location, "jzebra", "remove", "", "", drawn);
+    expect(removed.status).toBe(409);
+    expect(await removed.text()).toContain(esc(en.uploads.page.collectorLinkChangedSince("J Zebra")));
+    expect(await history(f)).toHaveLength(rowsBefore);
+    expect(await links(f)).toEqual([["jzebra", f.staffer, false]]);
+    // A form that carries the number it was drawn with still works.
+    expect((await changeLink(f, location, "jzebra", "remove")).status).toBe(303);
+    expect(await links(f)).toEqual([]);
+  });
+
+  it("writes nothing for a name that came to reach a person by a rename the marker cannot see", async () => {
+    let rename: (() => Promise<void>) | null = null;
+    const f = await uploadFixture("staffer", { applyPause: async () => void (await rename?.()) });
+    await f.conn.run(`INSERT INTO person (display_name) VALUES ('Zack Other')`);
+    const { location } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" }), newRow(2, { recordedBy: "Yan Yak" })]);
+    rename = async () => {
+      rename = null;
+      await f.conn.run(`UPDATE person SET display_name = 'Zed Zebra' WHERE display_name = 'Zack Other'`);
+    };
+    const before = await countPeople(f);
+    const res = await addPeople(f, location, { add: [["yanyak", "Yan", "Yak"]], existing: [["zedzebra", String(f.volunteer)]] });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain(esc(en.uploads.page.samplesChangedSince));
+    // Neither the person to add nor the link for the renamed name was written.
+    expect(await countPeople(f)).toBe(before);
+    expect(await history(f)).toEqual([]);
+  });
+
+  it("writes a choice for a name that is still nobody's after another name was renamed", async () => {
+    let rename: (() => Promise<void>) | null = null;
+    const f = await uploadFixture("staffer", { applyPause: async () => void (await rename?.()) });
+    await f.conn.run(`INSERT INTO person (display_name) VALUES ('Zack Other')`);
+    const { location } = await upload(f, [newRow(1, { recordedBy: "Yan Yak" })]);
+    rename = async () => {
+      rename = null;
+      await f.conn.run(`UPDATE person SET display_name = 'Zebra Other' WHERE display_name = 'Zack Other'`);
+    };
+    expect((await addPeople(f, location, { add: [["yanyak", "Yan", "Yak"]] })).status).toBe(303);
+    expect(await personNamed(f, "Yan Yak")).toHaveLength(1);
+  });
+});
+
+describe("the linked list", () => {
+  it("puts each link's note on a line of its own, and Change and Remove side by side", async () => {
+    const f = await uploadFixture();
+    const { location } = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
+    await sampleOf(f, f.volunteer, 2024);
+    await addPeople(f, location, { existing: [["jzebra", String(f.volunteer)]] });
+    const html = await pageOf(f, location);
+    // The fixture's volunteer has samples of their own, so the count is not worked out here.
+    expect(html).toMatch(/<\/a>, named as an existing person<p class="quiet">\d+ samples?, \d{4}(–\d{4})?<\/p><form/);
+    expect(html).toMatch(/class="collector-link-actions">\s*<details class="collector-change"[\s\S]*<\/details>\s*<button[^>]*value="remove"/);
+    expect(html).toContain('name="seq"');
   });
 });

@@ -268,6 +268,8 @@ export interface FoundCollector {
 export interface LinkedCollector {
   /** The name folded to letters and digits. */
   key: string;
+  /** The number of the link's row, which the Change and Remove forms carry so that a change made meanwhile is seen. */
+  seq: number;
   /** The first spelling the file had when it was linked. */
   name: string;
   /** Every spelling the file has that folds to the name, in order; empty where the file is not read (an applied upload's page) or does not have it now. */
@@ -565,7 +567,9 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
       if (r.kind === "old_spelling") {
         (found.get(name) ?? found.set(name, { rows: new Set(), person_id: r.person.person_id, display_name: r.person.display_name }).get(name)!).rows.add(row);
       } else if (r.kind === "unknown") {
-        const kept = unknown.get(r.key) ?? unknown.set(r.key, { spellings: new Set(), rows: new Set(), problem: `${r.problem}.`, addable: r.addable, linkable: r.linkable, people: r.people }).get(r.key)!;
+        const kept = unknown.get(r.key) ?? unknown.set(r.key, { spellings: new Set(), rows: new Set(), problem: `${r.problem}.`, addable: r.addable, linkable: r.linkable, people: [...r.people] }).get(r.key)!;
+        // Each spelling may be answered by its own people (those called it exactly, those who fold to it): the group offers them all.
+        for (const id of r.people) if (!kept.people.includes(id)) kept.people.push(id);
         // Spellings of one group fold alike and so are answered alike; a group is addable only if each spelling is.
         kept.addable &&= r.addable;
         kept.spellings.add(name);
@@ -910,6 +914,7 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
       const seen = linked.get(l.key);
       return {
         key: l.key,
+        seq: l.seq,
         name: l.name,
         spellings: [...(seen?.spellings ?? [])],
         rows: seen?.rows.size ?? 0,
