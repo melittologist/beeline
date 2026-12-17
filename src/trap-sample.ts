@@ -807,6 +807,13 @@ export const DELETED_WITH_SAMPLE = [
 ] as const;
 
 /**
+ * Tables whose `sample_id` is a plain column with no foreign key to sample, and whose rows for the sample a delete also
+ * removes: the events that put its labels in a person's print queue (beeline-h35m). Rows naming a reprint request have no
+ * sample_id and stay. Kept apart from DELETED_WITH_SAMPLE, whose test requires every table in it to have the foreign key.
+ */
+export const DELETED_WITH_SAMPLE_WITHOUT_KEY = ["print_queue_event"] as const;
+
+/**
  * The tables that name a sample and are never deleted from: a sample with a row in one is not deleted, and says so
  * (`has_other_records`). Specimens are the first, with their own refusal; the next two are records of promotion, which
  * a sample entered in Beeline does not have; and requests for additional specimens are history, which a sample can
@@ -842,7 +849,7 @@ export function deleteTrapSample(
           [id, found.number, deletedBy, reason] as never,
         );
       }
-      for (const table of DELETED_WITH_SAMPLE) await conn.run(`DELETE FROM "${table}" WHERE sample_id = $1`, [id] as never);
+      for (const table of [...DELETED_WITH_SAMPLE, ...DELETED_WITH_SAMPLE_WITHOUT_KEY]) await conn.run(`DELETE FROM "${table}" WHERE sample_id = $1`, [id] as never);
     });
     await conn.run(`DELETE FROM sample WHERE entity_id = $1`, [id] as never);
     return { deleted: found.number };

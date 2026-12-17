@@ -122,9 +122,17 @@ import {
   loadRun,
   reprintCandidates,
   reprintResult,
+  personQueue,
+  programWaitingReprints,
+  queueSummaries,
+  personQueueSamples,
+  readPendingSamples,
+  readQueuedSamples,
+  sampleQueueState,
   reprintRecipientNames,
   runLabels,
   runPdf,
+  readPrintableReprints,
   scopeCounts,
 } from "./print-runs.js";
 import {
@@ -132,6 +140,8 @@ import {
   cancelRun,
   markMailed,
   markPrinted,
+  moveReprintsToQueue,
+  type QueueMove,
   prepareRun,
   PrintRunRefused,
   PrintRunTransitionError,
@@ -299,6 +309,7 @@ import { READER_KINDS, SUGGESTION_KINDS } from "./suggestions.js";
 import {
   gatherSample,
   currentLabel,
+  type LabelPicture,
   gatherSpecimen,
   loadSample,
   parsePage,
@@ -437,6 +448,26 @@ export interface AppDeps {
  */
 /** The plan a page showed is no longer how things stand, so recording rolls back. */
 class StalePlan extends Error {}
+
+/** What the last move into or out of a print queue did, read back from the counts the redirect carries (withCounts). */
+function movedFromQuery(query: (name: string) => string | undefined) {
+  if (query("moved") === undefined) return null;
+  const count = (name: string) => {
+    const v = Number(query(name) ?? 0);
+    return Number.isSafeInteger(v) && v > 0 ? v : 0;
+  };
+  return {
+    moved: count("moved"),
+    taken: count("taken"),
+    alreadyThere: count("there"),
+    inOthersQueue: count("others"),
+    elsewhere: count("elsewhere"),
+    samplesMoved: count("samples"),
+    noLabels: count("nolabels"),
+    notReleased: count("notreleased"),
+    inRun: count("inrun"),
+  };
+}
 
 export function createApp({
   db,
@@ -1518,6 +1549,8 @@ export function createApp({
     const decisions = { hold: record.hold, waivers: record.waivers };
     // What this reader may do about additional specimens (beeline-3vs.10): the button, and Take back and Change.
     const additional = await sampleAdditional(corrective, actorOf(c), sample.sample_id, record.additional);
+    // Whose print queue its labels are in, and for staff whether they may put them in their own (beeline-h35m).
+    const printQueue = await sampleQueueState(db, sample.sample_id, c.get("session").personId, c.get("admin") && !c.get("acting").impersonating);
     // A locality this person set is theirs to change again (beeline-7i6).
     const ownsLocality =
       sample.locality_override !== null &&
@@ -1559,6 +1592,9 @@ export function createApp({
           mayChangeCollectors={mayChangeCollectorsHere}
           collectorsSaved={c.req.query("collectors") === "saved"}
           additional={additional}
+          printQueue={printQueue}
+          queueMoved={movedFromQuery(c.req.query.bind(c.req))}
+          mayQueue={c.get("admin") && !c.get("acting").impersonating}
         />,
       ),
     );
@@ -1571,14 +1607,21 @@ export function createApp({
     const { specimen, events, findings, labels, reprint, photos } = record;
     // The label prints the coordinates and locality, so a reader from whom
     // the sample's location is withheld gets no picture (record.ts, top).
-    const current = specimen.sample.location_withheld ? undefined : currentLabel(labels);
-    const labelPicture =
-      current?.texts == null
-        ? null
-        : {
-            svg: await renderLabelSvg(current.texts, m.record.specimen.labels.picture(labelTextsInOrder(current.texts).filter((t) => t !== "").join(", "))),
-            printed: current.printed_at !== null,
-          };
+    // Every label whose run was not canceled is drawn, newest first; a
+    // canceled run's label is not one the specimen got (it stays in the table).
+    const current = currentLabel(labels);
+    const labelPictures: LabelPicture[] = specimen.sample.location_withheld
+      ? []
+      : await Promise.all(
+          labels
+            .filter((l) => l.state !== "canceled" && l.texts !== null)
+            .map(async (l) => ({
+              svg: await renderLabelSvg(l.texts!, m.record.specimen.labels.picture(labelTextsInOrder(l.texts!).filter((t) => t !== "").join(", "))),
+              label: l,
+              printed: l.printed_at !== null,
+              current: l === current,
+            })),
+        );
     const title =
       specimen.field_number === null
         ? m.record.specimen.titleUnnumbered(specimen.specimen_number, specimen.sample.sample_number)
@@ -1588,7 +1631,7 @@ export function createApp({
         c,
         title,
         <SpecimenPage m={m} specimen={specimen} events={events} findings={findings}
-          labels={labels} labelPicture={labelPicture} reprint={reprint} photos={photos} admin={c.get("admin")} />,
+          labels={labels} labelPictures={labelPictures} reprint={reprint} photos={photos} admin={c.get("admin")} />,
       ),
     );
   });
@@ -3908,10 +3951,41 @@ export function createApp({
   app.get("/print-runs", async (c) => {
     if (!c.get("admin")) return c.text("Admins only.", 403);
     const m = c.get("m");
-    const [runs, scope] = await Promise.all([listRuns(db), scopeCounts(db)]);
+    const me = c.get("session").personId;
+    // The printable reprints are read once (the dear view) and every count and list below derives from them (beeline-amdt.2).
+    const printable = await readPrintableReprints(db);
+    // The pending samples likewise: pending_print_sample is the other dear view (beeline-h35m, part 2).
+    const pendingSamples = await readPendingSamples(db);
+    const queuedSamples = await readQueuedSamples(db, pendingSamples);
+    const [runs, scope, queue, queues, waiting] = await Promise.all([
+      listRuns(db),
+      scopeCounts(db, me, printable, pendingSamples),
+      personQueue(db, me, printable),
+      queueSummaries(db, printable, queuedSamples),
+      programWaitingReprints(db, 200, printable),
+    ]);
     const nothing = c.req.query("prepared") === "nothing";
+    const count = (name: string) => {
+      const v = Number(c.req.query(name) ?? 0);
+      return Number.isSafeInteger(v) && v > 0 ? v : 0;
+    };
+    const moved = movedFromQuery(c.req.query.bind(c.req));
     return c.html(
-      await page(c, m.printRuns.title, <PrintRuns m={m} runs={runs} scope={scope} nothingPrepared={nothing} />),
+      await page(
+        c,
+        m.printRuns.title,
+        <PrintRuns
+          m={m}
+          runs={runs}
+          scope={scope}
+          nothingPrepared={nothing}
+          queue={queue}
+          queueSamples={await personQueueSamples(db, me, queuedSamples)}
+          queues={queues}
+          waiting={waiting}
+          moved={moved}
+        />,
+      ),
     );
   });
 
@@ -3921,7 +3995,7 @@ export function createApp({
     const run = await loadRun(db, id);
     if (run === null) return errorResponse(c, "notFound", { message: m.printRuns.run.notFound });
     const labels = await runLabels(db, id);
-    return c.html(await page(c, m.printRuns.run.title(run.prepared_at, run.atlas_abbreviation), <PrintRun m={m} run={run} labels={labels} heldForElevation={Math.max(0, Math.trunc(Number(c.req.query("held"))) || 0)} canDownloadAddresses={config.idealLogic != null} />));
+    return c.html(await page(c, m.printRuns.run.title(run.prepared_at, run.for_person === null ? run.atlas_abbreviation : m.printRuns.run.titleScope(run.for_person)), <PrintRun m={m} run={run} labels={labels} heldForElevation={Math.max(0, Math.trunc(Number(c.req.query("held"))) || 0)} canDownloadAddresses={config.idealLogic != null} />));
   };
 
   app.get("/print-runs/:id", async (c) => {
@@ -4075,6 +4149,7 @@ export function createApp({
     if (raw === "" || raw === "by_season") return "by_season";
     if (raw === "collector") return "collector";
     if (raw === "me") return { personId };
+    if (raw === "print") return "print_myself";
     if (raw === "person") {
       // The person is an id, or the name typed into the form's box: one person must have exactly that name.
       const named = String(form.get(`send_to_person${suffix}`) ?? "").trim() === "" ? String(form.get(`send_to_person_name${suffix}`) ?? "").trim() : "";
@@ -4140,7 +4215,9 @@ export function createApp({
     printWrite(c, async (personId) => {
       const form = await c.req.formData();
       const raw = String(form.get("atlas_id") ?? "").trim();
-      const atlasId = raw === "" ? null : Number(raw);
+      // "queue" is the signed-in admin's own print queue (beeline-h35m): a run of their reprints, for one person and no atlas.
+      const ownQueue = raw === "queue";
+      const atlasId = raw === "" || ownQueue ? null : Number(raw);
       if (atlasId !== null && !Number.isSafeInteger(atlasId)) return "/print-runs";
       // The registry mark is raised inside the run's transaction, before it
       // commits (beeline-l3w7): a failure to write it refuses the run, and a
@@ -4149,6 +4226,7 @@ export function createApp({
       const result = await prepareRun(printWriter!, {
         atlasId,
         personId,
+        queuePersonId: ownQueue ? personId : null,
         readElevations: readElevationsForPrint,
         beforeCommit: async (conn) => {
           await raiseRegistryMark(conn, await currentCatalog(conn), markPath);
@@ -4157,6 +4235,60 @@ export function createApp({
       if (result === null) return "/print-runs?prepared=nothing";
       // Samples left out for an elevation read at another point are named on the run's page (beeline-trl9).
       return `/print-runs/${result.printRunId}${result.heldForElevation > 0 ? `?held=${result.heldForElevation}` : ""}`;
+    }),
+  );
+  // Moving reprints that are waiting into a print queue or back (beeline-h35m):
+  // the request itself is not changed, only whose run prints it. Admins only,
+  // as marking a reprint is. The way back is a path under /print-runs or a
+  // specimen's page, so the field cannot send anyone elsewhere.
+  const queueBack = (raw: string) => (/^\/(print-runs|specimens\/\d+|samples\/\d+)(\?|$)/.test(raw) ? raw : "/print-runs");
+  const withCounts = (back: string, done: QueueMove) => {
+    // The sample's page says what a move did too: nothing else on it would say why a press changed nothing.
+    if (!/^\/(print-runs|samples\/\d+)(\?|$)/.test(back)) return back;
+    const url = new URL(back, "http://beeline.invalid");
+    url.searchParams.set("moved", String(done.moved));
+    url.searchParams.set("taken", String(done.taken));
+    url.searchParams.set("there", String(done.alreadyThere));
+    url.searchParams.set("others", String(done.inOthersQueue));
+    url.searchParams.set("elsewhere", String(done.elsewhere));
+    // Counts about samples are added only when there are some, so a move of reprints alone reads as it always did.
+    // A zero removes any count the way back already carried, so an old notice never outlives its move.
+    for (const [name, value] of [["samples", done.samplesMoved], ["nolabels", done.noLabels], ["notreleased", done.notReleased], ["inrun", done.inRun]] as const) {
+      if (value > 0) url.searchParams.set(name, String(value));
+      else url.searchParams.delete(name);
+    }
+    return `${url.pathname}${url.search}`;
+  };
+  app.post("/print-queue/move", (c) =>
+    printWrite(c, async (personId) => {
+      const form = await c.req.formData();
+      const back = queueBack(String(form.get("back") ?? ""));
+      const ids = [...new Set(form.getAll("request").map((v) => Number(v)))];
+      const sampleIds = [...new Set(form.getAll("sample").map((v) => Number(v)))];
+      if (ids.length + sampleIds.length === 0 || ids.length > 10_000 || sampleIds.length > 10_000) return back;
+      if (!ids.every((id) => Number.isSafeInteger(id) && id > 0) || !sampleIds.every((id) => Number.isSafeInteger(id) && id > 0)) return back;
+      const to = String(form.get("to") ?? "");
+      if (to !== "me" && to !== "program") throw new BadReprintChoice("Unknown choice of where the reprints go.");
+      const done = await moveReprintsToQueue(printWriter!, ids, { toPersonId: to === "me" ? personId : null, decidedBy: personId, sampleIds });
+      return withCounts(back, done);
+    }),
+  );
+  // An abandoned queue goes back to the program's print run, whole.
+  app.post("/print-queue/hand-back", (c) =>
+    printWrite(c, async (personId) => {
+      const form = await c.req.formData();
+      const queuePerson = Number(form.get("person_id"));
+      if (!Number.isSafeInteger(queuePerson) || queuePerson <= 0) return "/print-runs";
+      const found = await db
+        .selectFrom("print_queue")
+        .select("reprint_request_id")
+        .where("person_id", "=", queuePerson)
+        .where("status", "in", ["waiting", "held"])
+        .execute();
+      const ids = found.map((r) => Number(r.reprint_request_id));
+      const sampleIds = (await db.selectFrom("sample_queue_person").select("sample_id").where("person_id", "=", queuePerson).execute()).map((r) => Number(r.sample_id));
+      if (ids.length + sampleIds.length === 0) return "/print-runs";
+      return withCounts("/print-runs", await moveReprintsToQueue(printWriter!, ids, { toPersonId: null, decidedBy: personId, fromPersonId: queuePerson, sampleIds }));
     }),
   );
   app.post("/print-runs/:id/approve", (c) =>

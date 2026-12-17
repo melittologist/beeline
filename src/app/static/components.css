@@ -931,6 +931,8 @@ dialog > :last-child { margin-bottom: 0; }
    script. The name box is its own .field, hidden by default. */
 .send-to .send-to-person { display: none; }
 .send-to:has(input[type="radio"][value="person"]:checked) .send-to-person { display: block; }
+.send-to .send-to-print-hint { display: none; }
+.send-to:has(input[type="radio"][value="print"]:checked) .send-to-print-hint { display: block; }
 .send-to > fieldset { border: 0; margin: 0; padding: 0; }
 .send-to > fieldset > legend { padding: 0; font-weight: 600; margin-bottom: var(--space-1); }
 /* role="list" on these (Safari's VoiceOver drops list semantics when markers are removed). */
@@ -1161,9 +1163,26 @@ code.secret { user-select: all; overflow-wrap: anywhere; }
 
 /* The specimen page's picture of its label: the real label is 0.666 in
    wide, shown large, white with a thin border like a label on a desk. */
-/* Floats right of the intro; the run table starts below it, at full width. */
-.label-figure { float: right; max-width: 100%; margin: 0 0 var(--space-3) var(--space-4); }
-.label-figure ~ .table-scroll { clear: both; }
+/* After the intro, side by side, newest first; the row scrolls sideways when
+   they do not fit, and stops on each label. */
+.label-figures {
+  display: flex; gap: var(--space-4); margin: var(--space-3) 0 var(--space-4); padding-bottom: var(--space-2);
+  overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+  scrollbar-color: var(--md-sys-color-outline) var(--md-sys-color-surface-variant);
+}
+.label-figure { flex: none; max-width: 100%; margin: 0; scroll-snap-align: start; }
+/* Labels that don't all fit should look as if they scroll: on a narrow screen
+   each one stops short of the row's width, so the edge of the next shows, and
+   the scrollbar is drawn rather than left to appear only while scrolling.
+   Chrome and Firefox read scrollbar-color; Safari reads the -webkit- rules. */
+.label-figures:has(> .label-figure + .label-figure) .label-figure { max-width: 85%; }
+@supports not (scrollbar-color: auto) {
+  .label-figures::-webkit-scrollbar { height: 10px; background: var(--md-sys-color-surface-variant); }
+  .label-figures::-webkit-scrollbar-thumb { background: var(--md-sys-color-outline); border-radius: 4px; }
+}
+/* With several labels the newest is marked by a stronger border and a caption chip. */
+.label-figure.current .label-image { border: 2px solid var(--md-sys-color-primary); }
+.label-figure figcaption { margin-top: var(--space-1); }
 .label-figure .label-image {
   display: block;
   width: 400px;

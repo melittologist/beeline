@@ -525,6 +525,15 @@ describe("deleting a trap sample", () => {
     expect(await deleteTrapSample(f.conn, id, f.staffer)).toEqual({ deleted: "OBAS-00011" });
     expect(await deleteTrapSample(f.conn, id, f.staffer)).toEqual({ refused: "not_found" });
   });
+
+  it("deletes the print queue events that name the sample, and leaves those that name a reprint request (beeline-h35m)", async () => {
+    const f = await uploadFixture();
+    const { id } = await made(f);
+    await f.conn.run(`INSERT INTO print_queue_event (person_id, sample_id, decided_by) VALUES (${f.staffer}, ${id}, ${f.staffer})`);
+    await f.conn.run(`INSERT INTO print_queue_event (person_id, reprint_request_id, decided_by) VALUES (${f.staffer}, 424242, ${f.staffer})`);
+    expect(await deleteTrapSample(f.conn, id, f.staffer)).toEqual({ deleted: "OBAS-00011" });
+    expect(await rows(f.conn, `SELECT sample_id, reprint_request_id FROM print_queue_event`)).toEqual([[null, 424242]]);
+  });
 });
 
 describe("a run that is cut short", () => {

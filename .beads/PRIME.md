@@ -20,7 +20,7 @@ This repo tracks its work in beads (`bd`). This file replaces the default text o
 
 - Finding work: `bd ready`, `bd list --status=open`, `bd list --status=in_progress`, `bd show <id>`, `bd search <text>`
 - Creating: `bd create --title="..." --description="..." --type=task|bug|feature|epic|chore --priority=2`. Priority is 0 to 4: 0 is critical, 2 medium, 4 backlog (not "high" or "low"). `--parent=<id>` makes a child; `--design`, `--acceptance` and `--notes` fill those sections.
-- Updating: `bd update <id> --claim`, `bd update <id> --notes="..."`, `bd unclaim <id>`, `bd defer <id> --until=<date>`, `bd supersede <id> --with=<id>`
+- Updating: `bd update <id> --claim`, `bd update <id> --append-notes="..."` (`--notes` replaces the notes already there), `bd unclaim <id>`, `bd defer <id> --until=<date>`, `bd supersede <id> --with=<id>`
 - Dependencies: `bd dep add <issue> <depends-on>`, `bd blocked`
 - Closing: `bd close <id> ...`, `bd close <id> --suggest-next`
 - Health: `bd stats`, `bd stale`

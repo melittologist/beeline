@@ -45,6 +45,10 @@ export type PrintRunRefusal =
   | { code: "no_primary_collector"; sampleId: number }
   | { code: "determined"; printRunId: number; specimens: number }
   | { code: "atlas_not_printing"; atlasId: number }
+  /** A run is for an atlas or for one person's print queue, never both. */
+  | { code: "queue_and_atlas" }
+  /** The person a queue move names is not known to Beeline. */
+  | { code: "queue_person_unknown"; personId: number }
   /**
    * Every sample the run would have taken lacks an elevation read at its
    * present point, and it could not be read just now (beeline-trl9).
@@ -65,6 +69,10 @@ export class PrintRunRefused extends Error {
         ? `no reprint requested: of ${refusal.specimens} specimen(s), ${refusal.unnumbered} have no number, ${refusal.asked} are asked for already, ${refusal.printing} are in an unprinted run`
         : refusal.code === "atlas_not_printing"
         ? `atlas ${refusal.atlasId} does not print its own labels; a run scoped to it is refused`
+        : refusal.code === "queue_and_atlas"
+        ? `a run is for an atlas or for one person's print queue, not both`
+        : refusal.code === "queue_person_unknown"
+        ? `no person ${refusal.personId} to queue labels for`
         : refusal.code === "awaiting_elevation"
         ? `${refusal.samples} sample(s) have no elevation read for their present point, and it could not be read just now; nothing else was pending`
         : refusal.code === "determined"
@@ -84,6 +92,15 @@ export interface PrepareOptions {
    */
   atlasId: number | null;
   personId: number;
+  /**
+   * Set, the run is one person's print queue (beeline-h35m): it takes only
+   * the samples queued for that person (their pending first labels and open
+   * additional-specimen requests, frozen and numbered as any run's) and the
+   * printable reprints queued for them, and a print_run_person row is
+   * written with it. Not together with an atlas. Null or absent is the
+   * program's run or an atlas's, which never take a queued sample or reprint.
+   */
+  queuePersonId?: number | null;
   now?: Date;
   /**
    * Run inside the freeze's transaction, after every row is written and
@@ -234,7 +251,7 @@ export async function prepareRun(conn: DuckDBConnection, opts: PrepareOptions): 
   // elevation and holds those, so a point that moves, or a promotion that
   // empties an elevation, between the two is held rather than printed.
   if (opts.readElevations !== undefined) {
-    const ids = await withPrintRunLock(() => samplesNeedingElevation(conn, opts.atlasId));
+    const ids = await withPrintRunLock(() => samplesNeedingElevation(conn, opts.atlasId, opts.queuePersonId ?? null));
     if (ids.length > 0) {
       try {
         await opts.readElevations(ids);
@@ -251,12 +268,25 @@ export async function prepareRun(conn: DuckDBConnection, opts: PrepareOptions): 
  * elevation is empty or was read at another point and that deserve one
  * (sample_elevation_pending, schema/170).
  */
-async function samplesNeedingElevation(conn: DuckDBConnection, atlasId: number | null): Promise<number[]> {
+async function samplesNeedingElevation(
+  conn: DuckDBConnection,
+  atlasId: number | null,
+  queuePersonId: number | null,
+): Promise<number[]> {
   const inScope =
-    atlasId === null
+    queuePersonId !== null
+      ? `SELECT p.sample_id FROM printable_reprint p JOIN reprint_queue_person q ON q.reprint_request_id = p.reprint_request_id
+         WHERE q.person_id = ${Number(queuePersonId)}
+         UNION SELECT p.sample_id FROM pending_print_sample p JOIN sample_queue_person q ON q.sample_id = p.sample_id
+         WHERE q.person_id = ${Number(queuePersonId)}`
+      : atlasId === null
       ? `SELECT sample_id FROM print_scope_sample UNION SELECT sample_id FROM print_scope_reprint`
-      : `SELECT p.sample_id FROM pending_print_sample p JOIN sample_atlas sa ON sa.sample_id = p.sample_id WHERE sa.atlas_id = ${Number(atlasId)}
-         UNION SELECT p.sample_id FROM printable_reprint p JOIN sample_atlas sa ON sa.sample_id = p.sample_id WHERE sa.atlas_id = ${Number(atlasId)}`;
+      : `SELECT p.sample_id FROM pending_print_sample p JOIN sample_atlas sa ON sa.sample_id = p.sample_id
+           LEFT JOIN sample_queue_person qs ON qs.sample_id = p.sample_id
+           WHERE sa.atlas_id = ${Number(atlasId)} AND qs.person_id IS NULL
+         UNION SELECT p.sample_id FROM printable_reprint p JOIN sample_atlas sa ON sa.sample_id = p.sample_id
+           LEFT JOIN reprint_queue_person qp ON qp.reprint_request_id = p.reprint_request_id
+           WHERE sa.atlas_id = ${Number(atlasId)} AND qp.person_id IS NULL`;
   const found = await rows<{ sample_id: number }>(
     conn,
     `SELECT DISTINCT e.sample_id FROM sample_elevation_pending e WHERE e.sample_id IN (${inScope})`,
@@ -267,6 +297,8 @@ async function samplesNeedingElevation(conn: DuckDBConnection, atlasId: number |
 async function prepareRunUnlocked(conn: DuckDBConnection, opts: PrepareOptions): Promise<PrepareResult | null> {
   const now = opts.now ?? new Date();
   const nowSql = now.toISOString();
+  const queuePersonId = opts.queuePersonId ?? null;
+  if (queuePersonId !== null && opts.atlasId !== null) throw new PrintRunRefused({ code: "queue_and_atlas" });
   await conn.run("BEGIN TRANSACTION");
   try {
     // The scope, materialised once so the two reads below see the same set.
@@ -276,7 +308,18 @@ async function prepareRunUnlocked(conn: DuckDBConnection, opts: PrepareOptions):
     // one is an invariant broken somewhere else and should stop the run, not
     // be quietly left pending forever.
     await conn.run(`DROP TABLE IF EXISTS freeze_scope`);
-    if (opts.atlasId === null) {
+    if (queuePersonId !== null) {
+      // A person's print queue: the samples queued for them, frozen and
+      // numbered exactly as the program's run freezes its own (beeline-h35m).
+      await conn.run(
+        `CREATE TEMP TABLE freeze_scope AS
+           SELECT p.sample_id, p.pending_count, p.additional_count
+           FROM pending_print_sample p
+           JOIN sample_queue_person q ON q.sample_id = p.sample_id
+           WHERE q.person_id = $1`,
+        [queuePersonId],
+      );
+    } else if (opts.atlasId === null) {
       await conn.run(
         `CREATE TEMP TABLE freeze_scope AS SELECT sample_id, pending_count, additional_count FROM print_scope_sample`,
       );
@@ -296,7 +339,9 @@ async function prepareRunUnlocked(conn: DuckDBConnection, opts: PrepareOptions):
            SELECT p.sample_id, p.pending_count, p.additional_count
            FROM pending_print_sample p
            JOIN sample_atlas sa ON sa.sample_id = p.sample_id
-           WHERE sa.atlas_id = $1`,
+           -- A sample in a person's print queue is theirs to print, never an atlas's.
+           WHERE sa.atlas_id = $1
+             AND p.sample_id NOT IN (SELECT q.sample_id FROM sample_queue_person q)`,
         [opts.atlasId],
       );
     }
@@ -307,7 +352,17 @@ async function prepareRunUnlocked(conn: DuckDBConnection, opts: PrepareOptions):
     // and the recipient is read from it.
     await conn.run(`DROP TABLE IF EXISTS freeze_reprint`);
     await conn.run(`DROP TABLE IF EXISTS freeze_samples`);
-    if (opts.atlasId === null) {
+    if (queuePersonId !== null) {
+      await conn.run(
+        `CREATE TEMP TABLE freeze_reprint AS
+           SELECT specimen_id, sample_id, reprint_request_id, send_to_person_id
+           FROM (SELECT p.*, row_number() OVER (
+                   PARTITION BY p.specimen_id ORDER BY p.requested_at DESC, p.reprint_request_id DESC) AS rn
+                 FROM printable_reprint p) t
+           WHERE rn = 1 AND t.reprint_request_id IN (SELECT q.reprint_request_id FROM reprint_queue_person q WHERE q.person_id = $1)`,
+        [queuePersonId],
+      );
+    } else if (opts.atlasId === null) {
       await conn.run(
         `CREATE TEMP TABLE freeze_reprint AS
            SELECT specimen_id, sample_id, reprint_request_id, send_to_person_id
@@ -326,7 +381,9 @@ async function prepareRunUnlocked(conn: DuckDBConnection, opts: PrepareOptions):
            -- The atlas filter comes after the window, which changes nothing (a specimen
            -- has one sample) and avoids a DuckDB planning failure when the filter sits
            -- beneath the window.
-           WHERE rn = 1 AND t.sample_id IN (SELECT sa.sample_id FROM sample_atlas sa WHERE sa.atlas_id = $1)`,
+           -- A reprint in a person's print queue is theirs to print, never an atlas's.
+           WHERE rn = 1 AND t.sample_id IN (SELECT sa.sample_id FROM sample_atlas sa WHERE sa.atlas_id = $1)
+             AND t.reprint_request_id NOT IN (SELECT q.reprint_request_id FROM reprint_queue_person q)`,
         [opts.atlasId],
       );
     }
@@ -623,6 +680,10 @@ async function prepareRunUnlocked(conn: DuckDBConnection, opts: PrepareOptions):
       [opts.atlasId, opts.personId, nowSql],
     );
     const printRunId = Number(run!.entity_id);
+    // A person's run says whose it is, in the transaction that prepares it.
+    if (queuePersonId !== null) {
+      await conn.run(`INSERT INTO print_run_person (print_run_id, person_id) VALUES ($1, $2)`, [printRunId, queuePersonId]);
+    }
 
     let number = await nextFieldNumber(conn, now);
     // The reprints are set off from the new labels by one blank cell, the gap
@@ -793,16 +854,40 @@ async function transition(
   from: PrintRunState,
   to: Exclude<PrintRunState, "prepared" | "canceled">,
   opts: TransitionOptions,
+  /** Also record the run as mailed in the same UPDATE: nothing is posted (see runKeptByPrinter). */
+  alsoMailed = false,
 ): Promise<void> {
   const state = await runState(conn, printRunId);
   if (state !== from) throw new PrintRunTransitionError(printRunId, state, to);
   const nowSql = (opts.now ?? new Date()).toISOString();
   await conn.run(
     `UPDATE print_run SET ${to}_by = $1, ${to}_at = CAST($2 AS TIMESTAMPTZ),
+                          ${alsoMailed ? "mailed_by = $1, mailed_at = CAST($2 AS TIMESTAMPTZ)," : ""}
                           note = coalesce($3, note)
       WHERE entity_id = $4`,
     [opts.personId, nowSql, opts.note ?? null, printRunId],
   );
+}
+
+/**
+ * Whether every label in a run goes to the person whose print queue it
+ * prints (beeline-h35m): the view print_run_all_to_person states the rule
+ * (each label's recipient, the person its request names or else the sample's
+ * primary collector, is that person). Then the labels are in the printer's
+ * hands when they print and nothing is posted, so marking the run printed
+ * also marks it mailed, but only when the person marking it printed is the one
+ * it was prepared for: if another admin prints it, the labels still have to
+ * reach that person, so it keeps its mailed step. A run for one person that
+ * holds any label for someone else keeps its mailed step, and so does every run
+ * with no such row.
+ */
+export async function runKeptByPrinter(conn: DuckDBConnection, printRunId: number, printedBy?: number): Promise<boolean> {
+  const [row] = await rows<{ n: bigint }>(
+    conn,
+    `SELECT count(*) AS n FROM print_run_all_to_person WHERE print_run_id = $1 AND (CAST($2 AS INTEGER) IS NULL OR person_id = CAST($2 AS INTEGER))`,
+    [printRunId, printedBy ?? null],
+  );
+  return Number(row?.n ?? 0) > 0;
 }
 
 /** Proofed and good to print. */
@@ -811,7 +896,7 @@ export const approveRun = (conn: DuckDBConnection, id: number, opts: TransitionO
 
 /** The labels are on paper: from here the samples are locked (printed_sample). */
 export const markPrinted = (conn: DuckDBConnection, id: number, opts: TransitionOptions) =>
-  withPrintRunLock(() => transition(conn, id, "approved", "printed", opts));
+  withPrintRunLock(async () => transition(conn, id, "approved", "printed", opts, await runKeptByPrinter(conn, id, opts.personId)));
 
 /** The envelopes went out. */
 export const markMailed = (conn: DuckDBConnection, id: number, opts: TransitionOptions) =>
@@ -884,8 +969,14 @@ export type ReprintTarget = { specimenId: number } | { specimenIds: readonly num
  * collector. Nothing else about the sample counts, a release for printing
  * included (Peter, 2026-12-04). What is stored is the person's id, or NULL
  * for the collector (reprint_request.send_to_person_id).
+ *
+ * print_myself (beeline-h35m) is for an admin who prints the labels
+ * themselves: the label goes to the admin, as `{ personId }` of the admin
+ * would, and the request is also put in the admin's print queue
+ * (print_queue_event), in the same transaction, so their own run takes it
+ * and the program's run does not.
  */
-export type ReprintSendTo = "collector" | "by_season" | { personId: number };
+export type ReprintSendTo = "collector" | "by_season" | "print_myself" | { personId: number };
 
 export interface ReprintOptions {
   personId: number;
@@ -981,12 +1072,12 @@ export const requestReprints = (
         if (!safe || Number(known?.n ?? 0) === 0) {
           throw new Error(`no person ${String(sendTo.personId)} to send the reprint to`);
         }
-      } else if (sendTo !== "collector" && sendTo !== "by_season") {
+      } else if (sendTo !== "collector" && sendTo !== "by_season" && sendTo !== "print_myself") {
         throw new Error(`unknown send_to: ${String(sendTo)}`);
       }
     }
     const at = (opts.now ?? new Date()).toISOString();
-    const sum = { total: 0, unnumbered: 0, asked: 0, printing: 0, can: 0, toSomeoneElse: 0, written: 0 };
+    const sum = { total: 0, unnumbered: 0, asked: 0, printing: 0, can: 0, toSomeoneElse: 0, written: 0, queued: 0 };
     await conn.run("BEGIN TRANSACTION");
     try {
       for (const [i, where] of wheres.entries()) {
@@ -1013,6 +1104,7 @@ export const requestReprints = (
           `INSERT INTO reprint_request (specimen_id, requested_by, requested_at, reason, note, send_to_person_id)
            SELECT sp.entity_id, $2, CAST($3 AS TIMESTAMPTZ), $4, $5,
                   CASE WHEN CAST($6 AS TEXT) = 'collector' THEN NULL
+                       WHEN CAST($6 AS TEXT) = 'print_myself' THEN $2
                        WHEN CAST($6 AS TEXT) = 'by_season'
                          THEN CASE WHEN EXISTS (SELECT 1 FROM settled_sample ss WHERE ss.sample_id = sp.sample_id)
                                    THEN $2 END
@@ -1045,6 +1137,17 @@ export const requestReprints = (
         );
         sum.toSomeoneElse += Number(else_?.n ?? 0);
         sum.written += written.length;
+        // The admin prints these themselves: they go in the admin's own print queue.
+        if (sendTo === "print_myself" && written.length > 0) {
+          await conn.run(
+            `INSERT INTO print_queue_event (person_id, reprint_request_id, decided_by, decided_at)
+             SELECT $2, q.entity_id, $2, CAST($3 AS TIMESTAMPTZ)
+             FROM reprint_request q
+             WHERE CAST(q.entity_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
+            [ids, opts.personId, at],
+          );
+          sum.queued += written.length;
+        }
       }
       if (sum.can === 0) {
         throw new PrintRunRefused({
@@ -1066,6 +1169,8 @@ export const requestReprints = (
       of: sum.total,
       toCollector: sum.written - sum.toSomeoneElse,
       toSomeoneElse: sum.toSomeoneElse,
+      /** Of the labels marked, how many went into the admin's own print queue. */
+      toMyQueue: sum.queued,
       /** The specimens not marked, by the reason (REPRINT_BLOCKER). */
       unnumbered: sum.unnumbered,
       asked: sum.asked,
@@ -1098,4 +1203,153 @@ export const withdrawReprint = (conn: DuckDBConnection, target: ReprintTarget, o
       [where.id, opts.personId, (opts.now ?? new Date()).toISOString()],
     );
     return { withdrawn: Number(row?.n ?? 0) };
+  });
+
+/** What a move did: how many were moved, and how many were left, by the reason. */
+export interface QueueMove {
+  /** Reprints moved. */
+  moved: number;
+  /** Samples moved (their own labels, not reprints). */
+  samplesMoved: number;
+  /** Not waiting for a run: a run has taken it, or it was withdrawn. */
+  taken: number;
+  /** Already where the move would put it. */
+  alreadyThere: number;
+  /** A hand-back (`fromPersonId`): it is no longer in that person's queue, because it was moved or put back since the list was read. */
+  elsewhere: number;
+  /** Moving into a person's queue: it is in another person's queue, which only that person or a hand-back may empty. */
+  inOthersQueue: number;
+  /** A sample put in a queue that has no labels waiting (SAMPLE_QUEUE_BLOCKER), or is not a sample at all. */
+  noLabels: number;
+  /** A sample from a settled season that staff have not released, which queueing never releases. */
+  notReleased: number;
+  /** A sample whose labels are in a prepared run that has not printed. */
+  inRun: number;
+}
+
+/** Why a sample's labels cannot be put in a print queue now (SAMPLE_QUEUE_BLOCKER). */
+export type SampleQueueBlocker = "no_labels" | "not_released" | "printing";
+
+/**
+ * Why the sample whose id the SQL expression `sampleId` gives cannot be put in
+ * a print queue now, or NULL when it can: it has no labels waiting (and, if its
+ * season has settled and it was never released, that is why: queueing never
+ * releases), or a run that has not printed already holds its labels. The one
+ * statement of the rule, read by the writer and by the sample page that offers
+ * the action, so the button is offered exactly where pressing it would work.
+ * A settled sample with an open additional-specimens request has labels
+ * waiting (sample_labels_waiting) and can be queued: they print in any season.
+ * A flag or a place not worked out yet does not refuse it: the queue shows the
+ * sample as held and says why.
+ */
+export const SAMPLE_QUEUE_BLOCKER = (sampleId: string) => `CASE
+  WHEN NOT EXISTS (SELECT 1 FROM sample_labels_waiting w WHERE w.sample_id = ${sampleId})
+    THEN CASE WHEN EXISTS (SELECT 1 FROM settled_unreleased_sample u WHERE u.sample_id = ${sampleId}) THEN 'not_released' ELSE 'no_labels' END
+  WHEN EXISTS (SELECT 1 FROM sample_label_in_progress p WHERE p.sample_id = ${sampleId} AND p.printing_count > 0) THEN 'printing'
+END`;
+
+/**
+ * Put waiting reprints, and samples' own labels, in a person's print queue, or
+ * back in the regular run (beeline-h35m): one print_queue_event per request or
+ * sample, the request or sample itself untouched. `toPersonId` null puts them
+ * back. Only requests waiting for a run (pending_reprint) are moved. A
+ * request or sample already where it is asked to go is left alone and counted,
+ * and so is one in another person's queue when the move is into a person's
+ * queue: taking it would silently leave that person's run one label short.
+ * Any admin may put someone else's queued reprint or sample back in the
+ * regular run (toPersonId null), as the owner or a hand-back does. A sample put
+ * in a queue must have labels waiting, be released if its season has settled,
+ * and have no labels in a run that has not printed (SAMPLE_QUEUE_BLOCKER); the
+ * ones that do not are counted by their reason, and queueing never releases a
+ * sample. A hand-back names `fromPersonId`, and only requests and samples
+ * still in that person's queue under the lock are moved, since the list it was
+ * made from may be out of date. Behind the print-run lock, so a move is wholly
+ * before or wholly after any freeze. Who may move what is the caller's to
+ * decide.
+ */
+export const moveReprintsToQueue = (
+  conn: DuckDBConnection,
+  requestIds: readonly number[],
+  opts: { toPersonId: number | null; decidedBy: number; note?: string | null; now?: Date; sampleIds?: readonly number[]; fromPersonId?: number },
+) =>
+  withPrintRunLock(async (): Promise<QueueMove> => {
+    const sampleIds = opts.sampleIds ?? [];
+    if (!requestIds.every((id) => Number.isSafeInteger(id) && id > 0)) throw new Error("reprint request ids must be positive integers");
+    if (!sampleIds.every((id) => Number.isSafeInteger(id) && id > 0)) throw new Error("sample ids must be positive integers");
+    if (opts.toPersonId !== null) {
+      const [known] = await rows<{ n: bigint }>(conn, `SELECT count(*) AS n FROM person WHERE entity_id = $1`, [opts.toPersonId]);
+      if (Number(known?.n ?? 0) === 0) throw new PrintRunRefused({ code: "queue_person_unknown", personId: opts.toPersonId });
+    }
+    const asked = [...new Set(requestIds)];
+    const askedSamples = [...new Set(sampleIds)];
+    const at = (opts.now ?? new Date()).toISOString();
+    await conn.run("BEGIN TRANSACTION");
+    try {
+      const result: QueueMove = { moved: 0, samplesMoved: 0, taken: 0, alreadyThere: 0, inOthersQueue: 0, elsewhere: 0, noLabels: 0, notReleased: 0, inRun: 0 };
+      // Where something is and whether it may go to `toPersonId`: counted into the reason it cannot.
+      const decide = (queue: number | null): "move" | null => {
+        if (opts.fromPersonId !== undefined && queue !== opts.fromPersonId) result.elsewhere++;
+        else if (queue === opts.toPersonId) result.alreadyThere++;
+        else if (opts.toPersonId !== null && queue !== null) result.inOthersQueue++;
+        else return "move";
+        return null;
+      };
+      const where = await rows<{ reprint_request_id: number; queue_person_id: number | null }>(
+        conn,
+        `SELECT p.reprint_request_id, q.person_id AS queue_person_id
+         FROM pending_reprint p LEFT JOIN reprint_queue_person q ON q.reprint_request_id = p.reprint_request_id
+         WHERE CAST(p.reprint_request_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
+        [asked.join(",")],
+      );
+      result.taken = asked.length - where.length;
+      const eligible: number[] = [];
+      for (const w of where) {
+        if (decide(w.queue_person_id === null ? null : Number(w.queue_person_id)) === "move") eligible.push(Number(w.reprint_request_id));
+      }
+      if (eligible.length > 0) {
+        await conn.run(
+          `INSERT INTO print_queue_event (person_id, reprint_request_id, decided_by, decided_at, note)
+           SELECT $2, p.reprint_request_id, $3, CAST($4 AS TIMESTAMPTZ), $5
+           FROM pending_reprint p
+           WHERE CAST(p.reprint_request_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
+          [eligible.join(","), opts.toPersonId, opts.decidedBy, at, opts.note ?? null],
+        );
+        result.moved = eligible.length;
+      }
+      if (askedSamples.length > 0) {
+        // The blocker is worked out only for a move into a queue: a sample can always be put back.
+        const found = await rows<{ sample_id: number; queue_person_id: number | null; blocker: SampleQueueBlocker | null }>(
+          conn,
+          `SELECT s.entity_id AS sample_id, q.person_id AS queue_person_id,
+                  ${opts.toPersonId === null ? "CAST(NULL AS TEXT)" : SAMPLE_QUEUE_BLOCKER("s.entity_id")} AS blocker
+           FROM sample s LEFT JOIN sample_queue_person q ON q.sample_id = s.entity_id
+           WHERE CAST(s.entity_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
+          [askedSamples.join(",")],
+        );
+        result.noLabels += askedSamples.length - found.length;
+        const samplesToMove: number[] = [];
+        for (const f of found) {
+          if (decide(f.queue_person_id === null ? null : Number(f.queue_person_id)) !== "move") continue;
+          if (f.blocker === "no_labels") result.noLabels++;
+          else if (f.blocker === "not_released") result.notReleased++;
+          else if (f.blocker === "printing") result.inRun++;
+          else samplesToMove.push(Number(f.sample_id));
+        }
+        if (samplesToMove.length > 0) {
+          await conn.run(
+            `INSERT INTO print_queue_event (person_id, sample_id, decided_by, decided_at, note)
+             SELECT $2, s.entity_id, $3, CAST($4 AS TIMESTAMPTZ), $5
+             FROM sample s
+             WHERE CAST(s.entity_id AS TEXT) IN (SELECT unnest(string_split($1, ',')))`,
+            [samplesToMove.join(","), opts.toPersonId, opts.decidedBy, at, opts.note ?? null],
+          );
+          result.samplesMoved = samplesToMove.length;
+        }
+      }
+      await conn.run("COMMIT");
+      return result;
+    } catch (err) {
+      await conn.run("ROLLBACK");
+      throw err;
+    }
   });

@@ -894,7 +894,7 @@ export const en = {
         countNone: "Nothing ticked yet",
         countOne: "1 specimen ticked",
         countOther: "{n} specimens ticked",
-        hint: "Their labels go into the next print run under the field numbers they already have. Next you choose who receives them.",
+        hint: "Their labels go into a print run under the field numbers they already have. Next you choose who receives them, and whether you print them yourself.",
         /** The bar's one button: on to deciding where the labels go. */
         continue: "Continue",
         button: "Mark for reprint",
@@ -921,6 +921,9 @@ export const en = {
           toCollector: "Its collector",
           toMe: "Me",
           toPerson: "Another person",
+          /** The fourth choice: the admin prints these labels, from their own print queue. */
+          toPrint: "Me, and I will print them myself",
+          toPrintHint: "They go into your print queue, not the regular print run. You print the queue from Print runs.",
           personName: "Name of the person",
           /** Specimens ticked that cannot be marked, each with the reason in `blocker`. */
           blockedHeading: (count: number) => `${n(count)} ${count === 1 ? "specimen" : "specimens"} cannot be marked`,
@@ -938,6 +941,10 @@ export const en = {
           toCollectorOne: "It goes to its collector.",
           toMeOne: "It goes to you.",
           toPersonOne: (name: string) => `It goes to ${name}.`,
+          /** Of the labels that go to the admin, those they will print themselves. */
+          inMyQueue: (count: number) => (count === 1 ? "1 is in your print queue, for you to print." : `${n(count)} are in your print queue, for you to print.`),
+          inMyQueueOne: "It is in your print queue, for you to print.",
+          printQueueLink: "Open your print queue",
           notMarked: (count: number) => `${n(count)} ${count === 1 ? "label was" : "labels were"} not marked`,
           /** Why, as a count of the labels it applies to (REPRINT_BLOCKER). */
           unnumbered: (count: number) => (count === 1 ? "1 has no field number." : `${n(count)} have no field number.`),
@@ -1669,7 +1676,8 @@ export const en = {
          * Says what staff vouch for, and when the labels print. `settled`: the sample's season has settled, so it prints only once released;
          * `followsPoint`: its county and state are first worked out from its coordinates by the nightly update.
          */
-        hint: (labels: number, settled: boolean, followsPoint: boolean) => {
+        hint: (labels: number, settled: boolean, followsPoint: boolean, queue: string | null = null) => {
+          const run = queue === null ? "the next print run" : `${queue}'s next print run`;
           const n = labels === 1 ? "1 label" : `${labels} labels`;
           if (!settled) {
             return (
@@ -1681,8 +1689,8 @@ export const en = {
           return (
             `This sample is from a season that has settled, so its labels do not print. Release it only if you know its bees have no labels yet, from old Beeline or made by hand. ` +
             (followsPoint
-              ? `Once the nightly update has worked out its county and state from its coordinates, the next print run will print ${n}, unless a flag holds the sample back.`
-              : `The next print run will then print ${n}, unless a flag holds the sample back.`)
+              ? `Once the nightly update has worked out its county and state from its coordinates, ${run} will print ${n}, unless a flag holds the sample back.`
+              : `${queue === null ? "The next print run" : `${queue}'s next print run`} will then print ${n}, unless a flag holds the sample back.`)
           );
         },
         note: "Reason (optional)",
@@ -1691,6 +1699,8 @@ export const en = {
         because: (reason: string) => `Reason: ${reason}`,
         /** Shown on a settled sample whose release stands and that waits for nothing else, not on an active one. */
         releasedHint: "The next print run labels the bees that have no label yet.",
+        /** The same, when the sample's labels are in a person's print queue (beeline-h35m). */
+        releasedHintQueued: (queue: string) => `${queue}'s next print run labels the bees that have no label yet.`,
         /** Said to staff on a released settled sample that has a point and follows it, and has not been placed yet. */
         awaitingPlace: "Its labels print after the nightly update works out its county and state from its coordinates.",
         /** Said to staff on a released settled sample that has no coordinates: it cannot print without them. */
@@ -1703,6 +1713,25 @@ export const en = {
         busy: "Another change to the store got in the way, so nothing was done. Try again in a few minutes.",
         labelsInRun: "This sample's labels are in a print run that has not printed, which would keep them. Cancel the run first, or let it print.",
         countFollowsObservation: "This sample's specimen count comes from its iNaturalist observation, and a past season's count copied from iNaturalist is not printed.",
+      },
+      /**
+       * Staff printing a sample's own labels themselves (beeline-h35m): its first labels and its
+       * additional specimens go in the person's print queue, and their own run prints them.
+       */
+      printQueue: {
+        heading: "Who prints its labels",
+        /** Offered: the sample has labels waiting and is in nobody's queue. */
+        hint: "Its labels print in the regular print run. To print them yourself instead, put them in your print queue, and your own run prints them, with their field numbers.",
+        button: "Print its labels myself",
+        mine: "Its labels are in your print queue, so your own run prints them, not the regular print run.",
+        back: "Put it back in the regular print run",
+        /** Another person's queue: no button to take it. */
+        others: (name: string) => `Its labels are in ${name}'s print queue, so ${name}'s own run prints them, not the regular print run. ${name} can put them back, or staff can from Print runs.`,
+        /** Said to a reader who cannot move it: whose run prints the labels. */
+        readOnly: (name: string) => `Its labels are in ${name}'s print queue, so ${name}'s own run prints them, not the regular print run.`,
+        /** Offered nowhere: why not, in one sentence, where staff would look for the button. */
+        notReleased: "To print its labels yourself, release them for printing first (above): queueing does not release them.",
+        printing: "Its labels are in a print run that has not printed yet, so they cannot go in a print queue until that run prints or is canceled.",
       },
       /** Staff correcting how many specimens a trap sample holds, through the API (beeline-kgyd.4.4). */
       specimenCount: {
@@ -1723,13 +1752,14 @@ export const en = {
       additionalSpecimens: {
         /** The button that opens the form. */
         open: "Add additional specimens",
-        hint: "For bees found after the sample was counted. The next print run prints a label for each, numbered after the sample's last specimen.",
+        hint: (queue: string | null = null) =>
+          `For bees found after the sample was counted. ${queue === null ? "The next print run prints" : `${queue}'s next print run prints`} a label for each, numbered after the sample's last specimen.`,
         quantity: "How many additional specimens",
         note: "Note (optional)",
         save: "Ask for labels",
         /** The open request, as everyone sees it. */
-        pending: (quantity: number, name: string, when: string) =>
-          `${name} asked on ${when} for labels for ${n(quantity)} additional ${quantity === 1 ? "specimen" : "specimens"}. They go into the next print run.`,
+        pending: (quantity: number, name: string, when: string, queue: string | null = null) =>
+          `${name} asked on ${when} for labels for ${n(quantity)} additional ${quantity === 1 ? "specimen" : "specimens"}. They go into ${queue === null ? "the next print run" : `${queue}'s print queue, which ${queue} prints in their own run`}.`,
         changedFrom: (from: number, to: number) => `Changed from ${n(from)} to ${n(to)}.`,
         noteSaid: (note: string) => `Note: ${note}`,
         /** As a reprint waits: a flag that blocks printing stops these labels too. */
@@ -1943,6 +1973,9 @@ export const en = {
           reprintRequested: "reprint requested",
           /** Said to staff instead: the waiting reprint, or one in a print run not yet mailed, is going to someone other than the collector. */
           reprintGoingTo: (name: string) => `reprint going to ${name}`,
+          /** A waiting reprint that is in a person's print queue, not the program's run (beeline-h35m); `goingTo` is the person it is for when that is not the collector. */
+          reprintInQueue: (queue: string, goingTo: string | null) =>
+            `reprint in ${queue}'s print queue${goingTo === null ? "" : `, going to ${goingTo}`}`,
         },
       },
     },
@@ -2018,6 +2051,10 @@ export const en = {
         heading: "Label",
         /** The aria-label of the picture of the label, which has no text of its own: the six texts as printed, in reading order. */
         picture: (texts: string) => `The label as printed: ${texts}`,
+        /** The aria-label of the row of label pictures, which scrolls sideways when they do not fit. */
+        row: "Labels printed for this specimen",
+        /** The chip in the caption of the newest label's picture, shown only when the page draws more than one label. */
+        current: "current",
         /** Under the picture, when the run that holds this label has not printed yet. */
         notPrinted: "This label has not been printed yet.",
         /** Instead of the picture, on a sample whose location this reader may not see: the label prints it. */
@@ -2034,6 +2071,8 @@ export const en = {
         colPrepared: "Prepared",
         colPrinted: "Printed",
         colMailed: "Mailed",
+        /** In the Mailed column of a label from a run its printer kept: nothing was posted (print_run_kept_by_printer). */
+        keptByPrinter: "kept by the printer",
         notYet: "not yet",
         /** Beside a run whose label was a second print under the same number (gh-218). */
         reprint: "reprint",
@@ -2046,13 +2085,21 @@ export const en = {
       reprint: {
         heading: "Reprint",
         pending: (name: string, when: string) => `${name} asked on ${when} for this label to be printed again. It goes into the next print run, under the same field number.`,
+        /** The same, when the request is in a person's print queue: whose run prints it. */
+        pendingInQueue: (name: string, when: string, queue: string, mine: boolean) =>
+          `${name} asked on ${when} for this label to be printed again. It is in ${mine ? "your" : `${queue}'s`} print queue, so ${mine ? "you print" : `${queue} prints`} it in ${mine ? "your" : "their"} own print run, under the same field number.`,
+        queueHint: "Print it yourself instead of waiting for the regular print run: it goes into your print queue, and you print the queue from Print runs.",
+        queueBackHint: "It is in your print queue. Put it back if the regular print run should print it.",
+        queueOthersHint: (name: string) => `It is in ${name}'s print queue. Only ${name} can print it from there; put it back in the regular print run to let someone else print it.`,
+        printMyself: "Print it myself",
+        backToProgram: "Put it back in the regular print run",
         because: (reason: string) => `Reason: ${reason}.`,
         noteSaid: (note: string) => `Note: ${note}`,
         /** Under a waiting request that goes to someone other than the sample's collector. */
         sendsTo: (name: string) => `It goes to ${name} instead of the collector.`,
         /** A flag no waiver can set aside stops it, as it would stop a new label: a hold, a missing field, a hidden point. */
         waiting: "It will wait while the sample has a flag that blocks printing (shown beside the sample below).",
-        hint: "For staff. The label is printed in the next print run, after that run's new labels, with the field number it already has and the record as it stands then. The next page asks who receives it.",
+        hint: "For staff. The label is printed in a print run, after that run's new labels, with the field number it already has and the record as it stands then. The next page asks who receives it, and whether you print it yourself.",
         reason: "Reason",
         noReason: "No reason given",
         note: "Note (optional)",
@@ -3854,6 +3901,8 @@ export const en = {
       mailed: "Mailed",
       canceled: "Canceled",
     } as Record<string, string>,
+    /** A run for one person that printed and, since every label went to that person, needed no mailing. */
+    stateKept: "Printed, kept by the printer",
     /** The quick choices for why a label is reprinted (gh-218); none is required. */
     reprintReason: {
       never_received: "Never received",
@@ -3901,6 +3950,100 @@ export const en = {
       /** The POST found nothing pending, so no run was made. */
       nothingToPrepare: "Nothing was waiting to print in that scope, so no run was prepared.",
     },
+    /** Print queues (beeline-h35m): reprints a person prints themselves, in a run of their own. */
+    queue: {
+      heading: "Your print queue",
+      intro:
+        "Labels you chose to print yourself: reprints, and the labels of samples. Prepare a run from this queue to print them: they do not wait for the regular print run. A reprint keeps its field number, and a sample's new labels get theirs when you prepare the run. Put a sample's labels in your queue from the sample's page.",
+      empty: "Nothing is in your print queue. Mark a reprint and choose to print it yourself, move one that is waiting from the list below, or put a sample's labels in your queue from its page.",
+      samplesHeading: "Samples",
+      reprintsHeading: "Reprints",
+      colSample: "Sample",
+      colLabels: "Labels",
+      colSpecimen: "Specimen",
+      colCollector: "Collector",
+      colAsked: "Asked",
+      colGoesTo: "Goes to",
+      colStatus: "State",
+      status: {
+        waiting: "Waiting for your next run",
+        held: "Held back",
+        withdrawn: "Request taken back",
+        answered: "Already in a run",
+      } as Record<string, string>,
+      /**
+       * Why a queued sample's labels cannot print: its flags that block printing, named as the sample's flags are,
+       * its county and state not worked out yet, or its elevation being read again (which the run does when it is prepared).
+       */
+      sampleHeldBy: (flags: readonly string[], place: boolean, elevation: boolean) => {
+        const cannot = [...flags, ...(place ? ["its county and state are not worked out yet"] : [])];
+        const read = "its elevation is read when the run is prepared";
+        if (cannot.length === 0) return elevation ? `Held for now: ${read}.` : "Held for now.";
+        return `Cannot print: ${list(cannot)}.${elevation ? ` Also, ${read}.` : ""}`;
+      },
+      /** Why this label cannot print yet: the flags that hold it, named as the sample's flags are, or that it has no number. */
+      heldBy: (flags: readonly string[], noNumber: boolean, elevation: boolean) => {
+        const cannot = [...flags, ...(noNumber ? ["no field number"] : [])];
+        const read = "its elevation is read when the run is prepared";
+        if (cannot.length === 0) return `Held for now: ${read}.`;
+        return `Cannot print: ${list(cannot)}.${elevation ? ` Also, ${read}.` : ""}`;
+      },
+      /** In the queue's own section: the button, and the sentence said instead while nothing can print. */
+      prepare: "Prepare a run of my print queue",
+      prepareCount: (reprints: number, samples = 0) => {
+        const parts = [
+          ...(samples > 0 ? [`${n(samples)} ${samples === 1 ? "sample" : "samples"}`] : []),
+          ...(reprints > 0 ? [`${n(reprints)} ${reprints === 1 ? "reprint" : "reprints"}`] : []),
+        ];
+        return `${parts.join(" and ")} ${samples + reprints === 1 ? "is" : "are"} ready to print.`;
+      },
+      nothingReady: "Nothing in your print queue can print yet.",
+      goesToCollector: "its collector",
+      answered: (count: number) => `${n(count)} more ${count === 1 ? "is" : "are"} already in a run, printed or not.`,
+      backHeading: "Put back in the regular print run",
+      backHint: "Ticked reprints and samples go to the regular print run instead: the program's, or their atlas's when it prints its own labels.",
+      backButton: "Put the ticked labels back",
+      // Counts rather than one object, so /design/messages can call it with its sample values.
+      moved: (moved: number, taken: number, alreadyThere: number, inOthersQueue: number, elsewhere: number, samplesMoved = 0, noLabels = 0, notReleased = 0, inRun = 0) => {
+        const left: string[] = [];
+        if (noLabels > 0) left.push(`${n(noLabels)} ${noLabels === 1 ? "sample has" : "samples have"} no label waiting`);
+        if (notReleased > 0) left.push(`${n(notReleased)} ${notReleased === 1 ? "sample is" : "samples are"} from a settled season and ${notReleased === 1 ? "has" : "have"} not been released for printing, which queueing does not do`);
+        if (inRun > 0) left.push(`${n(inRun)} ${inRun === 1 ? "sample has" : "samples have"} labels in a print run that has not printed`);
+        if (taken > 0) left.push(`${n(taken)} ${taken === 1 ? "is" : "are"} no longer waiting, because a run took ${taken === 1 ? "it" : "them"} or ${taken === 1 ? "it was" : "they were"} withdrawn`);
+        if (alreadyThere > 0) left.push(`${n(alreadyThere)} ${alreadyThere === 1 ? "was" : "were"} already there`);
+        if (inOthersQueue > 0) left.push(`${n(inOthersQueue)} ${inOthersQueue === 1 ? "is" : "are"} in another person's print queue, which only that person's run or a hand-back empties`);
+        if (elsewhere > 0) left.push(`${n(elsewhere)} ${elsewhere === 1 ? "is" : "are"} no longer in that queue, because ${elsewhere === 1 ? "it was" : "they were"} moved or put back since the list was read`);
+        const done = [
+          ...(moved > 0 || samplesMoved === 0 ? [`${moved === 1 ? "1 reprint" : `${n(moved)} reprints`}`] : []),
+          ...(samplesMoved > 0 ? [`${samplesMoved === 1 ? "1 sample" : `${n(samplesMoved)} samples`}`] : []),
+        ];
+        return `${done.join(" and ")} ${moved + samplesMoved === 1 ? "was" : "were"} moved.${left.length === 0 ? "" : ` Not moved: ${left.join("; ")}.`}`;
+      },
+      everyone: {
+        heading: "Everyone's print queues",
+        intro: "Every person with reprints or samples in a print queue of their own, so one that was left behind can be put back in the regular print run.",
+        none: "Nobody has anything in a print queue.",
+        colPerson: "Person",
+        colWaiting: "Waiting",
+        colHeld: "Held back",
+        colSince: "Oldest",
+        handBack: "Put back in the regular print run",
+        handBackHint: "Moves everything waiting or held in this queue back to the regular print run: the program's, or the atlas's when it prints its own labels. The requests and samples are not changed.",
+      },
+      waiting: {
+        heading: "Reprints waiting for the regular print run",
+        intro: "Move reprints into your print queue to print them yourself. The request keeps its reason, note and date.",
+        none: "No reprints are waiting for the regular print run.",
+        colAsked: "Asked by",
+        colReason: "Reason",
+        colPrintable: "Can print",
+        yes: "yes",
+        held: "held back",
+        tick: (fieldNumber: string) => `Tick ${fieldNumber}`,
+        move: "Move the ticked reprints to my print queue",
+        more: (more: number) => `and ${n(more)} more not shown`,
+      },
+    },
     colRun: "Run",
     colScope: "Scope",
     colState: "State",
@@ -3922,6 +4065,8 @@ export const en = {
         | { code: "no_primary_collector"; sampleId: number }
         | { code: "determined"; printRunId: number; specimens: number }
         | { code: "atlas_not_printing"; atlasId: number }
+        | { code: "queue_and_atlas" }
+        | { code: "queue_person_unknown"; personId: number }
         | { code: "awaiting_elevation"; samples: number }
         | { code: "reprint_refused"; specimens: number; unnumbered: number; asked: number; printing: number },
     ) =>
@@ -3935,6 +4080,10 @@ export const en = {
               ? "A print run that has not printed yet already holds this label. Nothing was changed."
               : "This specimen has no field number, so there is no label to reprint. Nothing was changed."
           : `No label was asked for: of ${n(refusal.specimens)} specimens, ${n(refusal.asked)} ${refusal.asked === 1 ? "is" : "are"} already waiting, ${n(refusal.printing)} ${refusal.printing === 1 ? "is" : "are"} in a run that has not printed, and ${n(refusal.unnumbered)} ${refusal.unnumbered === 1 ? "has" : "have"} no field number.`
+        : refusal.code === "queue_and_atlas"
+        ? "No run was prepared: a run is for an atlas or for one person's print queue, not both."
+        : refusal.code === "queue_person_unknown"
+        ? "That person is not known to Beeline. Nothing was changed."
         : refusal.code === "atlas_not_printing"
         ? "No run was prepared: that atlas does not print its own labels, so its samples go in the run for everyone Oregon prints for."
         : refusal.code === "awaiting_elevation"
@@ -3954,13 +4103,22 @@ export const en = {
       preparedBy: (name: string, when: string) => `Prepared by ${name}, ${when}.`,
       scopeProgram: "Everyone Oregon prints for.",
       scopeAtlas: (name: string) => `${name} only.`,
+      /** A run of one person's print queue. */
+      scopePerson: (name: string) => `${name}'s print queue.`,
+      /** What a run's title says in place of an atlas's code, for a run of one person's queue. */
+      titleScope: (name: string) => `${name}'s queue`,
+      /** Said on such a run's page once nothing needs posting. */
+      keptByPrinter: "Every label in this run goes to the person who printed it, so nothing was posted.",
+      allToPrinter: "Every label in this run goes to the person who prints it, so there are no addresses to download and nothing to mail.",
       /** Said on a run's page when its Prepare left samples out (beeline-trl9). */
       heldForElevation: (samples: number) =>
         `${n(samples)} ${samples === 1 ? "sample was" : "samples were"} left out of this run: its elevation could not be read for ${
           samples === 1 ? "its" : "their"
         } present place just now. ${samples === 1 ? "It waits" : "They wait"} for the nightly update.`,
       counts: (labels: number, samples: number, collectors: number, sheets: number, reprints = 0) =>
-        `${n(labels)} ${labels === 1 ? "label" : "labels"} for ${n(samples)} ${samples === 1 ? "sample" : "samples"} from ${n(collectors)} ${collectors === 1 ? "collector" : "collectors"}, on ${n(sheets)} ${sheets === 1 ? "sheet" : "sheets"}.` +
+        reprints === labels && labels > 0
+          ? `${n(labels)} ${labels === 1 ? "reprint" : "reprints"} for ${n(samples)} ${samples === 1 ? "sample" : "samples"} from ${n(collectors)} ${collectors === 1 ? "collector" : "collectors"}, on ${n(sheets)} ${sheets === 1 ? "sheet" : "sheets"}.`
+          : `${n(labels)} ${labels === 1 ? "label" : "labels"} for ${n(samples)} ${samples === 1 ? "sample" : "samples"} from ${n(collectors)} ${collectors === 1 ? "collector" : "collectors"}, on ${n(sheets)} ${sheets === 1 ? "sheet" : "sheets"}.` +
         (reprints === 0
           ? ""
           : ` ${n(reprints)} of the labels ${reprints === 1 ? "is a reprint" : "are reprints"}, after the new ones.`),

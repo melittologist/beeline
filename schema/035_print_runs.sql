@@ -44,14 +44,28 @@ CREATE TABLE print_run (
   CHECK (mailed_at IS NULL OR mailed_at >= printed_at)
 );
 COMMENT ON TABLE print_run IS 'One batch act of printing labels (CONTEXT.md, Print run). Preparing it is the freeze: the run creates specimen rows for every pending printable sample in its scope, mints their field numbers (no occurrenceID: the museum database assigns that, ADR 0008), and snapshots each label in printed_label. State is derived from which timestamps are set (print_run_state): prepared → approved → printed → mailed, or canceled while unprinted. Once printed, the samples it covers stop following iNaturalist for date, locality and coordinates (printed_sample).';
-COMMENT ON COLUMN print_run.atlas_id IS 'The run''s scope. NULL is the ordinary run today: every atlas that does not print its own labels (absent from atlas_printing), plus samples collected outside any atlas (print_scope_sample). Set, the run covers that atlas only, whether or not it prints its own — which is how an atlas that does runs one.';
+COMMENT ON COLUMN print_run.atlas_id IS 'The run''s scope. NULL is the ordinary run today: every atlas that does not print its own labels (absent from atlas_printing), plus samples collected outside any atlas (print_scope_sample) — unless print_run_person has a row for the run, which makes it one person''s print queue instead. Set, the run covers that atlas only, whether or not it prints its own — which is how an atlas that does runs one. Never set together with a print_run_person row.';
 COMMENT ON COLUMN print_run.prepared_by IS 'Who froze it. The one author column that is a foreign key, because it is written at INSERT, before any label references the run.';
 COMMENT ON COLUMN print_run.approved_by IS 'Who proofed it and said print. A person entity_id, not a foreign key — see the note above the table.';
 COMMENT ON COLUMN print_run.printed_by IS 'Who marked the labels as on paper. The moment that matters: from printed_at the samples in this run are locked against upstream edits to date, locality and coordinates.';
-COMMENT ON COLUMN print_run.mailed_by IS 'Who marked the envelopes as sent. Per run for now; per collector when mailing addresses exist (beeline-1kb.6, beeline-1kb.16).';
+COMMENT ON COLUMN print_run.mailed_by IS 'Who marked the envelopes as sent. Per run for now; per collector when mailing addresses exist (beeline-1kb.6, beeline-1kb.16). For a run its printer kept (every label goes to the person whose print queue it printed, print_run_kept_by_printer) nothing is posted, so it is set with printed_by, in the same UPDATE and with the same time.';
 COMMENT ON COLUMN print_run.canceled_by IS 'Who canceled it. Only an unprinted run can be canceled, and cancelling destroys nothing: its labels stay as history, its specimens keep their rows with field_number cleared (individuated_specimen, schema/117, takes them out of the count), and its numbers stay burned in minted_field_number.';
 COMMENT ON COLUMN print_run.pdf_sha256 IS 'Hash of the sheets as first rendered, recorded so that a later re-render from printed_label can be checked byte-identical rather than assumed.';
 COMMENT ON COLUMN print_run.note IS 'Free text from the printer: what was odd about this run, why it was canceled.';
+
+-- A run for one person (beeline-h35m): their print queue, printed as an
+-- ordinary run. A satellite table, as atlas_printing is for an atlas, because
+-- print_run is referenced by its labels and a NOT NULL column cannot be added
+-- to it on a deployed store. The row is written in the transaction that
+-- prepares the run, and never changed. A run has either an atlas_id or a row
+-- here, never both (src/print-run.ts refuses the pair).
+CREATE TABLE print_run_person (
+  print_run_id INTEGER PRIMARY KEY REFERENCES print_run(entity_id),
+  person_id    INTEGER NOT NULL
+);
+COMMENT ON TABLE print_run_person IS 'The runs that print one person''s print queue (print_queue_event) and nobody else''s: a run has a row here when the person who prepared it took only what is queued for them: the first labels and additional specimens of the samples in their queue, which it freezes and numbers as the program''s run does, and the reprints in their queue. A run with no row is the program''s run or one atlas''s. Never changed after the run is prepared.';
+COMMENT ON COLUMN print_run_person.print_run_id IS 'The run, which holds only labels from this person''s queue.';
+COMMENT ON COLUMN print_run_person.person_id IS 'The person whose queue the run printed, and who prints it. A person entity_id, not a foreign key, as the author columns of print_run are not. When every label in the run goes to this person, marking it printed also marks it mailed, since nothing is posted.';
 
 -- The registry: the INSERT is the mint (ADR 0008 §5–6). Uniqueness among the
 -- numbers Beeline mints is this PRIMARY KEY and nothing else — no code
@@ -155,6 +169,35 @@ COMMENT ON TABLE reprint_request IS 'A request to print a specimen''s label agai
 COMMENT ON COLUMN reprint_request.reason IS 'Why, as one of the quick choices, or NULL: never_received (the label did not arrive), damaged (cut, marred or lost), data_corrected (the record was fixed after the label printed). The note can say more, or say it instead.';
 COMMENT ON COLUMN reprint_request.send_to_person_id IS 'The person entity_id the reprinted label goes to, or NULL for the sample''s primary collector. The admin who marks the reprint chooses: the collector, themselves, or another person (a lead who asked a colleague to mark it). A person who is the sample''s primary collector is the collector all the same (printed_label_recipient). Not a foreign key.';
 COMMENT ON COLUMN reprint_request.withdrawn_by IS 'Who took the request back before a run took it. A person entity_id, not a foreign key, so the withdrawing UPDATE touches no index.';
+
+-- Print queues (beeline-h35m). Each person can have labels queued for them to
+-- print themselves, in a run of their own, instead of waiting for the
+-- program's run. A queueing is a row of its own that is never changed, as
+-- sample_print_release_event is: a request's queue is its latest event, the
+-- one with the highest entity_id (view reprint_queue_person, schema/155), and
+-- a request with no event is in the program's run. Moving a request back is
+-- a new event with no person; the request itself is untouched, so its
+-- reason, note, who asked and when stay as they were. The ids are plain
+-- INTEGERs, not foreign keys, so nothing here can block a later change to
+-- the rows they name.
+CREATE TABLE print_queue_event (
+  entity_id          INTEGER PRIMARY KEY DEFAULT nextval('entity_id_seq'),
+  person_id          INTEGER,
+  reprint_request_id INTEGER,
+  sample_id          INTEGER,
+  decided_by         INTEGER NOT NULL,
+  decided_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  note               TEXT,
+  CHECK ((reprint_request_id IS NULL) <> (sample_id IS NULL))
+);
+COMMENT ON TABLE print_queue_event IS 'One decision about whose print run prints a label: a reprint request, or a sample''s own labels, put in a person''s print queue or put back in the program''s run. Rows are only ever added, never changed (beeline-h35m). A request''s or a sample''s queue is its latest event, the one with the highest entity_id; one with no event is in the program''s run, so nothing needs backfilling. A sample stays in the queue only until a run makes its first labels (sample_queue_person). The request or sample itself is not changed by a move.';
+COMMENT ON COLUMN print_queue_event.entity_id IS 'A draw from entity_id_seq, not an identity anyone refers to: the order the rows were written in, which makes a request''s latest event the one with the highest. decided_at is for people and is not compared.';
+COMMENT ON COLUMN print_queue_event.person_id IS 'Whose print queue the label is now in, or NULL for back in the program''s run. A person entity_id, not a foreign key.';
+COMMENT ON COLUMN print_queue_event.reprint_request_id IS 'The reprint request the decision is about. Exactly one of this and sample_id is set. A plain INTEGER, not a foreign key.';
+COMMENT ON COLUMN print_queue_event.sample_id IS 'The sample whose own labels the decision is about: its first labels and its open additional-specimens requests, which the freeze takes per sample. Exactly one of this and reprint_request_id is set. A plain INTEGER, not a foreign key.';
+COMMENT ON COLUMN print_queue_event.decided_by IS 'The person who made the move, who may be someone other than the queue''s person (an admin handing an abandoned queue back to the program). A person entity_id, not a foreign key.';
+COMMENT ON COLUMN print_queue_event.decided_at IS 'When the decision was written, UTC.';
+COMMENT ON COLUMN print_queue_event.note IS 'What the person said, or NULL when they said nothing.';
 
 -- Additional specimens (beeline-3vs.10): someone who may enter trap samples
 -- asks for labels for more specimens of a trap sample whose declared
