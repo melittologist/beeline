@@ -3762,11 +3762,16 @@ export function createApp({
       if (await isApplied(row.entity_id)) return c.redirect(uploadHref(row.entity_id), 303);
       return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept, { createAnyway: anyway, obasChecked, kinds }), false, notice)).text(), 409);
     };
-    // Planned, checked against the digest and claimed in one turn of the queue every decision about a person takes, so
-    // that a collector added or linked from the preview (which reads inside its turn whether the file is applied) is
-    // either in the plan this checks or comes after the claim, and is then refused. The page for a refusal is drawn after.
-    const verdict = await oneDecisionAtATime(async (): Promise<{ notice: "missing" | "changed" | "nothing_ticked" | "confirm_elsewhere" } | { notice?: undefined; claimed: Awaited<ReturnType<typeof claimUpload>> }> => {
-      const outcome = await uploadOutcome(c, row, kept, { createAnyway: anyway, obasChecked, kinds });
+    // The file is planned outside the queue every decision about a person takes, since planning a large file is slow and
+    // sign-ins wait on that queue. Only the claim is in a turn of it: there, the count of this upload's collector links
+    // (rows are only ever added) must be what it was before planning, so a collector added or linked from the preview
+    // meanwhile (which reads inside its own turn whether the file is applied) makes this refuse as changed, and one added
+    // after the claim is refused there. The page for a refusal is drawn after.
+    const linkCount = async () =>
+      Number((await db.selectFrom("upload_collector").select((eb) => eb.fn.countAll<number>().as("n")).where("upload_id", "=", row.entity_id).executeTakeFirstOrThrow()).n);
+    const linksBefore = await linkCount();
+    const outcome = await uploadOutcome(c, row, kept, { createAnyway: anyway, obasChecked, kinds });
+    const verdict = await (async (): Promise<{ notice: "missing" | "changed" | "nothing_ticked" | "confirm_elsewhere" } | { notice?: undefined; claimed: Awaited<ReturnType<typeof claimUpload>> }> => {
       if (outcome.kind !== "samples" || outcome.plan === null) return { notice: "missing" as const };
       if (digestOf(outcome.plan) !== asked) return { notice: "changed" as const };
       // The page is as it was shown, and every new row that could be made waits for a tick that was not given.
@@ -3778,8 +3783,12 @@ export function createApp({
       // shown is asked about again.
       const confirmed = new Set(String(body.get("confirm_elsewhere") ?? "").split(";"));
       if ((outcome.plan.otherPrograms ?? []).some((o) => !confirmed.has(o.code))) return { notice: "confirm_elsewhere" as const };
-      return { claimed: await claimUpload(db, { uploadId: row.entity_id, appliedBy: c.get("session").personId, plan: outcome.plan, now: new Date(), messages: m }) };
-    });
+      const plan = outcome.plan;
+      return oneDecisionAtATime(async () => {
+        if ((await linkCount()) !== linksBefore) return { notice: "changed" as const };
+        return { claimed: await claimUpload(db, { uploadId: row.entity_id, appliedBy: c.get("session").personId, plan, now: new Date(), messages: m }) };
+      });
+    })();
     if (verdict.notice !== undefined) {
       if (verdict.notice === "missing") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
       return showing(verdict.notice);
