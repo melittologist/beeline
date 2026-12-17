@@ -1816,13 +1816,13 @@ function SpecimenReprintBlock({
 function SpecimenLabels({
   m,
   labels,
-  labelPicture,
+  labelPictures,
   withheld,
   admin,
 }: {
   m: Messages;
   labels: readonly SpecimenLabelRow[];
-  labelPicture: LabelPicture | null;
+  labelPictures: readonly LabelPicture[];
   /** The sample's location is withheld from this reader, and the label prints it. */
   withheld: boolean;
   admin: boolean;
@@ -1837,14 +1837,28 @@ function SpecimenLabels({
         <Meta block>{c.legacy}</Meta>
       ) : (
         <>
-          {labelPicture !== null && (
-            <figure class="label-figure">
-              {raw(labelPicture.svg)}
-              {!labelPicture.printed && <Meta block>{c.notPrinted}</Meta>}
-            </figure>
-          )}
           {withheld && <Meta block>{c.withheld}</Meta>}
           <Meta block>{c.intro}</Meta>
+          {labelPictures.length > 0 && (
+            <div class="label-figures" tabindex={0} role="group" aria-label={c.row}>
+              {labelPictures.map((p) => (
+                <figure class={p.current && labelPictures.length > 1 ? "label-figure current" : "label-figure"}>
+                  {raw(p.svg)}
+                  {labelPictures.length > 1 && (
+                    <figcaption>
+                      {p.current && (
+                        <>
+                          <Chip tone="success">{c.current}</Chip>{" "}
+                        </>
+                      )}
+                      {m.printRuns.run.title(p.label.prepared_at, p.label.atlas_abbreviation)}
+                    </figcaption>
+                  )}
+                  {!p.printed && <Meta block>{c.notPrinted}</Meta>}
+                </figure>
+              ))}
+            </div>
+          )}
           <DataTable
             rows={labels}
             columns={[
@@ -1904,7 +1918,7 @@ export function SpecimenPage({
   events,
   findings,
   labels,
-  labelPicture,
+  labelPictures,
   reprint,
   photos = [],
   admin,
@@ -1915,8 +1929,8 @@ export function SpecimenPage({
   /** The sample's findings: its own become chips, this specimen's a card. */
   findings: readonly RecordFinding[];
   labels: readonly SpecimenLabelRow[];
-  /** The current label drawn as it printed, or null where there is none to draw (an imported specimen). */
-  labelPicture: LabelPicture | null;
+  /** Every label the specimen got, newest first, each drawn as it printed; empty for an imported specimen, or where the location is withheld. */
+  labelPictures: readonly LabelPicture[];
   /** A reprint waiting, and whether staff may ask for one (gh-218). */
   reprint: SpecimenReprint;
   /** The iNaturalist photos of observations that name this specimen. */
@@ -1973,7 +1987,7 @@ export function SpecimenPage({
         )}
       </Card>
       <Card>
-        <SpecimenLabels m={m} labels={labels} labelPicture={labelPicture} withheld={sample.location_withheld} admin={admin} />
+        <SpecimenLabels m={m} labels={labels} labelPictures={labelPictures} withheld={sample.location_withheld} admin={admin} />
         <SpecimenReprintBlock
           m={m}
           specimenId={specimen.specimen_id}

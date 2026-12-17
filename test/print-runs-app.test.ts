@@ -515,6 +515,66 @@ describe("reprints (gh-218)", () => {
     expect(canceled).not.toContain("label-image");
   });
 
+  /** Prints a first run, changes the sample's locality, and prepares (not yet prints) a reprint run: two labels, the newer with new text. */
+  async function withReprintRun(locality: string) {
+    const env = await printed();
+    await env.conn.run(`UPDATE sample SET locality = '${locality}' WHERE entity_id = ${env.ashSample}`);
+    expect((await env.post(`/specimens/${env.specimenId}/reprint`, {})).status).toBe(302);
+    const prepared = await env.post("/print-runs");
+    return { ...env, runPath: prepared.headers.get("location")! };
+  }
+
+  it("draws every label the specimen got, the newest marked current, each captioned by its run", async () => {
+    const env = await withReprintRun("Marys Peak meadow");
+    expect((await env.post(`${env.runPath}/approve`)).status).toBe(302);
+    expect((await env.post(`${env.runPath}/printed`)).status).toBe(302);
+    const labels = await specimenLabels(env.db, env.specimenId);
+    expect(labels).toHaveLength(2);
+    const page = await (await env.app.request(`/specimens/${env.specimenId}`)).text();
+    expect(page.match(/class="label-image"/g)).toHaveLength(2);
+    expect(page.match(/<figure class="label-figure/g)).toHaveLength(2);
+    expect(page.match(/<figure class="label-figure current"/g)).toHaveLength(1);
+    expect(page.match(/<figcaption>/g)).toHaveLength(2);
+    expect(page.match(/>current</g)).toHaveLength(1);
+    // One scrollable row of the pictures, after the intro and before the table.
+    expect(page).toContain('class="label-figures" tabindex="0" role="group" aria-label="Labels printed for this specimen"');
+    expect(page.indexOf("most recent one is correct")).toBeLessThan(page.indexOf('class="label-figures"'));
+    expect(page.indexOf('class="label-figures"')).toBeLessThan(page.indexOf("<table"));
+    // The page also names the sample's locality elsewhere, so read the labels' own text.
+    const drawn = [...page.matchAll(/aria-label="The label as printed: ([^"]*)"/g)].map((m) => m[1]);
+    expect(drawn).toHaveLength(2);
+    // The newer label comes first, and is the one marked current.
+    expect(drawn[0]).toContain("Marys Peak meadow");
+    expect(drawn[1]).toContain("Corvallis");
+    const figures = page.split("<figure ").slice(1, 3);
+    expect(figures[0]).toContain("label-figure current");
+    expect(figures[1]).not.toContain("label-figure current");
+    expect(figures[0]).toContain("<figcaption><span");
+    expect(page).not.toContain("has not been printed yet");
+  });
+
+  it("draws a canceled reprint's label nowhere, and the earlier printed label is then the current one and the only one", async () => {
+    const env = await withReprintRun("Marys Peak meadow");
+    expect((await env.post(`${env.runPath}/cancel`, { note: "wrong week" })).status).toBe(302);
+    const page = await (await env.app.request(`/specimens/${env.specimenId}`)).text();
+    expect(page.match(/class="label-image"/g)).toHaveLength(1);
+    expect(page).toContain("USA:OR:BentonCo Corvallis");
+    expect(page).not.toContain("USA:OR:BentonCo Marys Peak meadow");
+    expect(page).not.toContain("<figcaption>");
+    expect(page).not.toContain("label-figure current");
+    // The canceled run is still in the table.
+    expect(page).toContain("Canceled");
+  });
+
+  it("captions only when there are several, and says under a not-yet-printed one that it has not printed", async () => {
+    const env = await withReprintRun("Marys Peak meadow");
+    const page = await (await env.app.request(`/specimens/${env.specimenId}`)).text();
+    expect(page.match(/<figcaption>/g)).toHaveLength(2);
+    expect(page.match(/This label has not been printed yet\./g)).toHaveLength(1);
+    const single = await printed();
+    expect(await (await single.app.request(`/specimens/${single.specimenId}`)).text()).not.toContain("<figcaption>");
+  });
+
   it("asks for one label from the specimen page, which says so to staff and collector alike", async () => {
     const { app, appFor, post, specimenId } = await printed();
     const before = await (await app.request(`/specimens/${specimenId}`)).text();

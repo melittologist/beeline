@@ -1305,10 +1305,14 @@ export async function specimenPhotos(db: Kysely<Database>, specimenId: number): 
   return [...byObservation.values()].filter((g) => g.photos.length > 0);
 }
 
-/** The specimen's current label drawn as an SVG, and whether its run has printed yet. */
+/** One of the specimen's labels drawn as an SVG, with the label it was drawn from. */
 export interface LabelPicture {
   svg: string;
+  /** The label's own row, for the caption (its run's title) and for whether its run has printed yet. */
+  label: SpecimenLabelRow;
   printed: boolean;
+  /** This is the label {@link currentLabel} returns: the newest on a run that was not canceled. */
+  current: boolean;
 }
 
 /** The most recent label on a run that was not canceled: `labels` is newest first. */

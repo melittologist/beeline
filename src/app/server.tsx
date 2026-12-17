@@ -309,6 +309,7 @@ import { READER_KINDS, SUGGESTION_KINDS } from "./suggestions.js";
 import {
   gatherSample,
   currentLabel,
+  type LabelPicture,
   gatherSpecimen,
   loadSample,
   parsePage,
@@ -1606,14 +1607,21 @@ export function createApp({
     const { specimen, events, findings, labels, reprint, photos } = record;
     // The label prints the coordinates and locality, so a reader from whom
     // the sample's location is withheld gets no picture (record.ts, top).
-    const current = specimen.sample.location_withheld ? undefined : currentLabel(labels);
-    const labelPicture =
-      current?.texts == null
-        ? null
-        : {
-            svg: await renderLabelSvg(current.texts, m.record.specimen.labels.picture(labelTextsInOrder(current.texts).filter((t) => t !== "").join(", "))),
-            printed: current.printed_at !== null,
-          };
+    // Every label whose run was not canceled is drawn, newest first; a
+    // canceled run's label is not one the specimen got (it stays in the table).
+    const current = currentLabel(labels);
+    const labelPictures: LabelPicture[] = specimen.sample.location_withheld
+      ? []
+      : await Promise.all(
+          labels
+            .filter((l) => l.state !== "canceled" && l.texts !== null)
+            .map(async (l) => ({
+              svg: await renderLabelSvg(l.texts!, m.record.specimen.labels.picture(labelTextsInOrder(l.texts!).filter((t) => t !== "").join(", "))),
+              label: l,
+              printed: l.printed_at !== null,
+              current: l === current,
+            })),
+        );
     const title =
       specimen.field_number === null
         ? m.record.specimen.titleUnnumbered(specimen.specimen_number, specimen.sample.sample_number)
@@ -1623,7 +1631,7 @@ export function createApp({
         c,
         title,
         <SpecimenPage m={m} specimen={specimen} events={events} findings={findings}
-          labels={labels} labelPicture={labelPicture} reprint={reprint} photos={photos} admin={c.get("admin")} />,
+          labels={labels} labelPictures={labelPictures} reprint={reprint} photos={photos} admin={c.get("admin")} />,
       ),
     );
   });
