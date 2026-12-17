@@ -3222,7 +3222,7 @@ export const en = {
       /** Collectors the file names that Beeline can't place: listed for everyone who sees the upload. */
       collectorsHeading: "Collectors Beeline doesn't know",
       collectorsLede:
-        "A row that names one of them is left out until you say who they are: someone already in Beeline, or a new person. Doing so does not apply the file; the page then shows the rows as they will be made.",
+        "A new sample that names one of them is left out; for an existing sample, only its change of collectors waits. Say who they are: someone already in Beeline, or a new person. Doing so does not apply the file; the page then shows the rows as they will be made.",
       collectorsColumns: { name: "Name in the file", who: "Who they are" },
       collectorSpellings: (spellings: string, rows: number) => `${spellings} (${n(rows)} ${rows === 1 ? "row" : "rows"})`,
       collectorNotAdded: "Not added yet.",
@@ -3259,7 +3259,7 @@ export const en = {
       collectorFoundAfter: (rows: number) => `, so ${rows === 1 ? "that row names" : "those rows name"} them.`,
       /** Names of this upload that were linked to a person, here and on the page of the applied upload. */
       collectorsLinkedHeading: "Collectors named from this upload",
-      collectorsLinkedLede: "Until the file is applied, a link can be changed to another person, or removed, which makes the name unknown again. A person this upload added stays in Beeline either way.",
+      collectorsLinkedLede: "Until the file is applied, a link can be changed to another person, or removed. Removing a link drops this upload's choice, and the name is then matched as any other name is. A person this upload added stays in Beeline either way.",
       collectorLinkedFile: (spellings: string) => `${spellings}: `,
       /** The name as the applied page shows it, where the file is not read again. */
       collectorLinkedName: (name: string) => `${name}: `,

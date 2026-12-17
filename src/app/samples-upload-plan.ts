@@ -549,9 +549,14 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
   const noteOf = (r: Extract<NameResolution, { kind: "unknown" }>, name: string): string => (r.addable ? messages.uploads.notes.collectorNotKnown(name) : `${r.problem}.`);
   /** The first name of a list that is not placed, as a sentence for the row; null where every name is. */
   const unplaced = async (items: readonly string[]): Promise<string | null> => {
-    for (const name of items) {
+    for (const [i, name] of items.entries()) {
       const r = await resolver.resolve(name);
-      if (r.kind === "unknown") return noteOf(r, name);
+      if (r.kind !== "unknown") continue;
+      // The validator reads the list in order and stops at its first failure. Where that is an earlier entry (the same
+      // person twice), the failure is not this name's, and the validator's own message is the right one.
+      const before = await resolver.substitute(items.slice(0, i));
+      if (before.some((e) => e.trim() !== "") && "problem" in (await matchCollectors(conn, before, { staff: true, people }))) return null;
+      return noteOf(r, name);
     }
     return null;
   };

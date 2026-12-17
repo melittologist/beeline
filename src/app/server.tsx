@@ -3622,6 +3622,27 @@ export function createApp({
       const refusals: CollectorRefusal[] = [];
       const more = new Map<string, number[]>();
       const people = await readPeople(conn);
+      // A choice for a name that is no longer offered (another tab linked it) is not ignored: it is a no-op only where it
+      // picks the person the name is linked to now. Otherwise nothing is written for the whole request.
+      const links = await readLinks(conn, row.entity_id);
+      for (const name of new Set([...body.keys()].filter((k) => k.startsWith("choice:")))) {
+        const key = name.slice("choice:".length);
+        const picked = field(name);
+        if (offered.has(key) || picked === "" || picked === "leave") continue;
+        const current = links.get(key);
+        let same = false;
+        if (current !== undefined && current.person_id !== null) {
+          if (picked === "other") {
+            const found = await resolveOther(conn, people, field(`other:${key}`));
+            same = "personId" in found && found.personId === current.person_id;
+          } else if (picked === "add") {
+            // Adding again what the link already says: the person was added with exactly these names.
+            const display = displayNameOf({ given: field(`given:${key}`), family: field(`family:${key}`) });
+            same = people.some((x) => x.person_id === current.person_id && x.display_name === display);
+          } else same = picked === `person:${current.person_id}`;
+        }
+        if (!same) return { changed: true as const };
+      }
       const asking: ChosenName[] = [];
       for (const [key, group] of offered) {
         const choice = field(`choice:${key}`);

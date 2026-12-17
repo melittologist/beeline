@@ -457,6 +457,39 @@ describe("the add action plans outside the queue (bug 2)", () => {
   });
 });
 
+describe("a choice for a name that is no longer offered", () => {
+  it("refuses the whole request as changed when it picks someone else than the link has, and writes nothing", async () => {
+    const f = await uploadFixture();
+    const { location, id } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" }), newRow(2, { recordedBy: "Yara Yak" })]);
+    await f.conn.run(`INSERT INTO upload_collector VALUES (${id}, 'yarayak', 1, 'Yara Yak', ${f.volunteer}, false, ${f.staffer}, current_timestamp)`);
+    const before = await countPeople(f);
+    const res = await addPeople(f, location, { add: [["zedzebra", "Zed", "Zebra"]], existing: [["yarayak", String(f.staffer)]] });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain(esc(en.uploads.page.samplesChangedSince));
+    expect(await countPeople(f)).toBe(before);
+    expect(await links(f)).toEqual([["yarayak", f.volunteer, false]]);
+  });
+
+  it("redirects quietly when it resubmits what the link already says", async () => {
+    const f = await uploadFixture();
+    const { location, id } = await upload(f, [newRow(1, { recordedBy: "Yara Yak" })]);
+    await f.conn.run(`INSERT INTO upload_collector VALUES (${id}, 'yarayak', 1, 'Yara Yak', ${f.volunteer}, false, ${f.staffer}, current_timestamp)`);
+    const res = await addPeople(f, location, { existing: [["yarayak", String(f.volunteer)]] });
+    expect(res.status).toBe(303);
+    expect(await links(f)).toEqual([["yarayak", f.volunteer, false]]);
+  });
+});
+
+describe("the validator's message is kept when the unknown name is not what failed", () => {
+  it("names the duplicate for a row that lists a known collector twice and an unknown one", async () => {
+    const f = await uploadFixture();
+    const p = await plan(f, [newRow(1, { recordedBy: "Vera Volunteer | Vera Volunteer | Zed Zebra" })]);
+    const detail = newRows(p)[0]!.problems.map((x) => x.detail).join("\n");
+    expect(detail).toContain("is named twice");
+    expect(detail).not.toContain(en.uploads.notes.collectorNotKnown("Zed Zebra"));
+  });
+});
+
 describe("Apply and the add action in one queue (bug 2)", () => {
   it("refuses an Apply whose page was drawn before a link was written, because the link changes the plan", async () => {
     const f = await uploadFixture();
