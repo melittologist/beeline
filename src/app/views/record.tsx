@@ -34,6 +34,7 @@ import {
   Callout,
   Card,
   CheckboxField,
+  Carousel,
   Chip,
   DataTable,
   DetailList,
@@ -1837,26 +1838,28 @@ function SpecimenLabels({
         <Meta block>{c.legacy}</Meta>
       ) : (
         <>
-          {labelPictures.length > 0 && (
-            <div class="label-figures">
-              {labelPictures.map((p) => (
-                <figure class={p.current && labelPictures.length > 1 ? "label-figure current" : "label-figure"}>
-                  {raw(p.svg)}
-                  {labelPictures.length > 1 && (
-                    <figcaption>
-                      {p.current && (
-                        <>
-                          <Chip tone="success">{c.current}</Chip>{" "}
-                        </>
-                      )}
-                      {m.printRuns.run.title(p.label.prepared_at, p.label.atlas_abbreviation)}
-                    </figcaption>
-                  )}
-                  {!p.printed && <Meta block>{c.notPrinted}</Meta>}
-                </figure>
-              ))}
-            </div>
-          )}
+          <Carousel
+            className="label-carousel"
+            label={c.carouselLabel}
+            previous={c.newer}
+            next={c.older}
+            slides={labelPictures.map((p) => (
+              <figure class={p.current && labelPictures.length > 1 ? "label-figure current" : "label-figure"}>
+                {raw(p.svg)}
+                {labelPictures.length > 1 && (
+                  <figcaption>
+                    {p.current && (
+                      <>
+                        <Chip tone="success">{c.current}</Chip>{" "}
+                      </>
+                    )}
+                    {m.printRuns.run.title(p.label.prepared_at, p.label.atlas_abbreviation)}
+                  </figcaption>
+                )}
+                {!p.printed && <Meta block>{c.notPrinted}</Meta>}
+              </figure>
+            ))}
+          />
           {withheld && <Meta block>{c.withheld}</Meta>}
           <Meta block>{c.intro}</Meta>
           <DataTable

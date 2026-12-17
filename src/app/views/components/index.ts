@@ -13,6 +13,7 @@ export { Card } from "./card.js";
 export { Chip, TONES, type Tone } from "./chip.js";
 export { Callout, EmptyState } from "./feedback.js";
 export { FindingDetail } from "./finding.js";
+export { Carousel } from "./carousel.js";
 export { PhotoCarousel, type Photo } from "./photo-carousel.js";
 export { DetailList, type Detail } from "./details.js";
 export { CheckboxField, Field, SegmentedField, SelectField, TextField } from "./field.js";

@@ -2051,6 +2051,12 @@ export const en = {
         heading: "Label",
         /** The aria-label of the picture of the label, which has no text of its own: the six texts as printed, in reading order. */
         picture: (texts: string) => `The label as printed: ${texts}`,
+        /** The aria-label of the carousel of label pictures, which shows one label at a time. */
+        carouselLabel: "Labels printed for this specimen",
+        /** The carousel's button towards the start of the row, where the newest label is. */
+        newer: "Newer label",
+        /** The carousel's button towards the end of the row, where the earliest label is. */
+        older: "Older label",
         /** The chip in the caption of the newest label's picture, shown only when the page draws more than one label. */
         current: "current",
         /** Under the picture, when the run that holds this label has not printed yet. */

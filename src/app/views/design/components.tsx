@@ -266,7 +266,7 @@ export function DesignComponents({ m }: { m: Messages }) {
         width, so a portrait is never cropped to a landscape frame, and each carries its credit and licence. The row
         scrolls and stops on each photo with no script at all; the islands bundle adds Previous and Next, which are
         drawn hidden until it does, and disables each at its end of the row. One photo gets no buttons, and no photos
-        draws nothing.
+        draws nothing. The specimen page uses the same carousel for a specimen's labels, one label at a time.
       </p>
       <Specimen>
         <PhotoCarousel m={m} photos={PROGRAM_PHOTOS.WaBA ?? []} />
