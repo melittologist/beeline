@@ -1237,6 +1237,7 @@ export const en = {
     releasesLabelsEdit: "These dates are from a season that has settled. Saving a new specimen count releases its labels: once the nightly update has worked out its county and state from its coordinates, the next print run labels this sample's bees that have no label yet. Changing the coordinates, county, state or country sends it back to wait for that update.",
     trapCollectorNote: "has trap samples",
     fields: {
+      program: "Program",
       sampleNumber: "Sample number",
       collector: "Collector",
       otherCollector: (n: number) => `Collector ${n} (optional)`,
@@ -1254,6 +1255,8 @@ export const en = {
       locality: "Locality",
     },
     hints: {
+      program: "The program this sample was collected for. The form remembers the last one you chose.",
+      programChoose: "Choose a program",
       sampleNumber: "The next number in Oregon's series is filled in. Change it for another series or a trap code.",
       collector: "The first collector's name comes first on the label.",
       dateStart: "The day the traps went out.",

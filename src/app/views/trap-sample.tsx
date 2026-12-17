@@ -18,6 +18,7 @@ export function TrapSampleFormPage({
   problems,
   collectorNames,
   methods,
+  programs,
   action,
   sampleId,
   releasesLabels = false,
@@ -28,6 +29,8 @@ export function TrapSampleFormPage({
   collectorNames: readonly { name: string; trap: boolean }[];
   /** The codes of the methods the form offers (`methodCodes` with `trapOnly`, src/trap-sample.ts). */
   methods: readonly string[];
+  /** The programs the form offers, by code and name (`programChoices`, src/trap-sample.ts). */
+  programs: readonly { code: string; name: string }[];
   action: string;
   /** The sample being edited; absent when entering a new one. */
   sampleId?: number;
@@ -48,6 +51,14 @@ export function TrapSampleFormPage({
       <PageHeader title={sampleId === undefined ? t.newHeading : t.editHeading(form.sample_number)} lede={t.intro} />
       {Object.keys(problems).length > 0 && <Callout tone="blocking">{t.notSaved}</Callout>}
       <form method="post" action={action} class="form-column">
+        <SelectField
+          id="trap-program"
+          name="program"
+          label={t.fields.program}
+          value={form.program ?? ""}
+          options={[["", t.hints.programChoose], ...programs.map((p) => [p.code, p.name] as const)]}
+          hint={problem("program") ?? t.hints.program}
+        />
         <TextField id="trap-sample_number" name="sample_number" label={t.fields.sampleNumber} value={form.sample_number} hint={problem("sample_number") ?? t.hints.sampleNumber} />
         {Array.from({ length: COLLECTOR_SLOTS }, (_, i) => (
           <Combobox

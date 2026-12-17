@@ -96,6 +96,20 @@ export interface IdealLogicEmailFingerprintTable {
   fingerprint: string;
 }
 
+/** schema/182: the registrations that existed when the announcements step first ran. */
+export interface AnnouncementBaselineTable {
+  ideal_logic_id: string;
+  fingerprint: string;
+}
+
+/** schema/182: each registration the announcements step has acted on. */
+export interface AnnouncementAdditionTable {
+  ideal_logic_id: string;
+  fingerprint: string;
+  outcome: "added" | "refused";
+  decided_at: Generated<Date>;
+}
+
 export type RegistrationEvidence = "register_email" | "handle" | "sign_in_email" | "staff";
 
 /** schema/014: a decision about which registration is a person's; the latest per person is the answer. */
@@ -2855,6 +2869,8 @@ export interface Database {
   shared_login_number_range: SharedLoginNumberRangeTable;
   ideal_logic_registrant: IdealLogicRegistrantTable;
   ideal_logic_email_fingerprint: IdealLogicEmailFingerprintTable;
+  announcement_baseline: AnnouncementBaselineTable;
+  announcement_addition: AnnouncementAdditionTable;
   person_registration_event: PersonRegistrationEventTable;
   person_registration: PersonRegistrationView;
   person_mailing_event: PersonMailingEventTable;

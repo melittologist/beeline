@@ -86,6 +86,12 @@ swap_size_mb = 1024
   BEELINE_SYNC_PROJECTS = "18521,166376,99706"
   BEELINE_SWEEP_DAYS = "365"
 
+  # The Google Group the nightly Ideal Logic job adds new registrations to
+  # (beeline-w8ab.9). It acts only with ANNOUNCEMENTS_MODE set to dry-run or
+  # add, a setting that stays off here until docs/runbooks/announcements-group.md
+  # says otherwise.
+  ANNOUNCEMENTS_GROUP = "announcements@melittologist.org"
+
   # The databaseBackups folder on the OSU shared drive; the service account
   # in BEELINE_DRIVE_KEY writes to it. The sandbox's copies from before
   # cutover, and its final archive, sit in a subfolder that retention, which
@@ -98,6 +104,8 @@ swap_size_mb = 1024
 #                           BEELINE_ORIGIN's /auth/inat/callback
 #   SENTRY_DSN, BEELINE_FEEDBACK_EMAIL, FLY_METRICS_TOKEN (a read-only org
 #   token), ECDYSIS_USERNAME / ECDYSIS_PASSWORD
+#   BEELINE_GROUPS_KEY      the key of the service account that adds members to
+#                           the announcements group, the JSON whole
 #   IDEAL_LOGIC_KEY         the key for Ideal Logic's registrations API (100
 #                           requests a day)
 #   REGISTRATION_EMAIL_KEY  keys the fingerprints of registrations' email
