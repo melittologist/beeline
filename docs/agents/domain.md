@@ -8,27 +8,9 @@ codebase.
 - **[`CONTEXT.md`](../../CONTEXT.md)** at the repo root — the domain glossary.
 - **[`docs/adr/`](../adr/)** — read the ADRs that touch the area you're about to work in.
 
-This is a **single-context** repo: one `CONTEXT.md`, one `docs/adr/`, both at the root. There is
-no `CONTEXT-MAP.md` and no per-package context.
-
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest
-creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and
-`/improve-codebase-architecture`) creates them lazily when terms or decisions actually get
-resolved.
-
-## File structure
-
-```
-/
-├── CONTEXT.md
-├── docs/adr/
-│   ├── 0001-duckdb-first-with-portable-sql.md
-│   ├── 0002-entities.md
-│   └── …
-└── src/
-```
-
-ADRs are numbered sequentially from `0001`; a new one takes the next free number.
+This is a **single-context** repo: one `CONTEXT.md` and one `docs/adr/`, both at the root, with
+no `CONTEXT-MAP.md` and no per-package context. ADRs are numbered from `0001`; a new one takes
+the next free number.
 
 ## Use the glossary's vocabulary
 
@@ -39,7 +21,7 @@ exports; *membership* is not *administration*).
 
 If the concept you need isn't in the glossary yet, that's a signal — either you're inventing
 language the project doesn't use (reconsider) or there's a real gap (note it for
-`/domain-modeling`).
+the `domain-modeling` skill).
 
 ## Flag ADR conflicts
 

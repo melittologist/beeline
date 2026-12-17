@@ -18,9 +18,12 @@ one found while working is a bead (`beeline-d34`, `beeline-oyq`). Where this fil
 `.beads/PRIME.md` disagree — that file says to track work in beads —
 this file wins, and README.md is the authority behind it. When a GitHub discussion resolves into implementation work, the outcome becomes one or
 more beads that reference the issue by URL; the GitHub issue stays as the conversation.
+A question somebody has to decide, rather than implement, is a GitHub issue; a bead of type
+`decision` is not a way around that. The one exception is a question Peter will put to one
+staff member in person at a scheduled meeting: that is a bead blocking the meeting's bead
+(Peter, 2026-11-20). When offering to file something, say "a GitHub issue" or "a bead".
 
-The repo is public ([memory](https://github.com/melittologist/beeline)): no volunteer PII in either
-tracker.
+The repo is public, and so are beads: no volunteer contact details in either tracker.
 
 ## Beads conventions
 
@@ -43,11 +46,10 @@ Run `bd prime` for the full workflow context before starting.
 - **Dependencies**: `bd dep add <blocked> <blocker>` (or `bd dep <blocker> --blocks <blocked>`),
   `bd dep list <id>`, `bd dep tree <id>`.
 
-IDs are prefixed `beeline-` and are stable. The Dolt store is the source of truth, and
-`bd sync` syncs it over `refs/dolt/data` on the git remote: it pulls, stops on a conflict it
-can't settle, and pushes. That is the whole of syncing, with nothing to commit. `.beads/*.jsonl` is ignored (2026-10-23): a tracked
-export conflicted on every merge and duplicated the Dolt ref. `bd export -o <file>` writes one
-on demand.
+IDs are prefixed `beeline-` and are stable. Add to a bead's notes with `--append-notes`;
+`--notes` replaces them. Syncing is `bd sync` alone, as `.beads/PRIME.md` says.
+`.beads/*.jsonl` is ignored (2026-10-23), since a tracked export conflicted on every merge;
+`bd export -o <file>` writes one on demand.
 
 ## GitHub conventions
 
