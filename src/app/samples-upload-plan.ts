@@ -500,7 +500,7 @@ export interface SamplesPlanOptions {
   createAnyway?: ReadonlySet<number>;
   /** The box "I've checked these OBAS numbers" was ticked. */
   obasChecked?: boolean;
-  /** The upload the file came from, whose links from names to people are read (schema/182). Absent: none. */
+  /** The upload the file came from, whose links from names to people are read (schema/183). Absent: none. */
   uploadId?: number;
   /** The kinds of change to existing samples that were ticked; `DEFAULT_KINDS` when the page is first shown. */
   kinds?: ReadonlySet<SamplesUnit>;

@@ -1664,7 +1664,7 @@ export interface UploadAppliedTable {
   stopped_row: number | null;
 }
 
-/** Who staff said a collector name in a samples file means (schema/182, beeline-kgyd.4.13). */
+/** Who staff said a collector name in a samples file means (schema/183, beeline-kgyd.4.13). */
 export interface UploadCollectorTable {
   upload_id: number;
   /** The name folded to letters and digits (`foldName`). */

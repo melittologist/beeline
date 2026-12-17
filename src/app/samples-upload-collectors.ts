@@ -16,7 +16,7 @@ import type { LinkedCollector } from "./samples-upload-plan.js";
  *  1. The rule the trap form and staff's collector correction use (`matchName`, src/collector-match.ts): an id, an
  *     `inat:` entry, an exact display name, the folded name.
  *  2. Inside that rule, after an id or an `inat:` entry and before any display-name match: the person staff linked the
- *     name to from this upload's preview (`upload_collector`, schema/182), by the name folded to letters and digits.
+ *     name to from this upload's preview (`upload_collector`, schema/183), by the name folded to letters and digits.
  *     The link outranks both display-name matches, so a person added or renamed later to the same name, or to one that
  *     folds the same, cannot take the name from the person staff chose, and the rows always go to the person the page
  *     names. It also settles a name two people answer to.

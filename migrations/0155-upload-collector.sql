@@ -1,4 +1,4 @@
--- Migration for schema/182 (beeline-kgyd.4.13): the collectors staff added or named from a samples file's preview.
+-- Migration for schema/183 (beeline-kgyd.4.13): the collectors staff added or named from a samples file's preview.
 -- A new table, nothing to backfill.
 
 CREATE TABLE upload_collector (
