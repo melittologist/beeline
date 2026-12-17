@@ -2453,6 +2453,31 @@ export const en = {
    */
   taxonomy: {
     title: "Nomenclature",
+    /** The tabs between the animals' names and the plants' (beeline-dha8.1). The label is read aloud, never shown. */
+    tabs: { label: "Kinds of names", animals: "Animals", plants: "Plants" },
+    /** The Plants tab (beeline-dha8.1): the floral hosts samples name, and old Beeline's plant list against them. */
+    plants: {
+      lede: "The plants that samples name as their floral host, and whether old Beeline's plant list covers each.",
+      search: "Plant",
+      searchHint: "Any part of a scientific name, a family or a common name.",
+      colName: "Plant",
+      colRank: "Rank",
+      colFamily: "Family",
+      colSamples: "Samples",
+      colList: "Old Beeline's plant list",
+      /** The list has an entry for this very taxon. */
+      listed: "Listed",
+      /** The list has no entry for the taxon but one above it, whose name follows this word. */
+      under: "Under",
+      /** In the rows' count's link, for a screen reader. */
+      samplesOf: (name: string) => `Samples with ${name} as their host plant`,
+      found: (total: number) => `${n(total)} ${total === 1 ? "plant" : "plants"}`,
+      nothingFound: "No plant matches. Try fewer letters.",
+      empty: "No sample names a host plant yet.",
+      /** Said under the table when some samples have a host that no row counts. */
+      leftOut: (count: number) =>
+        `${n(count)} ${count === 1 ? "sample has" : "samples have"} a host plant that is not counted here, because it is not a plant, iNaturalist no longer uses its name for one plant, or Beeline has not read it yet.`,
+    },
     intro:
       "The taxonomic names applied to specimens, organized under the program's taxonomy, and their status in the Ecdysis museum database.",
     aboutEcdysis: "More about Ecdysis.",

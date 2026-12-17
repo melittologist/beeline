@@ -46,6 +46,8 @@ import { Glossary } from "./views/glossary.js";
 import { Calendar } from "./views/calendar.js";
 import { HowItWorks } from "./views/how-it-works.js";
 import { TaxonomyIndex, TaxonPage } from "./views/taxonomy.js";
+import { PlantsIndex } from "./views/nomenclature-plants.js";
+import { PLANTS_TAB, listPlants, parsePlantsQuery } from "./nomenclature-plants.js";
 import { AdminPage } from "./views/admin.js";
 import { ProgramIndex, ProgramPage, ProgramTabs } from "./views/programs.js";
 import { ProgramData, ProgramDataRefusal, type EcdysisUploadSection } from "./views/program-data.js";
@@ -2461,6 +2463,15 @@ export function createApp({
   // The whole tree as a file (beeline-7dve), read by everyone like the page:
   // names and totals, nobody's records.
   app.get(`${NOMENCLATURE}.csv`, async (c) => csv(c, await taxonomyCsv(db), "beeline-taxonomy"));
+
+  // The Plants tab (beeline-dha8.1): a single segment, so it is never taken
+  // for a rank and name. Read by everyone, like the Animals tab.
+  app.get(PLANTS_TAB, async (c) => {
+    const m = c.get("m");
+    const query = parsePlantsQuery(new URL(c.req.url).searchParams);
+    const list = await listPlants(db, query);
+    return c.html(await page(c, m.taxonomy.title, <PlantsIndex m={m} query={query} list={list} />));
+  });
 
   app.get(`${NOMENCLATURE}/:rank/:name`, async (c) => {
     const m = c.get("m");
