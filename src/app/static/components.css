@@ -40,6 +40,7 @@
   position: relative; /* the photos' offsetParent, for islands/carousel.ts */
   display: flex; gap: var(--space-3);
   overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+  scrollbar-color: var(--md-sys-color-outline) var(--md-sys-color-surface-variant);
 }
 .carousel-track > li { flex: none; scroll-snap-align: start; }
 /* min-content, so a caption wraps to its photo's width rather than widening it. */
@@ -1168,8 +1169,18 @@ code.secret { user-select: all; overflow-wrap: anywhere; }
 .label-figures {
   display: flex; gap: var(--space-4); margin: var(--space-3) 0 var(--space-4); padding-bottom: var(--space-2);
   overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+  scrollbar-color: var(--md-sys-color-outline) var(--md-sys-color-surface-variant);
 }
 .label-figure { flex: none; max-width: 100%; margin: 0; scroll-snap-align: start; }
+/* Labels that don't all fit should look as if they scroll: on a narrow screen
+   each one stops short of the row's width, so the edge of the next shows, and
+   the scrollbar is drawn rather than left to appear only while scrolling.
+   Chrome and Firefox read scrollbar-color; Safari reads the -webkit- rules. */
+.label-figures:has(> .label-figure + .label-figure) .label-figure { max-width: 85%; }
+@supports not (scrollbar-color: auto) {
+  .label-figures::-webkit-scrollbar { height: 10px; background: var(--md-sys-color-surface-variant); }
+  .label-figures::-webkit-scrollbar-thumb { background: var(--md-sys-color-outline); border-radius: 4px; }
+}
 /* With several labels the newest is marked by a stronger border and a caption chip. */
 .label-figure.current .label-image { border: 2px solid var(--md-sys-color-primary); }
 .label-figure figcaption { margin-top: var(--space-1); }
