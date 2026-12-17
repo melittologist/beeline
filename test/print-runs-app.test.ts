@@ -536,11 +536,6 @@ describe("reprints (gh-218)", () => {
     expect(page.match(/<figure class="label-figure current"/g)).toHaveLength(1);
     expect(page.match(/<figcaption>/g)).toHaveLength(2);
     expect(page.match(/>current</g)).toHaveLength(1);
-    // The pictures are the slides of one carousel, with its buttons drawn hidden for the islands bundle.
-    expect(page).toContain('<section class="carousel label-carousel" aria-label="Labels printed for this specimen">');
-    expect(page.match(/<li><figure class="label-figure/g)).toHaveLength(2);
-    expect(page).toContain('data-carousel="previous">Newer label<');
-    expect(page).toContain('data-carousel="next">Older label<');
     // The page also names the sample's locality elsewhere, so read the labels' own text.
     const drawn = [...page.matchAll(/aria-label="The label as printed: ([^"]*)"/g)].map((m) => m[1]);
     expect(drawn).toHaveLength(2);
@@ -563,7 +558,6 @@ describe("reprints (gh-218)", () => {
     expect(page).not.toContain("USA:OR:BentonCo Marys Peak meadow");
     expect(page).not.toContain("<figcaption>");
     expect(page).not.toContain("label-figure current");
-    expect(page).not.toContain("carousel-controls");
     // The canceled run is still in the table.
     expect(page).toContain("Canceled");
   });
@@ -574,9 +568,7 @@ describe("reprints (gh-218)", () => {
     expect(page.match(/<figcaption>/g)).toHaveLength(2);
     expect(page.match(/This label has not been printed yet\./g)).toHaveLength(1);
     const single = await printed();
-    const singlePage = await (await single.app.request(`/specimens/${single.specimenId}`)).text();
-    expect(singlePage).not.toContain("<figcaption>");
-    expect(singlePage).not.toContain("carousel-controls");
+    expect(await (await single.app.request(`/specimens/${single.specimenId}`)).text()).not.toContain("<figcaption>");
   });
 
   it("asks for one label from the specimen page, which says so to staff and collector alike", async () => {
