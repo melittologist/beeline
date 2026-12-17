@@ -3230,14 +3230,15 @@ export const en = {
       collectorSeveral: "More than one person fits this name. Choose who it is.",
       /**
        * The note beside a person offered as a choice, which tells look-alikes apart by what they have collected: how many
-       * samples, in which years, for which programs, and the iNaturalist login where there is one.
+       * samples, in which years, for which programs (joined, or empty), and the iNaturalist login where there is one (or empty).
+       * Positional, as every message is, so the proofing page can call it with placeholders.
        */
-      collectorPersonNote: (c: { samples: number; first: number | null; last: number | null; programs: readonly string[]; login: string | null }) =>
+      collectorPersonNote: (samples: number, first: number | null, last: number | null, programs: string, login: string) =>
         [
-          c.samples === 0 ? "No samples yet" : `${n(c.samples)} ${c.samples === 1 ? "sample" : "samples"}`,
-          c.samples === 0 || c.first === null || c.last === null ? null : c.first === c.last ? `${c.first}` : `${c.first}–${c.last}`,
-          c.programs.length === 0 ? null : c.programs.join(" / "),
-          c.login === null ? null : `iNaturalist @${c.login}`,
+          samples === 0 ? "No samples yet" : `${n(samples)} ${samples === 1 ? "sample" : "samples"}`,
+          samples === 0 || first === null || last === null ? null : first === last ? `${first}` : `${first}–${last}`,
+          programs === "" ? null : programs,
+          login === "" ? null : `iNaturalist @${login}`,
         ]
           .filter((x) => x !== null)
           .join(", "),

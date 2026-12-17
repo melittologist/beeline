@@ -73,7 +73,7 @@ export async function describePeople(conn: DuckDBConnection, ids: readonly numbe
     people.map((r): [number, PersonChoice] => {
       const id = Number(r.entity_id);
       const own = collected.get(id) ?? { samples: 0, first: null, last: null };
-      return [id, { person_id: id, display_name: r.display_name, note: en.uploads.page.collectorPersonNote({ ...own, programs: programs.get(id) ?? [], login: logins.get(id) ?? null }) }];
+      return [id, { person_id: id, display_name: r.display_name, note: en.uploads.page.collectorPersonNote(own.samples, own.first, own.last, (programs.get(id) ?? []).join(" / "), logins.get(id) ?? "") }];
     }),
   );
   return wanted.flatMap((id) => found.get(id) ?? []);

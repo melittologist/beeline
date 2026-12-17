@@ -108,6 +108,9 @@ const changeLink = async (f: UploadFixture, location: string, key: string, actio
   return f.app.request(`${location}/collector-link`, { method: "POST", headers: { origin: ORIGIN }, body });
 };
 const NO_SAMPLES = { samples: 0, first: null, last: null, programs: [], login: null };
+/** The person note from the parts the page reads, as the plan calls it. */
+const personNote = (c: { samples: number; first: number | null; last: number | null; programs: string[]; login: string | null }) =>
+  en.uploads.page.collectorPersonNote(c.samples, c.first, c.last, c.programs.join(" / "), c.login ?? "");
 /** A sample of this person, collected in this year, listing them first and then `others` as its collectors. */
 let sampleCounter = 0;
 const sampleOf = async (f: UploadFixture, person: number, year: number, others: number[] = []) => {
@@ -154,7 +157,7 @@ describe("the collectors the preview cannot place", () => {
       addable: true,
       given: "Zed",
       family: "Zebra",
-      candidates: [{ person_id: Number(zora), display_name: "Zora Zebra", note: en.uploads.page.collectorPersonNote(NO_SAMPLES) }],
+      candidates: [{ person_id: Number(zora), display_name: "Zora Zebra", note: personNote(NO_SAMPLES) }],
     });
     expect(newRows(p).every((r) => r.create === null)).toBe(true);
     // The row says to add them only because they can be added.
@@ -728,7 +731,7 @@ describe("choosing who a name is, without typing an id (Peter, 2026-12-17)", () 
     const { location, id } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" })]);
     const html = await pageOf(f, location);
     expect(html).toContain(`name="choice:zedzebra" value="person:${zora}"`);
-    expect(html).toContain(esc(en.uploads.page.collectorPersonNote(NO_SAMPLES)));
+    expect(html).toContain(esc(personNote(NO_SAMPLES)));
     expect(html).not.toContain('type="text" name="existing');
     expect((await addPeople(f, location, { existing: [["zedzebra", String(zora)]] })).status).toBe(303);
     expect(await links(f)).toEqual([["zedzebra", zora, false]]);
@@ -747,7 +750,7 @@ describe("choosing who a name is, without typing an id (Peter, 2026-12-17)", () 
     await sampleOf(f, second!, 2024);
     const { location } = await upload(f, [newRow(1, { recordedBy: "pat twin" })]);
     const html = await pageOf(f, location);
-    const note = en.uploads.page.collectorPersonNote;
+    const note = personNote;
     expect(note({ samples: 3, first: 2023, last: 2025, programs: ["OBA"], login: "pat_one" })).toBe("3 samples, 2023–2025, OBA, iNaturalist @pat_one");
     expect(html).toContain(esc(note({ samples: 3, first: 2023, last: 2025, programs: ["OBA"], login: "pat_one" })));
     // The second twin has the shared sample and one of their own, in two different years.
