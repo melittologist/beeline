@@ -631,6 +631,17 @@ describe("setSpecimenCount", () => {
     ]);
   });
 
+  it("answers with no queue field for a queued sample: whose queue holds a sample is not published (beeline-h35m)", async () => {
+    const { moveReprintsToQueue } = await import("../src/print-run.js");
+    const s = await setup();
+    const id = await trapSample(s);
+    const [[samId]] = (await rows(s.conn, `SELECT entity_id FROM person WHERE display_name = 'Sam Staff'`)) as [[number]];
+    await moveReprintsToQueue(s.conn, [], { toPersonId: samId, decidedBy: samId, sampleIds: [id], now: new Date() });
+    const saved = await set(s, id, "6");
+    expect(saved).toMatchObject({ ok: true, outcome: "saved", pending: 6 });
+    expect(Object.keys(saved)).not.toContain("queue");
+  });
+
   it("answers unchanged for the count it already has, and records nothing", async () => {
     const s = await setup();
     const id = await trapSample(s);

@@ -1134,7 +1134,7 @@ export function setSpecimenCount(deps: CorrectionDeps, actor: Actor, sampleId: n
   });
 }
 
-/** How many labels the next print run would print for a sample: 0 when it is not released, is released and waiting for the nightly to place it, or is held back by a flag. */
+/** How many labels the next run that takes it (the regular run, or its queue owner's own) would print for a sample: 0 when it is not released, is released and waiting for the nightly to place it, or is held back by a flag. */
 async function pendingNow(db: Kysely<Database>, sampleId: number): Promise<number> {
   const waiting = await sql<{ pending_count: number }>`SELECT pending_count FROM pending_print_sample WHERE sample_id = ${sampleId}`.execute(db);
   return waiting.rows[0] === undefined ? 0 : Number(waiting.rows[0].pending_count);

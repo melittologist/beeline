@@ -13,6 +13,9 @@ import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
  */
 
 const FILE = "0152-print-queue.sql";
+// 0153 changes four of the comments 0152 wrote and restates print_scope_sample, so the store is only as the schema
+// makes it once both have run (test/print-queue-samples-migration.test.ts holds 0153 on its own).
+const AFTER = "0153-print-queue-samples.sql";
 const VIEWS = ["reprint_queue_person", "pending_reprint_queue", "print_scope_reprint", "print_queue", "print_run_all_to_person", "print_run_kept_by_printer", "specimen_label"];
 const TABLES = ["print_queue_event", "print_run_person"];
 
@@ -52,7 +55,7 @@ describe("migration 0152: a person's print queue", () => {
     await conn.run(`COMMENT ON VIEW specimen_label IS 'old'`);
     await conn.run(`COMMENT ON COLUMN print_run.atlas_id IS 'old'`);
     await conn.run(`COMMENT ON COLUMN print_run.mailed_by IS 'old'`);
-    for (const view of ["print_run_all_to_person", "print_run_kept_by_printer", "print_queue", "pending_reprint_queue", "print_scope_reprint", "reprint_queue_person"]) await conn.run(`DROP VIEW ${view}`);
+    for (const view of ["print_queue_sample", "sample_queue_person", "print_run_all_to_person", "print_run_kept_by_printer", "print_queue", "pending_reprint_queue", "print_scope_reprint", "reprint_queue_person"]) await conn.run(`DROP VIEW ${view}`);
     for (const table of ["print_run_person", "print_queue_event"]) await conn.run(`DROP TABLE ${table}`);
     await conn.run(`CREATE VIEW print_scope_reprint AS
       SELECT p.* FROM printable_reprint p
@@ -60,12 +63,18 @@ describe("migration 0152: a person's print queue", () => {
       LEFT JOIN atlas_printing ap ON ap.atlas_id = sa.atlas_id
       WHERE ap.atlas_id IS NULL`);
     await conn.run(`COMMENT ON VIEW print_scope_reprint IS 'old'`);
+    await conn.run(`CREATE OR REPLACE VIEW print_scope_sample AS
+      SELECT p.sample_id, p.pending_count, p.additional_count FROM pending_print_sample p
+      LEFT JOIN sample_atlas sa ON sa.sample_id = p.sample_id
+      LEFT JOIN atlas_printing ap ON ap.atlas_id = sa.atlas_id
+      WHERE ap.atlas_id IS NULL`);
     expect(await definitions(conn)).not.toEqual(built.views);
     expect(await rows(conn, "SELECT count(*) FROM print_scope_reprint")).toEqual([[1n]]);
 
     const dir = await mkdtemp(join(tmpdir(), "migration-0152-"));
-    await copyFile(join(MIGRATIONS_DIR, FILE), join(dir, "9999-under-test.sql"));
-    expect(await migrate(conn, { dir })).toEqual(["9999-under-test.sql"]);
+    await copyFile(join(MIGRATIONS_DIR, FILE), join(dir, "9998-under-test.sql"));
+    await copyFile(join(MIGRATIONS_DIR, AFTER), join(dir, "9999-under-test.sql"));
+    expect(await migrate(conn, { dir })).toEqual(["9998-under-test.sql", "9999-under-test.sql"]);
 
     expect(await definitions(conn)).toEqual(built.views);
     expect(await runComments(conn)).toEqual(built.runs);

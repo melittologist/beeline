@@ -32,21 +32,6 @@ LEFT JOIN (
 ) l ON l.print_run_id = r.entity_id;
 COMMENT ON VIEW print_run_state IS 'Per print run: its state (prepared, approved, printed, mailed, canceled) derived from which timestamps are set, and how many labels, sheets, samples and collectors it holds, and how many of the labels are reprints. A canceled run keeps its counts: its labels stay as the record of what was prepared and never printed.';
 
--- What a run with no atlas covers: every pending sample whose atlas does not
--- print its own labels (no atlas_printing row, schema/010), and every pending
--- sample outside the atlases (either no sample_atlas row, or a row a human
--- set to no atlas). Oregon prints for the whole program today, so with
--- atlas_printing empty this is simply pending_print_sample; the table is what
--- lets one atlas take over its own printing without a code change. The
--- Prepare screen's counts and the freeze itself both read this view, so they
--- cannot disagree.
-CREATE VIEW print_scope_sample AS
-SELECT p.sample_id, p.pending_count, p.additional_count
-FROM pending_print_sample p
-LEFT JOIN sample_atlas sa ON sa.sample_id = p.sample_id
-LEFT JOIN atlas_printing ap ON ap.atlas_id = sa.atlas_id
-WHERE ap.atlas_id IS NULL;
-COMMENT ON VIEW print_scope_sample IS 'The pending samples an unscoped print run freezes: those filed under an atlas that does not print its own labels (absent from atlas_printing), or under no atlas at all. A run scoped to one atlas reads pending_print_sample joined to sample_atlas instead.';
 
 -- A label that goes to someone other than the sample's collector (the design
 -- is in docs/architecture/printing.md, Reprints): a reprint whose request
@@ -393,3 +378,60 @@ SELECT sample_id, CAST(waiting AS INTEGER) AS waiting
 FROM counted
 WHERE waiting > 0;
 COMMENT ON VIEW sample_labels_waiting IS 'Samples with specimens whose labels are not on paper yet, and how many: the declared ones in an active season or a settled one staff have released for printing, and in any season the additional specimens of a request that is open or in a run that has not printed. Printable or held back by a flag, and including specimens in a run that has not printed. The listings'' "waiting on labels" filter (beeline-3v33).';
+
+-- Whose print queue each sample is in (beeline-h35m, part 2): the sample's
+-- latest print_queue_event by entity_id, only when it names a person, only
+-- while no run has answered it, and only while the sample has labels waiting
+-- (sample_labels_waiting). A run answers it by making the sample's first
+-- labels (or an additional-specimens request's) after the event: an
+-- uncanceled run that minted a number for one of the sample's specimens, which
+-- is the registry row a first print has (schema/101). Both ids come from
+-- entity_id_seq, so "after" is "a higher entity_id". A canceled run answers
+-- nothing, so cancelling returns the sample to the queue with nothing written,
+-- as a canceled run makes a request open again in additional_specimen_request_state
+-- (schema/117). A reprint in a later run does not answer it: the sample's own
+-- labels are still waiting. A sample with nothing waiting (its count lowered, or
+-- its season settled without a release) is out of the queue for as long as
+-- nothing waits, and the regular run takes nothing for it; when labels wait
+-- again it is back in the same person's queue, until a run makes its labels or
+-- someone puts it back. Nothing is written when it leaves or returns.
+-- The anti-join is a LEFT JOIN tested on a column it does not equate
+-- (print_run_id), as DuckDB replaces a joined key with the other side's.
+CREATE VIEW sample_queue_person AS
+SELECT l.sample_id, l.person_id, l.decided_by, l.decided_at, l.note
+FROM (
+  SELECT e.entity_id, e.sample_id, e.person_id, e.decided_by, e.decided_at, e.note,
+         row_number() OVER (PARTITION BY e.sample_id ORDER BY e.entity_id DESC) AS recency
+  FROM print_queue_event e
+  WHERE e.sample_id IS NOT NULL
+) l
+LEFT JOIN (
+  SELECT DISTINCT sp.sample_id, m.print_run_id
+  FROM minted_field_number m
+  JOIN specimen sp ON sp.entity_id = m.specimen_id
+  JOIN print_run r ON r.entity_id = m.print_run_id
+  WHERE r.canceled_at IS NULL
+) answered ON answered.sample_id = l.sample_id AND answered.print_run_id > l.entity_id
+JOIN sample_labels_waiting w ON w.sample_id = l.sample_id
+WHERE l.recency = 1 AND l.person_id IS NOT NULL AND answered.print_run_id IS NULL;
+COMMENT ON VIEW sample_queue_person IS 'The samples whose labels are in a person''s print queue (person_id): the sample''s latest print_queue_event names that person, no uncanceled print run has made the sample''s first labels since (a run that did has answered the request, and a canceled run returns the sample here with nothing written), and it has labels waiting (sample_labels_waiting). A sample with nothing waiting is out of the queue for as long as nothing waits, so the regular run takes nothing for it either; when labels wait again (a raised count, a release, an additional-specimens request) it is back in the same person''s queue, until a run makes its labels or someone puts it back. Nothing is written when it leaves or returns. A sample with no event, or whose latest event puts it back in the program''s run, is not here. Includes samples whose labels cannot print yet (a flag, waiting for its place, an elevation being read again); print_queue_sample says which.';
+
+-- What a run with no atlas covers: every pending sample whose atlas does not
+-- print its own labels (no atlas_printing row, schema/010), and every pending
+-- sample outside the atlases (either no sample_atlas row, or a row a human
+-- set to no atlas), except the samples in a person's print queue
+-- (sample_queue_person), which only that person's run takes. Oregon prints for
+-- the whole program today, so with atlas_printing empty and no queue this is
+-- simply pending_print_sample; the table is what
+-- lets one atlas take over its own printing without a code change. The
+-- Prepare screen's counts and the freeze itself both read this view, so they
+-- cannot disagree.
+CREATE VIEW print_scope_sample AS
+SELECT p.sample_id, p.pending_count, p.additional_count
+FROM pending_print_sample p
+LEFT JOIN sample_atlas sa ON sa.sample_id = p.sample_id
+LEFT JOIN atlas_printing ap ON ap.atlas_id = sa.atlas_id
+LEFT JOIN sample_queue_person qp ON qp.sample_id = p.sample_id
+WHERE ap.atlas_id IS NULL
+  AND qp.person_id IS NULL;
+COMMENT ON VIEW print_scope_sample IS 'The pending samples an unscoped print run freezes: those filed under an atlas that does not print its own labels (absent from atlas_printing), or under no atlas at all, and not in a person''s print queue (sample_queue_person). A run scoped to one atlas reads pending_print_sample joined to sample_atlas instead, and leaves out the queued ones too.';

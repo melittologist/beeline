@@ -1338,7 +1338,7 @@ export interface PrintRunPersonTable {
 /**
  * One decision about whose print run prints a label (schema/035, beeline-h35m): only ever added. A reprint
  * request's queue is its latest event, the highest entity_id; no event means the program's run. Exactly one of
- * reprint_request_id and sample_id is set; no writer sets sample_id yet.
+ * reprint_request_id and sample_id is set. A sample's queue is its latest event too, until a run makes its first labels.
  */
 export interface PrintQueueEventTable {
   entity_id: Generated<number>;
@@ -2466,6 +2466,30 @@ export interface ReprintQueuePersonView {
   note: string | null;
 }
 
+/** Samples whose latest queue event names a person and that no run has answered yet (schema/155). */
+export interface SampleQueuePersonView {
+  sample_id: number;
+  person_id: number;
+  decided_by: number;
+  decided_at: Date;
+  note: string | null;
+}
+
+/** What a queued sample has come to: its labels can print (waiting) or cannot yet (held) (schema/171). */
+export type PrintQueueSampleStatus = "waiting" | "held";
+
+/** One sample in a person's print queue, with how many labels it has waiting and its status. */
+export interface PrintQueueSampleView {
+  person_id: number;
+  sample_id: number;
+  sample_number: string;
+  decided_by: number;
+  decided_at: Date;
+  note: string | null;
+  labels: number;
+  status: PrintQueueSampleStatus;
+}
+
 /** Each pending reprint that is in a person's print queue. */
 export interface PendingReprintQueueView {
   reprint_request_id: number;
@@ -2987,6 +3011,8 @@ export interface Database {
   printable_reprint: PendingReprintView;
   print_scope_reprint: PendingReprintView;
   reprint_queue_person: ReprintQueuePersonView;
+  sample_queue_person: SampleQueuePersonView;
+  print_queue_sample: PrintQueueSampleView;
   pending_reprint_queue: PendingReprintQueueView;
   print_queue: PrintQueueView;
   print_run_state: PrintRunStateView;
