@@ -1,6 +1,8 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
+import type { Kysely } from "kysely";
 import { resolver } from "../apply-person-overlay.js";
 import { findName, foldName, type MatchedCollector } from "../collector-match.js";
+import type { Database } from "../model.js";
 import type { PersonOverlayRow } from "../person-overlay.js";
 import type { LinkedCollector } from "./samples-upload-plan.js";
 
@@ -10,13 +12,19 @@ import type { LinkedCollector } from "./samples-upload-plan.js";
  * One rule names a collector for the preview and for applying, because applying plans the file again with the same
  * function. Each name is tried in this order:
  *
- *  1. The rule the trap form and staff's collector correction use (`matchName`, src/collector-match.ts).
- *  2. Where that finds nobody called that: the people staff linked to the name from this upload's preview
- *     (`upload_collector`, schema/182), by the name folded to letters and digits.
- *  3. Where that finds nobody too: the spellings old Beeline recorded for a person (`legacy_person_name`), folded the
- *     same way. If exactly one person has one, that is who is meant, and the page says so.
+ *  1. The rule the trap form and staff's collector correction use (`matchName`, src/collector-match.ts): an id, an
+ *     `inat:` entry, an exact display name.
+ *  2. Inside that rule, between the exact display name and the folded match: the person staff linked the name to from
+ *     this upload's preview (`upload_collector`, schema/182), by the name folded to letters and digits. The link
+ *     outranks the folded match, so a person added or renamed later to a name that folds the same cannot take the
+ *     name from the person staff chose. It also settles a name two people answer to.
+ *  3. Where that finds nobody called that: the spellings old Beeline recorded for a person (`legacy_person_name`),
+ *     folded the same way. If exactly one person has one, that is who is meant, and the page says so.
  *  4. Otherwise the name is unknown, and a row naming it is held. A name nobody is called may be added from the
- *     preview; a name two people answer to, and one that is not a name, may not.
+ *     preview. A link by id can place any name that has a letter or digit in it and is not an id or an `inat:` entry,
+ *     including a name two people answer to (`linkable`). A name that is not a name, an id that is nobody's and an
+ *     `inat:` entry can only be corrected in the file, so each is a group of its own (key `raw:<spelling>`) and is
+ *     never offered as a name, whatever other spellings the file has.
  *
  * Nobody is made here. Staff add people from the preview as an action of its own, which writes the links.
  */
@@ -30,8 +38,11 @@ export interface CollectorChoice {
   existing?: number;
 }
 
-/** The display name a person added from a choice has: the given and family names, as labels print them. */
-export const displayNameOf = (a: { given: string; family: string }): string => `${a.given.trim()} ${a.family.trim()}`;
+/** A name part with the runs of spaces inside it made one. */
+const tidy = (s: string): string => s.trim().replace(/\s+/g, " ");
+
+/** The display name a person added from a choice has: the given and family names, as labels print them, one space between. */
+export const displayNameOf = (a: { given: string; family: string }): string => `${tidy(a.given)} ${tidy(a.family)}`;
 
 /**
  * The given and family names a name is pre-filled with: the last word is the family name, as in "Ada Collector". A
@@ -45,19 +56,96 @@ export function splitName(name: string): { given: string; family: string } {
   return at < 0 ? { given: "", family: trimmed } : { given: trimmed.slice(0, at), family: trimmed.slice(at + 1) };
 }
 
-/** A row of `upload_collector`. */
+/** Whether a link by id can place a name: it is not an id and not an `inat:` entry, which the matcher reads first, and it has a letter or digit. */
+export const isLinkable = (name: string): boolean => !/^\d+$/.test(name) && !/^inat:/i.test(name) && foldName(name) !== "";
+
+/** The key of the group a spelling belongs to: its folded form where a link can place it, else the spelling itself, alone. */
+export const groupKeyOf = (name: string): string => (isLinkable(name) ? foldName(name) : `raw:${name}`);
+
+/** The link that counts for one name of an upload (the newest row, when it is not a removal). */
 export interface CollectorLink {
   key: string;
+  /** The first spelling the file had when it was linked. */
+  name: string;
   person_id: number;
   created: boolean;
 }
 
-/** What staff linked names of this upload to, by the folded name. */
+interface LinkRow {
+  name_key: string;
+  name: string;
+  person_id: number | bigint | null;
+  created: boolean;
+}
+
+/** What staff linked names of this upload to, by the folded name: for each name the newest row, left out where it is a removal. */
 export async function readLinks(conn: DuckDBConnection, uploadId: number): Promise<Map<string, CollectorLink>> {
-  const reader = await conn.runAndReadAll(`SELECT name_key, person_id, created FROM upload_collector WHERE upload_id = $1`, [uploadId] as never);
+  const reader = await conn.runAndReadAll(
+    `SELECT l.name_key, l.name, l.person_id, l.created
+       FROM upload_collector l
+      WHERE l.upload_id = $1
+        AND l.seq = (SELECT max(m.seq) FROM upload_collector m WHERE m.upload_id = l.upload_id AND m.name_key = l.name_key)`,
+    [uploadId] as never,
+  );
   const out = new Map<string, CollectorLink>();
-  for (const r of reader.getRowObjectsJS() as Array<{ name_key: string; person_id: number | bigint; created: boolean }>) {
-    out.set(r.name_key, { key: r.name_key, person_id: Number(r.person_id), created: r.created });
+  for (const r of reader.getRowObjectsJS() as unknown as LinkRow[]) {
+    if (r.person_id === null) continue;
+    out.set(r.name_key, { key: r.name_key, name: r.name, person_id: Number(r.person_id), created: r.created });
+  }
+  return out;
+}
+
+/**
+ * Records a link, a replacement or a removal (`personId` null) as a row of its own: nothing is changed or deleted. The
+ * caller holds the turn that serialises decisions about people, so the number it takes is not taken twice; the primary
+ * key refuses it if it were.
+ */
+export async function writeLink(
+  db: Kysely<Database>,
+  l: { uploadId: number; key: string; name: string; personId: number | null; created: boolean; by: number },
+): Promise<void> {
+  const last = await db.selectFrom("upload_collector").select((eb) => eb.fn.max("seq").as("seq")).where("upload_id", "=", l.uploadId).where("name_key", "=", l.key).executeTakeFirst();
+  await db
+    .insertInto("upload_collector")
+    .values({
+      upload_id: l.uploadId,
+      name_key: l.key,
+      seq: Number(last?.seq ?? 0) + 1,
+      name: l.name,
+      person_id: l.personId,
+      created: l.personId !== null && l.created,
+      decided_by: l.by,
+      decided_at: new Date().toISOString(),
+    })
+    .execute();
+}
+
+/** Where a name was linked in an earlier upload: offered as a suggestion for this one, never acted on. */
+export interface LinkSuggestion {
+  person_id: number;
+  display_name: string;
+  upload_id: number;
+  file_name: string;
+}
+
+/** For each of these names, the person it was last linked to in another upload (the newest link that is not a removal, a link since replaced not counting), when that person is still here. */
+export async function readSuggestions(conn: DuckDBConnection, uploadId: number, keys: readonly string[]): Promise<Map<string, LinkSuggestion>> {
+  const out = new Map<string, LinkSuggestion>();
+  if (keys.length === 0) return out;
+  const marks = keys.map((_, i) => `$${i + 2}`).join(", ");
+  const reader = await conn.runAndReadAll(
+    `SELECT l.name_key, l.person_id, p.display_name, l.upload_id, u.file_name
+       FROM upload_collector l
+       JOIN person p ON p.entity_id = l.person_id
+       JOIN upload u ON u.entity_id = l.upload_id
+      WHERE l.upload_id <> $1 AND l.name_key IN (${marks})
+        AND l.seq = (SELECT max(m.seq) FROM upload_collector m WHERE m.upload_id = l.upload_id AND m.name_key = l.name_key)
+      ORDER BY l.decided_at DESC, l.upload_id DESC`,
+    [uploadId, ...keys] as never,
+  );
+  for (const r of reader.getRowObjectsJS() as Array<{ name_key: string; person_id: number | bigint; display_name: string; upload_id: number | bigint; file_name: string }>) {
+    if (out.has(r.name_key)) continue;
+    out.set(r.name_key, { person_id: Number(r.person_id), display_name: r.display_name, upload_id: Number(r.upload_id), file_name: r.file_name });
   }
   return out;
 }
@@ -83,11 +171,19 @@ export type NameResolution =
   | { kind: "linked"; person: MatchedCollector; created: boolean; key: string }
   /** Found through a spelling old Beeline recorded. */
   | { kind: "old_spelling"; person: MatchedCollector }
-  /** `addable` is true for a name nobody is called, which staff may add or link; false for one that cannot be placed any better. */
-  | { kind: "unknown"; problem: string; addable: boolean; key: string };
+  /**
+   * `addable` is true for a name nobody is called, which staff may add. `linkable` is true where a link by id can place
+   * the name (everything addable, a name two people answer to, a spelling recorded for two people); false for a name
+   * that is not a name, an id that is nobody's and an `inat:` entry, which are corrected in the file.
+   */
+  | { kind: "unknown"; problem: string; addable: boolean; linkable: boolean; key: string };
 
 export interface NameResolver {
   resolve(name: string): Promise<NameResolution>;
+  /** The link of this upload that a spelling folds to, whatever the spelling now resolves to; undefined for a name no link can place. */
+  linkOf(name: string): CollectorLink | undefined;
+  /** Every link of this upload that counts, by folded name. */
+  links: ReadonlyMap<string, CollectorLink>;
   /**
    * The names of a list as the matcher is to read them: a name that is found through its upload's links or an old
    * spelling is replaced by its person's id, which the matcher reads before anything else.
@@ -98,6 +194,10 @@ export interface NameResolver {
 /** `people` is everyone Beeline knows. `uploadId` is the upload whose links are read; null for none. The resolver is made once for a file. */
 export async function nameResolver(conn: DuckDBConnection, people: readonly MatchedCollector[], uploadId: number | null): Promise<NameResolver> {
   const links = uploadId === null ? new Map<string, CollectorLink>() : await readLinks(conn, uploadId);
+  const personOf = (key: string): MatchedCollector | undefined => {
+    const link = links.get(key);
+    return link === undefined ? undefined : people.find((p) => p.person_id === link.person_id);
+  };
   // Read when first wanted: most files have no name it is needed for.
   let legacy: Map<string, Set<number>> | null = null;
   const cache = new Map<string, NameResolution>();
@@ -105,19 +205,20 @@ export async function nameResolver(conn: DuckDBConnection, people: readonly Matc
     const cached = cache.get(name);
     if (cached !== undefined) return cached;
     const done = async (): Promise<NameResolution> => {
-      const key = foldName(name);
-      const found = await findName(conn, name, people, true);
-      if ("person" in found) return { kind: "known", person: found.person };
+      const key = groupKeyOf(name);
+      const linkable = isLinkable(name);
+      const found = await findName(conn, name, people, true, linkable ? personOf : undefined);
+      if ("person" in found) {
+        const link = found.viaLink === true ? links.get(key) : undefined;
+        return link === undefined ? { kind: "known", person: found.person } : { kind: "linked", person: found.person, created: link.created, key };
+      }
       // Anything but a name nobody answers to cannot be placed better by looking further.
-      if (!found.nobody) return { kind: "unknown", problem: found.problem, addable: false, key };
-      const link = links.get(key);
-      const linked = link === undefined ? undefined : people.find((p) => p.person_id === link.person_id);
-      if (link !== undefined && linked !== undefined) return { kind: "linked", person: linked, created: link.created, key };
+      if (!found.nobody) return { kind: "unknown", problem: found.problem, addable: false, linkable, key };
       legacy ??= await readLegacySpellings(conn);
       const ids = [...(legacy.get(key) ?? [])].filter((id) => people.some((p) => p.person_id === id));
       if (ids.length === 1) return { kind: "old_spelling", person: people.find((p) => p.person_id === ids[0])! };
-      if (ids.length > 1) return { kind: "unknown", problem: `${name} was recorded for more than one person in old Beeline`, addable: false, key };
-      return { kind: "unknown", problem: found.problem, addable: true, key };
+      if (ids.length > 1) return { kind: "unknown", problem: `${name} was recorded for more than one person in old Beeline`, addable: false, linkable, key };
+      return { kind: "unknown", problem: found.problem, addable: true, linkable, key };
     };
     const result = await done();
     cache.set(name, result);
@@ -125,6 +226,8 @@ export async function nameResolver(conn: DuckDBConnection, people: readonly Matc
   };
   return {
     resolve,
+    links,
+    linkOf: (name) => (isLinkable(name) ? links.get(foldName(name)) : undefined),
     async substitute(items) {
       const out: string[] = [];
       for (const item of items) {
@@ -157,31 +260,71 @@ export function newPersonRows(a: { given: string; family: string }, author: stri
   return (
     [
       ["create", "yes"],
-      ["given_name", a.given.trim()],
-      ["family_name", a.family.trim()],
+      ["given_name", tidy(a.given)],
+      ["family_name", tidy(a.family)],
     ] as const
   ).map(([field, value]) => ({ person_ref: ref, field, value, author, reason }));
+}
+
+/**
+ * The person an earlier try at this decision made and did not link: one whose `create` row in the overlay has exactly
+ * this reason, which names the upload and the folded name, and whom no row of this upload's links for this name has
+ * named (a person whose link was taken back is not one lost, so adding the same name again is refused as taken).
+ * Found by that identity and never by display name, which could be an unrelated person. Null where there is none.
+ */
+export async function findUnlinked(
+  conn: DuckDBConnection,
+  people: readonly MatchedCollector[],
+  overlayRows: readonly PersonOverlayRow[],
+  uploadId: number,
+  key: string,
+  reason: string,
+): Promise<number | null> {
+  const made = overlayRows.filter((r) => r.field === "create" && r.reason === reason);
+  if (made.length === 0) return null;
+  const reader = await conn.runAndReadAll(`SELECT person_id FROM upload_collector WHERE upload_id = $1 AND name_key = $2 AND person_id IS NOT NULL`, [uploadId, key] as never);
+  const linkedBefore = new Set((reader.getRowObjectsJS() as Array<{ person_id: number | bigint }>).map((r) => Number(r.person_id)));
+  const overlay = await resolver(conn, overlayRows);
+  for (const r of made) {
+    const found = overlay.resolve(r.person_ref);
+    if (!("id" in found) || linkedBefore.has(found.id) || !people.some((p) => p.person_id === found.id)) continue;
+    return found.id;
+  }
+  return null;
 }
 
 /** Why one name's choice cannot be made. `reason` picks the sentence. */
 export type CollectorRefusal =
   | { key: string; reason: "both" }
   | { key: string; reason: "name_part" }
+  | { key: string; reason: "not_a_name"; name: string }
   | { key: string; reason: "not_a_person"; id: string }
   | { key: string; reason: "twice"; name: string }
   | { key: string; reason: "taken"; name: string };
 
 /**
- * Every choice checked before anything is written. A new person needs both parts of their name; their display name
- * must be distinct from the other new ones, in the exact words and folded; and not taken: by a person here, exactly
- * or folded, by a spelling old Beeline recorded, exactly (the person overlay's resolver) or folded. An existing
- * person must be a person. Returns the refusals, none when the choices are good.
+ * Every choice checked before anything is written. A new person needs both parts of their name, and a display name
+ * that is a name: not one that starts `inat:` (which the matcher would read as an account) and not one with no
+ * letter or digit. It must be distinct from the other new ones, in the exact words and folded; and not taken: by a
+ * person here, exactly or folded, by a spelling old Beeline recorded, exactly (the person overlay's resolver) or
+ * folded, or by a reference the overlay already has rows for (`name:<display name>`), which the new rows would
+ * overwrite, as when somebody was renamed in the app and so no longer has the name. `overlayRows` is the curated
+ * overlay and the app's merged. An existing person must be a person. `reused` names the keys whose person an earlier
+ * try already made (`findUnlinked`): they are linked, not made again, so their names are not checked. Returns the
+ * refusals, none when the choices are good.
  */
-export async function checkChoices(conn: DuckDBConnection, people: readonly MatchedCollector[], choices: readonly CollectorChoice[]): Promise<CollectorRefusal[]> {
+export async function checkChoices(
+  conn: DuckDBConnection,
+  people: readonly MatchedCollector[],
+  choices: readonly CollectorChoice[],
+  overlayRows: readonly PersonOverlayRow[] = [],
+  reused: ReadonlySet<string> = new Set(),
+): Promise<CollectorRefusal[]> {
   const refusals: CollectorRefusal[] = [];
   const legacy = choices.some((c) => c.add !== undefined) ? await readLegacySpellings(conn) : new Map<string, Set<number>>();
   const seen = new Map<string, string>();
-  const overlay = await resolver(conn);
+  const overlay = await resolver(conn, overlayRows);
+  const hasRows = new Set(overlayRows.map((r) => r.person_ref));
   for (const c of choices) {
     if (c.add !== undefined && c.existing !== undefined) {
       refusals.push({ key: c.key, reason: "both" });
@@ -191,13 +334,17 @@ export async function checkChoices(conn: DuckDBConnection, people: readonly Matc
       if (!people.some((p) => p.person_id === c.existing)) refusals.push({ key: c.key, reason: "not_a_person", id: String(c.existing) });
       continue;
     }
-    if (c.add === undefined) continue;
+    if (c.add === undefined || reused.has(c.key)) continue;
     if (c.add.given.trim() === "" || c.add.family.trim() === "") {
       refusals.push({ key: c.key, reason: "name_part" });
       continue;
     }
     const name = displayNameOf(c.add);
     const folded = foldName(name);
+    if (/^inat:/i.test(name) || folded === "") {
+      refusals.push({ key: c.key, reason: "not_a_name", name });
+      continue;
+    }
     if (seen.has(name) || seen.has(folded)) {
       refusals.push({ key: c.key, reason: "twice", name });
       continue;
@@ -206,26 +353,20 @@ export async function checkChoices(conn: DuckDBConnection, people: readonly Matc
     seen.set(folded, c.key);
     const found = overlay.resolve(`name:${name}`);
     const missing = "missing" in found && found.missing === true;
-    const taken = people.some((p) => p.display_name === name || foldName(p.display_name) === folded) || !missing || (legacy.get(folded)?.size ?? 0) > 0;
+    const taken = people.some((p) => p.display_name === name || foldName(p.display_name) === folded) || !missing || hasRows.has(`name:${name}`) || (legacy.get(folded)?.size ?? 0) > 0;
     if (taken) refusals.push({ key: c.key, reason: "taken", name });
   }
   return refusals;
 }
 
-/** Every name this upload linked, with the person's name now, for the page of an upload that was applied (the file is not read again). */
+/** Every name this upload linked that counts now, with the person's name now, for the page of an upload that was applied (the file is not read again). */
 export async function readLinkedCollectors(conn: DuckDBConnection, uploadId: number): Promise<LinkedCollector[]> {
-  const reader = await conn.runAndReadAll(
-    `SELECT l.name_key, l.person_id, l.created, p.display_name
-       FROM upload_collector l JOIN person p ON p.entity_id = l.person_id
-      WHERE l.upload_id = $1 ORDER BY p.display_name`,
-    [uploadId] as never,
-  );
-  return (reader.getRowObjectsJS() as Array<{ name_key: string; person_id: number | bigint; created: boolean; display_name: string }>).map((r) => ({
-    key: r.name_key,
-    spellings: [],
-    rows: 0,
-    person_id: Number(r.person_id),
-    display_name: r.display_name,
-    created: r.created,
-  }));
+  const links = await readLinks(conn, uploadId);
+  if (links.size === 0) return [];
+  const reader = await conn.runAndReadAll(`SELECT entity_id, display_name FROM person WHERE entity_id IN (${[...links.values()].map((l) => l.person_id).join(", ")})`);
+  const names = new Map((reader.getRowObjectsJS() as Array<{ entity_id: number | bigint; display_name: string }>).map((r) => [Number(r.entity_id), r.display_name]));
+  return [...links.values()]
+    .filter((l) => names.has(l.person_id))
+    .map((l) => ({ key: l.key, name: l.name, spellings: [], rows: 0, person_id: l.person_id, display_name: names.get(l.person_id)!, created: l.created }))
+    .sort((a, b) => (a.display_name < b.display_name ? -1 : a.display_name > b.display_name ? 1 : 0));
 }

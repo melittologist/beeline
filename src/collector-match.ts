@@ -24,9 +24,11 @@ import type { DuckDBConnection } from "@duckdb/node-api";
  * (src/apply-person-overlay.ts), which also knows every spelling legacy
  * promotion recorded for a person. The trap form and staff's collector
  * correction use only these three rules. The samples file reads two more where
- * these find nobody, in src/app/samples-upload-collectors.ts: the names staff
- * linked to a person from that upload's preview, then the spellings legacy
- * promotion recorded, folded as below. It is also wider than promotion's own key
+ * these find nobody, in src/app/samples-upload-collectors.ts: the person
+ * staff linked the name to from that upload's preview (read after an id, an
+ * `inat:` entry and an exact display name, and before the folded match, so a
+ * person added or renamed later cannot take the name from the person staff
+ * chose), then the spellings legacy promotion recorded, folded as below. It is also wider than promotion's own key
  * (`legacy_name_key`, ingest/promote-legacy.sql), which keeps only a to z and
  * so drops an accented letter rather than reading it as its base letter. It
  * reads display names alone because they are what staff and collectors see
@@ -69,7 +71,13 @@ export async function findName(
   entry: string,
   people: readonly MatchedCollector[],
   staff: boolean,
-): Promise<{ person: MatchedCollector } | { problem: string; nobody: boolean }> {
+  /**
+   * The person a folded name was linked to, for a caller that has links (the samples file's preview). Read after an
+   * id, an `inat:` entry and one exact display-name match, before the folded match; a link also settles a name that
+   * two people answer to. Absent: the three rules above, as every other caller reads them.
+   */
+  linked?: (key: string) => MatchedCollector | undefined,
+): Promise<{ person: MatchedCollector; viaLink?: true } | { problem: string; nobody: boolean }> {
   const refused = (problem: string, nobody = false) => ({ problem, nobody });
   // Staff can tell people apart by id and add them on /unclaimed or /people; a collector cannot reach either.
   const tellApart = staff ? "name one by their id or iNaturalist login" : "ask staff to tell them apart";
@@ -96,8 +104,10 @@ export async function findName(
   }
   const exact = people.filter((p) => p.display_name === entry);
   if (exact.length === 1) return { person: exact[0]! };
-  if (exact.length > 1) return refused(`${exact.length} people are called ${entry}; ${tellApart}`);
   const key = foldName(entry);
+  const viaLink = key === "" ? undefined : linked?.(key);
+  if (viaLink !== undefined) return { person: viaLink, viaLink: true };
+  if (exact.length > 1) return refused(`${exact.length} people are called ${entry}; ${tellApart}`);
   if (key === "") return refused(`${JSON.stringify(entry)} is not a name`);
   const folded = people.filter((p) => foldName(p.display_name) === key);
   if (folded.length === 1) return { person: folded[0]! };

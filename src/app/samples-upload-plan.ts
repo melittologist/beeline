@@ -1,7 +1,7 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { sql, type Kysely } from "kysely";
 import { foldName, matchCollectors, readPeople } from "../collector-match.js";
-import { nameResolver, peopleOfFamily, splitName, type NameResolution } from "./samples-upload-collectors.js";
+import { nameResolver, peopleOfFamily, readSuggestions, splitName, type LinkSuggestion, type NameResolution } from "./samples-upload-collectors.js";
 import type { Database } from "../model.js";
 import { oregonToday } from "../oregon-today.js";
 import { en } from "./messages/en.js";
@@ -242,8 +242,12 @@ export interface UnknownCollector {
   rows: number;
   /** The matcher's sentence. */
   problem: string;
-  /** Staff can add them as a new person or name an existing one: nobody is called this, and it is a name. */
+  /** Staff can add them as a new person: nobody is called this, and it is a name. A group is decided by its spellings, which all fold alike and so are all addable or none is; a spelling that is only digits or starts `inat:` is a group of its own, never addable. */
   addable: boolean;
+  /** Staff can name the person it means by id: addable, and also a name two people answer to or a spelling old Beeline recorded for two. Not an id nobody has, an `inat:` entry or a spelling with no letter or digit, which are corrected in the file. */
+  linkable: boolean;
+  /** Where the same name was linked in an earlier upload, to fill the id box with; staff still submit it. */
+  suggestion: LinkSuggestion | null;
   /** The given and family names to add them with, read from the name. */
   given: string;
   family: string;
@@ -264,7 +268,9 @@ export interface FoundCollector {
 export interface LinkedCollector {
   /** The name folded to letters and digits. */
   key: string;
-  /** Every spelling the file has, in order; empty where the file is not read (an applied upload's page). */
+  /** The first spelling the file had when it was linked. */
+  name: string;
+  /** Every spelling the file has that folds to the name, in order; empty where the file is not read (an applied upload's page) or does not have it now. */
   spellings: string[];
   rows: number;
   person_id: number;
@@ -529,9 +535,10 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
 
   // What each name in a list of collectors comes to, once for the file: the names that come to nobody, grouped by their
   // folded form; those found through an old spelling; and those staff linked to a person; each with their rows.
-  const unknown = new Map<string, { spellings: Set<string>; rows: Set<number>; problem: string; addable: boolean }>();
+  const unknown = new Map<string, { spellings: Set<string>; rows: Set<number>; problem: string; addable: boolean; linkable: boolean }>();
   const found = new Map<string, { rows: Set<number>; person_id: number; display_name: string }>();
-  const linked = new Map<string, { spellings: Set<string>; rows: Set<number>; person_id: number; display_name: string; created: boolean }>();
+  // Every link of this upload, however the name now resolves: the file's spellings and rows are added as they are met.
+  const linked = new Map<string, { spellings: Set<string>; rows: Set<number> }>();
   /** What a row says of a name that is not placed: the sentence for a name that may be added, else the matcher's. */
   const noteOf = (r: Extract<NameResolution, { kind: "unknown" }>, name: string): string => (r.addable ? messages.uploads.notes.collectorNotKnown(name) : `${r.problem}.`);
   /** The first name of a list that is not placed, as a sentence for the row; null where every name is. */
@@ -545,14 +552,18 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
   const noteNames = async (items: string[], row: number) => {
     for (const name of items) {
       const r = await resolver.resolve(name);
-      if (r.kind === "old_spelling") {
-        (found.get(name) ?? found.set(name, { rows: new Set(), person_id: r.person.person_id, display_name: r.person.display_name }).get(name)!).rows.add(row);
-      } else if (r.kind === "linked") {
-        const kept = linked.get(r.key) ?? linked.set(r.key, { spellings: new Set(), rows: new Set(), person_id: r.person.person_id, display_name: r.person.display_name, created: r.created }).get(r.key)!;
+      const link = resolver.linkOf(name);
+      if (link !== undefined) {
+        const kept = linked.get(link.key) ?? linked.set(link.key, { spellings: new Set(), rows: new Set() }).get(link.key)!;
         kept.spellings.add(name);
         kept.rows.add(row);
+      }
+      if (r.kind === "old_spelling") {
+        (found.get(name) ?? found.set(name, { rows: new Set(), person_id: r.person.person_id, display_name: r.person.display_name }).get(name)!).rows.add(row);
       } else if (r.kind === "unknown") {
-        const kept = unknown.get(r.key) ?? unknown.set(r.key, { spellings: new Set(), rows: new Set(), problem: `${r.problem}.`, addable: r.addable }).get(r.key)!;
+        const kept = unknown.get(r.key) ?? unknown.set(r.key, { spellings: new Set(), rows: new Set(), problem: `${r.problem}.`, addable: r.addable, linkable: r.linkable }).get(r.key)!;
+        // Spellings of one group fold alike and so are answered alike; a group is addable only if each spelling is.
+        kept.addable &&= r.addable;
         kept.spellings.add(name);
         kept.rows.add(row);
       }
@@ -849,16 +860,34 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
   const counts = countRows(results);
   const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const sameFamily = await peopleOfFamily(conn, [...unknown.values()].filter((g) => g.addable).map((g) => splitName([...g.spellings][0]!).family));
+  const suggestions = options.uploadId === undefined ? new Map<string, LinkSuggestion>() : await readSuggestions(conn, options.uploadId, [...unknown].filter(([, g]) => g.linkable).map(([key]) => key));
   const unknownCollectors: UnknownCollector[] = [...unknown]
     .map(([key, g]): UnknownCollector => {
       const name = [...g.spellings][0]!;
       const parts = splitName(name);
-      return { key, name, spellings: [...g.spellings], rows: g.rows.size, problem: g.problem, addable: g.addable, given: parts.given, family: parts.family, sameFamily: g.addable ? (sameFamily.get(foldName(parts.family)) ?? []) : [] };
+      return {
+        key,
+        name,
+        spellings: [...g.spellings],
+        rows: g.rows.size,
+        problem: g.problem,
+        addable: g.addable,
+        linkable: g.linkable,
+        suggestion: suggestions.get(key) ?? null,
+        given: parts.given,
+        family: parts.family,
+        sameFamily: g.addable ? (sameFamily.get(foldName(parts.family)) ?? []) : [],
+      };
     })
     .sort(byName);
   const foundCollectors: FoundCollector[] = [...found].map(([name, f]) => ({ name, rows: f.rows.size, person_id: f.person_id, display_name: f.display_name })).sort(byName);
-  const linkedCollectors: LinkedCollector[] = [...linked]
-    .map(([key, l]) => ({ key, spellings: [...l.spellings], rows: l.rows.size, person_id: l.person_id, display_name: l.display_name, created: l.created }))
+  const linkedCollectors: LinkedCollector[] = [...resolver.links.values()]
+    .flatMap((l) => {
+      const person = people.find((p) => p.person_id === l.person_id);
+      if (person === undefined) return [];
+      const seen = linked.get(l.key);
+      return [{ key: l.key, name: l.name, spellings: [...(seen?.spellings ?? [])], rows: seen?.rows.size ?? 0, person_id: person.person_id, display_name: person.display_name, created: l.created }];
+    })
     .sort((a, b) => (a.display_name < b.display_name ? -1 : a.display_name > b.display_name ? 1 : 0));
   const split = () => emptySplit();
   const changes: ChangesSummary = {

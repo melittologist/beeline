@@ -1655,8 +1655,13 @@ export interface UploadCollectorTable {
   upload_id: number;
   /** The name folded to letters and digits (`foldName`). */
   name_key: string;
-  person_id: number;
-  /** The upload's preview added the person; false for a person who was already here. */
+  /** Counts the rows of one name in one upload from 1; the highest counts. */
+  seq: number;
+  /** The first spelling of the name in the file. */
+  name: string;
+  /** The person the name means; null for a removal. */
+  person_id: number | null;
+  /** The upload's preview added the person; false for a person who was already here, and for a removal. */
   created: boolean;
   decided_by: number;
   decided_at: Timestamped;

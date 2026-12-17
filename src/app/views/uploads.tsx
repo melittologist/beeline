@@ -258,28 +258,36 @@ function CollectorsUnknown({ m, upload, collectors, samples }: { m: Messages; up
         {
           label: p.collectorsColumns.who,
           cell: (c) => {
-            if (!c.addable) return c.problem;
-            if (!form) return p.collectorNotAdded;
+            if (!c.linkable) return `${c.problem} ${p.collectorCannotPlace}`;
+            if (!form) return c.addable ? p.collectorNotAdded : c.problem;
             const kept = samples!.collectorForm.get(c.key);
+            const suggested = kept === undefined && c.suggestion !== null;
             return (
               <>
+                {c.addable ? (
+                  <>
+                    <label>
+                      <input type="checkbox" name="add" value={c.key} checked={kept?.add ?? false} aria-label={p.collectorAdd(c.name)} /> {p.collectorAdd(c.name)}
+                    </label>
+                    <div class="collector-names">
+                      <label>
+                        {p.collectorGivenLabel}
+                        <input type="text" name={`given:${c.key}`} value={kept?.given ?? c.given} aria-label={p.collectorGiven(c.name)} />
+                      </label>
+                      <label>
+                        {p.collectorFamilyLabel}
+                        <input type="text" name={`family:${c.key}`} value={kept?.family ?? c.family} aria-label={p.collectorFamily(c.name)} />
+                      </label>
+                    </div>
+                  </>
+                ) : (
+                  <div>{c.problem}</div>
+                )}
                 <label>
-                  <input type="checkbox" name="add" value={c.key} checked={kept?.add ?? false} aria-label={p.collectorAdd(c.name)} /> {p.collectorAdd(c.name)}
+                  {c.addable ? p.collectorExistingLabel : p.collectorExistingOnlyLabel}
+                  <input type="text" name={`existing:${c.key}`} value={kept?.existing ?? (suggested ? String(c.suggestion!.person_id) : "")} inputmode="numeric" size={6} aria-label={p.collectorExisting(c.name)} />
                 </label>
-                <div class="collector-names">
-                  <label>
-                    {p.collectorGivenLabel}
-                    <input type="text" name={`given:${c.key}`} value={kept?.given ?? c.given} aria-label={p.collectorGiven(c.name)} />
-                  </label>
-                  <label>
-                    {p.collectorFamilyLabel}
-                    <input type="text" name={`family:${c.key}`} value={kept?.family ?? c.family} aria-label={p.collectorFamily(c.name)} />
-                  </label>
-                </div>
-                <label>
-                  {p.collectorExistingLabel}
-                  <input type="text" name={`existing:${c.key}`} value={kept?.existing ?? ""} inputmode="numeric" size={6} aria-label={p.collectorExisting(c.name)} />
-                </label>
+                {suggested && <div>{p.collectorSuggested(c.suggestion!.display_name, c.suggestion!.upload_id, c.suggestion!.file_name)}</div>}
               </>
             );
           },
@@ -293,7 +301,6 @@ function CollectorsUnknown({ m, upload, collectors, samples }: { m: Messages; up
       <p>{p.collectorsLede}</p>
       {form ? (
         <form method="post" action={`${uploadHref(upload)}/add-collectors`}>
-          <p>{p.collectorsLedeStaff}</p>
           {table}
           <Button>{p.collectorsAddButton}</Button>
         </form>
@@ -489,13 +496,28 @@ export function UploadPreview({
       {samplesSummary !== null && samplesSummary.linkedCollectors.length > 0 && (
         <>
           <h2>{p.collectorsLinkedHeading}</h2>
+          {samples?.canAddPeople === true && <p>{p.collectorsLinkedLede}</p>}
           <ul>
             {samplesSummary.linkedCollectors.map((l) => (
               <li>
-                {l.spellings.length > 0 && p.collectorLinkedFile(m.format.list(l.spellings))}
+                {l.spellings.length > 0 ? p.collectorLinkedFile(m.format.list(l.spellings)) : p.collectorLinkedName(l.name)}
                 <a href={`/people/${l.person_id}`}>{l.display_name}</a>
                 {p.collectorLinkedId(l.person_id)}
                 {l.created ? p.collectorLinkedAdded : p.collectorLinkedExisting}
+                {samples?.canAddPeople === true && (
+                  <form method="post" action={`${uploadHref(upload.entity_id)}/collector-link`}>
+                    <input type="hidden" name="key" value={l.key} />
+                    <label>
+                      {p.collectorChangeLabel(l.name)} <input type="text" name="existing" value={String(l.person_id)} inputmode="numeric" size={6} />
+                    </label>
+                    <Button name="action" value="change">
+                      {p.collectorChange}
+                    </Button>
+                    <Button name="action" value="remove">
+                      {p.collectorRemove}
+                    </Button>
+                  </form>
+                )}
               </li>
             ))}
           </ul>

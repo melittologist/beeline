@@ -98,7 +98,7 @@ import { specimenWorkbook } from "./specimen-workbook.js";
 import { samplesFileRow, samplesWorkbook } from "./sample-workbook.js";
 import { SAMPLES_UNITS, planSamples, type SamplesUnit } from "./samples-upload-plan.js";
 import { readPeople } from "../collector-match.js";
-import { checkChoices, displayNameOf, newPersonRows, readLinkedCollectors, type CollectorChoice, type CollectorRefusal } from "./samples-upload-collectors.js";
+import { checkChoices, displayNameOf, findUnlinked, newPersonRows, readLinkedCollectors, readLinks, writeLink, type CollectorChoice, type CollectorRefusal } from "./samples-upload-collectors.js";
 import { APPLY_JOB, claimUpload, clearStopped, digestOf, readOutcomes, rowsToApply, settleUndone, unitsToApply } from "./samples-upload-apply.js";
 import {
   MAX_FILE_BYTES,
@@ -177,7 +177,7 @@ import {
   RECENT_CHANGES,
   resolvePersonHandle,
 } from "./roster.js";
-import { readOverlay, removeOverlayKeys, rowKey, type OverlayField, type PersonOverlayRow, upsertOverlay, valueProblem } from "../person-overlay.js";
+import { CURATED_OVERLAY, mergeOverlays, readOverlay, removeOverlayKeys, rowKey, type OverlayField, type PersonOverlayRow, upsertOverlay, valueProblem } from "../person-overlay.js";
 import {
   appendChanges,
   CHANGE_LOG,
@@ -3212,6 +3212,8 @@ export function createApp({
   app.post("/specimens/upload", uploadGateFor("specimens"), uploadLimitFor("specimens"), uploadHandlerFor("specimens"));
 
   /** An upload's row, if the person may see it: their own, or any for staff. */
+  /** Whether an upload has been applied, read now: the add and change actions read it inside their turn. */
+  const isApplied = async (id: number) => (await db.selectFrom("upload_applied").select("upload_id").where("upload_id", "=", id).executeTakeFirst()) !== undefined;
   const visibleUpload = async (c: Context<AppEnv>, id: number) => {
     const row = await db
       .selectFrom("upload as u")
@@ -3566,11 +3568,14 @@ export function createApp({
   /**
    * Adds the people staff chose from the collectors a samples file names that Beeline doesn't know, or links a name to
    * a person who is already here (beeline-kgyd.4.13). An action of its own, not part of applying: the preview that
-   * follows is the ordinary one, so applying makes exactly what it shows. Every choice is checked before anybody is
+   * follows is the ordinary one, so applying makes exactly what it shows. Every choice is checked before anyone is
    * written; the people are then added through `commitDecisions` as /people/new adds one, less the iNaturalist
-   * account, and each is linked to its name in the same turn. A name already linked is left as it is, so a second
-   * submission, or a retry after a person could not be made, adds nobody twice. In its turn behind every other
-   * decision about a person, since the checks read the people there are.
+   * account, and each is linked to its name in the same turn. In its turn behind every other decision about a person,
+   * and behind Apply, which claims the file in a turn too: whether the file is applied is read inside the turn, so a
+   * link is never written after the file was claimed. The reason on a new person's overlay rows names the upload and
+   * the folded name, so that a try that made the person and failed to link them is finished by the next one (it finds
+   * the person by that reason, never by display name) and a retry is not refused as "taken". Refusals are drawn after
+   * the turn, outside the queue.
    */
   app.post("/uploads/:id{[0-9]+}/add-collectors", async (c) => {
     const refused = uploadsGate(c);
@@ -3589,17 +3594,19 @@ export function createApp({
     if (kept.upload.layout.kind !== "samples") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
     const p = m.uploads.page;
     const field = (name: string) => String(body.get(name) ?? "").trim();
-    return oneDecisionAtATime(async () => {
+    const turn = await oneDecisionAtATime(async () => {
+      // Read again inside the turn: Apply may have claimed the file while this waited, and nothing is written after.
+      if (await isApplied(row.entity_id)) return { applied: true as const };
       const outcome = await uploadOutcome(c, row, kept);
-      if (outcome.kind !== "samples" || outcome.plan === null) return errorResponse(c, "notFound", { message: p.notFound });
-      // Only a name the file has and Beeline cannot place is chosen for; one already linked (an earlier submission) is left as it is.
-      const offered = new Map(outcome.plan.unknownCollectors.filter((g) => g.addable).map((g) => [g.key, g]));
+      if (outcome.kind !== "samples" || outcome.plan === null) return { missing: true as const };
+      // A name the file has and a link by id can place; one the page cannot place is not offered, and a request for it is not read.
+      const offered = new Map(outcome.plan.unknownCollectors.filter((g) => g.linkable).map((g) => [g.key, g]));
       const ticked = new Set(body.getAll("add").map(String));
       const form = new Map<string, { add: boolean; given: string; family: string; existing: string }>();
       const choices: CollectorChoice[] = [];
       const refusals: CollectorRefusal[] = [];
-      for (const key of offered.keys()) {
-        const add = ticked.has(key);
+      for (const [key, group] of offered) {
+        const add = group.addable && ticked.has(key);
         const existing = field(`existing:${key}`);
         form.set(key, { add, given: field(`given:${key}`), family: field(`family:${key}`), existing });
         if (!add && existing === "") continue;
@@ -3614,7 +3621,18 @@ export function createApp({
         });
       }
       const people = await readPeople(conn);
-      refusals.push(...(await checkChoices(conn, people, choices)));
+      const author = c.get("session").login;
+      const by = c.get("session").personId;
+      const reasonFor = (key: string) => p.collectorAddedReason(row.entity_id, row.file_name, key);
+      const overlayNow = async () => mergeOverlays(await readOverlay(CURATED_OVERLAY), await readOverlay(overlayPath));
+      // A person an earlier try made and did not link: linked now, and their name is not checked as one that is taken.
+      const earlier = new Map<string, number>();
+      for (const choice of choices) {
+        if (choice.add === undefined || choice.existing !== undefined) continue;
+        const found = await findUnlinked(conn, people, await overlayNow(), row.entity_id, choice.key, reasonFor(choice.key));
+        if (found !== null) earlier.set(choice.key, found);
+      }
+      refusals.push(...(await checkChoices(conn, people, choices, await overlayNow(), new Set(earlier.keys()))));
       const say = (r: CollectorRefusal): string => {
         const name = offered.get(r.key)!.name;
         switch (r.reason) {
@@ -3622,6 +3640,8 @@ export function createApp({
             return p.collectorRefusedBoth(name);
           case "name_part":
             return p.collectorRefusedPart(name);
+          case "not_a_name":
+            return p.collectorRefusedNotName(name, r.name);
           case "not_a_person":
             return p.collectorRefusedNotPerson(name, r.id);
           case "twice":
@@ -3630,28 +3650,80 @@ export function createApp({
             return p.collectorRefusedTaken(name, r.name);
         }
       };
-      const shown = async (shownRefusals: { lead: string | null; lines: string[] }) =>
-        c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, { form, refusals: shownRefusals })).text(), 409);
-      if (refusals.length > 0) return shown({ lead: p.collectorsRefused, lines: refusals.map(say) });
-      const author = c.get("session").login;
-      const by = c.get("session").personId;
-      const link = (key: string, personId: number, created: boolean) =>
-        db.insertInto("upload_collector").values({ upload_id: row.entity_id, name_key: key, person_id: personId, created, decided_by: by, decided_at: new Date().toISOString() }).execute();
+      if (refusals.length > 0) return { shown: { form, refusals: { lead: p.collectorsRefused, lines: refusals.map(say) } } };
+      const link = (key: string, personId: number, created: boolean) => writeLink(db, { uploadId: row.entity_id, key, name: offered.get(key)!.name, personId, created, by });
       for (const choice of choices.filter((x) => x.existing !== undefined)) await link(choice.key, choice.existing!, false);
-      for (const choice of choices.filter((x) => x.add !== undefined)) {
-        const name = displayNameOf(choice.add!);
-        const reason = p.collectorAddedReason(row.entity_id, row.file_name);
-        const rows = newPersonRows(choice.add!, author, reason);
-        const found = async () => (await db.selectFrom("person").select("entity_id").where("display_name", "=", name).executeTakeFirst())?.entity_id ?? null;
-        const made = await commitDecisions({ rows, ref: rows[0]!.person_ref, author, reason, personId: null, boundBefore: null, findAfter: found });
-        const personId = made.problem === null ? made.personId : null;
-        if (personId === null) {
-          return shown({ lead: null, lines: [p.collectorNotMade(offered.get(choice.key)!.name, made.problem ?? "the person was not made")] });
+      const notes: string[] = [];
+      for (const choice of choices.filter((x) => x.add !== undefined && x.existing === undefined)) {
+        const name = offered.get(choice.key)!.name;
+        const reused = earlier.get(choice.key);
+        if (reused !== undefined) {
+          await link(choice.key, reused, true);
+          continue;
         }
+        const display = displayNameOf(choice.add!);
+        const reason = reasonFor(choice.key);
+        const rows = newPersonRows(choice.add!, author, reason);
+        const found = async () => (await db.selectFrom("person").select("entity_id").where("display_name", "=", display).executeTakeFirst())?.entity_id ?? null;
+        const made = await commitDecisions({ rows, ref: rows[0]!.person_ref, author, reason, personId: null, boundBefore: null, findAfter: found });
+        // The person may exist though a row was refused: found by this decision's own reason, not by their name.
+        const personId = made.problem === null ? made.personId : await findUnlinked(conn, await readPeople(conn), await overlayNow(), row.entity_id, choice.key, reason);
+        if (personId === null) return { shown: { form, refusals: { lead: null, lines: [...notes, p.collectorNotMade(name, made.problem ?? "the person was not made")] } } };
         await link(choice.key, personId, true);
+        if (made.problem !== null) notes.push(p.collectorMadeWithProblem(name, made.problem));
       }
-      return c.redirect(uploadHref(row.entity_id), 303);
+      if (notes.length > 0) return { shown: { form: new Map(), refusals: { lead: null, lines: notes } } };
+      return { done: true as const };
     });
+    if ("applied" in turn || "done" in turn) return c.redirect(uploadHref(row.entity_id), 303);
+    if ("missing" in turn) return errorResponse(c, "notFound", { message: p.notFound });
+    // Planned again for the page, outside the queue: the turn only needed it for the checks.
+    return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, turn.shown)).text(), 409);
+  });
+
+  /**
+   * Changes or removes the link between a name in a samples file and a person, until the file is applied (Peter,
+   * 2026-12-17). A change or a removal is a row of its own in `upload_collector` and the newest counts; a person the
+   * upload added stays in Beeline. In the same turn as every other decision about a person, reading again inside it
+   * whether the file was applied.
+   */
+  app.post("/uploads/:id{[0-9]+}/collector-link", async (c) => {
+    const refused = uploadsGate(c);
+    if (refused !== null) return refused;
+    const m = c.get("m");
+    if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
+    const row = await visibleUpload(c, Number(c.req.param("id")));
+    if (row === null || row.uploaded_by !== c.get("session").personId || !c.get("admin")) {
+      return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
+    }
+    if (conn === undefined) return c.text("This instance cannot enter samples.", 503);
+    if (row.applied_at !== null) return c.redirect(uploadHref(row.entity_id), 303);
+    const body = await c.req.formData();
+    const kept = await readKept(c, row, layoutFor(true));
+    if (kept.problem !== undefined) return kept.problem;
+    if (kept.upload.layout.kind !== "samples") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
+    const p = m.uploads.page;
+    const key = String(body.get("key") ?? "");
+    const remove = body.get("action") === "remove";
+    const asked = String(body.get("existing") ?? "").trim();
+    const turn = await oneDecisionAtATime(async () => {
+      if (await isApplied(row.entity_id)) return { applied: true as const };
+      const current = (await readLinks(conn, row.entity_id)).get(key);
+      // Only a link that counts now can be changed; a stale form is as if nothing was asked.
+      if (current === undefined) return { done: true as const };
+      if (!remove) {
+        if (!/^\d{1,10}$/.test(asked)) return { lines: [p.collectorRefusedNotPerson(current.name, asked)] };
+        const person = Number(asked);
+        if (!(await readPeople(conn)).some((x) => x.person_id === person)) return { lines: [p.collectorRefusedNotPerson(current.name, asked)] };
+        if (person === current.person_id) return { done: true as const };
+        await writeLink(db, { uploadId: row.entity_id, key, name: current.name, personId: person, created: false, by: c.get("session").personId });
+        return { done: true as const };
+      }
+      await writeLink(db, { uploadId: row.entity_id, key, name: current.name, personId: null, created: false, by: c.get("session").personId });
+      return { done: true as const };
+    });
+    if ("applied" in turn || "done" in turn) return c.redirect(uploadHref(row.entity_id), 303);
+    return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, { form: new Map(), refusals: { lead: p.collectorLinkRefused, lines: turn.lines } })).text(), 409);
   });
 
   // Applying a staff member's samples file (beeline-kgyd.4.10): its new rows become trap samples. The plan is worked
@@ -3687,24 +3759,32 @@ export function createApp({
     if (kept.upload.layout.kind !== "samples") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
     const showing = async (notice: "changed" | "nothing_ticked" | "confirm_elsewhere") => {
       // A second submission whose page was worked out after the first claimed the file: told what was done, not that nothing was.
-      if ((await db.selectFrom("upload_applied").select("upload_id").where("upload_id", "=", row.entity_id).executeTakeFirst()) !== undefined) {
-        return c.redirect(uploadHref(row.entity_id), 303);
-      }
+      if (await isApplied(row.entity_id)) return c.redirect(uploadHref(row.entity_id), 303);
       return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept, { createAnyway: anyway, obasChecked, kinds }), false, notice)).text(), 409);
     };
-    const outcome = await uploadOutcome(c, row, kept, { createAnyway: anyway, obasChecked, kinds });
-    if (outcome.kind !== "samples" || outcome.plan === null) return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
-    if (digestOf(outcome.plan) !== asked) return showing("changed");
-    // The page is as it was shown, and every new row that could be made waits for a tick that was not given.
-    if (rowsToApply(outcome.plan).length === 0 && unitsToApply(outcome.plan).length === 0) return showing("nothing_ticked");
-    // Records of programs the person does not lead are changed only once they have said they know it (beeline-kgyd.13).
-    // The page asks with a box, and this is the check that does not rely on the page.
-    // The box carries the codes of the programs the page named (codes are letters and digits, so `;` joins them): every
-    // program applying would change outside the person's own must be among them, so one that comes in after the page was
-    // shown is asked about again.
-    const confirmed = new Set(String(body.get("confirm_elsewhere") ?? "").split(";"));
-    if ((outcome.plan.otherPrograms ?? []).some((o) => !confirmed.has(o.code))) return showing("confirm_elsewhere");
-    const claimed = await claimUpload(db, { uploadId: row.entity_id, appliedBy: c.get("session").personId, plan: outcome.plan, now: new Date(), messages: m });
+    // Planned, checked against the digest and claimed in one turn of the queue every decision about a person takes, so
+    // that a collector added or linked from the preview (which reads inside its turn whether the file is applied) is
+    // either in the plan this checks or comes after the claim, and is then refused. The page for a refusal is drawn after.
+    const verdict = await oneDecisionAtATime(async (): Promise<{ notice: "missing" | "changed" | "nothing_ticked" | "confirm_elsewhere" } | { notice?: undefined; claimed: Awaited<ReturnType<typeof claimUpload>> }> => {
+      const outcome = await uploadOutcome(c, row, kept, { createAnyway: anyway, obasChecked, kinds });
+      if (outcome.kind !== "samples" || outcome.plan === null) return { notice: "missing" as const };
+      if (digestOf(outcome.plan) !== asked) return { notice: "changed" as const };
+      // The page is as it was shown, and every new row that could be made waits for a tick that was not given.
+      if (rowsToApply(outcome.plan).length === 0 && unitsToApply(outcome.plan).length === 0) return { notice: "nothing_ticked" as const };
+      // Records of programs the person does not lead are changed only once they have said they know it (beeline-kgyd.13).
+      // The page asks with a box, and this is the check that does not rely on the page.
+      // The box carries the codes of the programs the page named (codes are letters and digits, so `;` joins them): every
+      // program applying would change outside the person's own must be among them, so one that comes in after the page was
+      // shown is asked about again.
+      const confirmed = new Set(String(body.get("confirm_elsewhere") ?? "").split(";"));
+      if ((outcome.plan.otherPrograms ?? []).some((o) => !confirmed.has(o.code))) return { notice: "confirm_elsewhere" as const };
+      return { claimed: await claimUpload(db, { uploadId: row.entity_id, appliedBy: c.get("session").personId, plan: outcome.plan, now: new Date(), messages: m }) };
+    });
+    if (verdict.notice !== undefined) {
+      if (verdict.notice === "missing") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
+      return showing(verdict.notice);
+    }
+    const claimed = verdict.claimed;
     // Started now, and if something else is running, by the scheduler's tick as soon as it is done.
     if (claimed !== null) await jobsDep.start(APPLY_JOB);
     return c.redirect(uploadHref(row.entity_id), 303);

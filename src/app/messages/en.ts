@@ -3222,9 +3222,7 @@ export const en = {
       /** Collectors the file names that Beeline can't place: listed for everyone who sees the upload. */
       collectorsHeading: "Collectors Beeline doesn't know",
       collectorsLede:
-        "A row that names one of them is left out until they are added as a new person, or named as someone who is already in Beeline. Adding them does not apply the file.",
-      collectorsLedeStaff:
-        "For each name, tick Add to make a new person, whose given and family names are what their labels print, or give the id of the person it means. Then add these people: the page shows the rows as they will be made, with their numbers.",
+        "A row that names one of them is left out until they are added as a new person, or named by the id of someone already in Beeline. Doing either does not apply the file; the page then shows the rows as they will be made.",
       collectorsColumns: { name: "Name in the file", same: "People with the same family name", who: "Who they are" },
       collectorSpellings: (spellings: string, rows: number) => `${spellings} (${n(rows)} ${rows === 1 ? "row" : "rows"})`,
       collectorNoSame: "Nobody",
@@ -3235,26 +3233,41 @@ export const en = {
       collectorGiven: (name: string) => `Given name of ${name}`,
       collectorFamily: (name: string) => `Family name of ${name}`,
       collectorExistingLabel: "or the id of the person it means",
+      /** The id box of a name that cannot be added, only placed by an id. */
+      collectorExistingOnlyLabel: "The id of the person it means",
       collectorExisting: (name: string) => `Id of the person ${name} means`,
-      collectorsAddButton: "Add these people",
+      collectorSuggested: (person: string, upload: number, file: string) => `Filled in because upload ${upload} (${file}) linked this name to ${person}. Check it: it is only used when you submit.`,
+      collectorCannotPlace: "This can only be corrected in the file.",
+      collectorsAddButton: "Add these people and links",
       collectorFoundHeading: "Found through an old spelling",
       collectorFoundBefore: (name: string, rows: number) => `${name} (${n(rows)} ${rows === 1 ? "row" : "rows"}) was written that way in old Beeline for`,
       collectorFoundAfter: (rows: number) => `, so ${rows === 1 ? "that row names" : "those rows name"} them.`,
       /** Names of this upload that were linked to a person, here and on the page of the applied upload. */
       collectorsLinkedHeading: "Collectors named from this upload",
+      collectorsLinkedLede: "Until the file is applied, a link can be changed to another person's id, or removed, which makes the name unknown again. A person this upload added stays in Beeline either way.",
       collectorLinkedFile: (spellings: string) => `${spellings}: `,
+      /** The name as the applied page shows it, where the file is not read again. */
+      collectorLinkedName: (name: string) => `${name}: `,
+      collectorLinkedNotInFile: "no longer in the file",
       collectorLinkedAdded: ", added from this upload",
       collectorLinkedExisting: ", named as an existing person",
       collectorLinkedId: (id: number) => `, id ${id}`,
+      collectorChangeLabel: (name: string) => `Id of the person ${name} means`,
+      collectorChange: "Change",
+      collectorRemove: "Remove the link",
       collectorsRefused: "Nobody was added. Fix these and try again:",
+      collectorLinkRefused: "The link was not changed:",
       collectorRefusedBoth: (name: string) => `${name}: tick Add or give an id, not both.`,
       collectorRefusedPart: (name: string) => `${name}: a new person needs both a given name and a family name.`,
+      collectorRefusedNotName: (name: string, display: string) => `${name}: ${JSON.stringify(display)} is not a name Beeline can use; it must not start with "inat:" and must have a letter or digit.`,
       collectorRefusedNotPerson: (name: string, id: string) => `${name}: ${JSON.stringify(id)} is not the id of a person in Beeline.`,
       collectorRefusedTwice: (name: string, display: string) => `${name}: another new person on this list is also called ${display}.`,
       collectorRefusedTaken: (name: string, display: string) =>
         `${name}: ${display} is a name that already reaches somebody in Beeline. Change the given or family name, or give that person's id.`,
       collectorNotMade: (name: string, why: string) => `${name} could not be added: ${why}. Those added before it are kept; submit again to add the rest.`,
-      collectorAddedReason: (id: number, file: string) => `Added from upload ${id}, ${file}`,
+      collectorMadeWithProblem: (name: string, why: string) => `${name} was added and linked, but Beeline reported: ${why}.`,
+      /** The reason the overlay rows of a person added from an upload carry; the name's folded key is what lets a retry find the person it already made. */
+      collectorAddedReason: (id: number, file: string, key: string) => `Added from upload ${id}, ${file}, for the name ${key}`,
       samplesNothingChanged:
         "Nothing has been changed yet. Applying this file makes its new trap samples and makes the changes to existing samples that are ticked below.",
       samplesApply: "Apply",
@@ -3417,7 +3430,7 @@ export const en = {
       unitNotApplied: (label: string, why: string) => `Not applied (${label}): ${why}`,
       appliedCell: (column: string, was: string, now: string) => `${column} was ${was}, now ${now}`,
       /** What a row says when a collector nobody is called is not added yet. */
-      collectorNotKnown: (name: string) => `Beeline doesn't know ${name}. Add them as a new person from the list of collectors on this page, or name them by their id in the file.`,
+      collectorNotKnown: (name: string) => `Beeline doesn't know ${name}. Staff can add them from this file's preview in Beeline, or the file can give their id instead of the name.`,
       newTrapCantUse: (why: string) => `New trap sample, can't use: ${why}`,
       /**
        * The reasons only the samples file has. The reasons it shares with the specimens file are in `reason`. Two have no
