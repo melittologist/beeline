@@ -757,6 +757,7 @@ describe("/jobs page", () => {
 
     const gated = appFor();
     expect((await gated.request("/jobs")).status).toBe(403);
+    expect((await gated.request("/admin")).status).toBe(403);
     const run = await gated.request("/jobs/run/nightly-pipeline", {
       method: "POST",
       headers: { origin: "https://beeline.example" },
@@ -766,6 +767,7 @@ describe("/jobs page", () => {
     // glossary is a page a plain volunteer can still reach.
     const volunteerNav = await (await gated.request("/glossary")).text();
     expect(volunteerNav).not.toContain(`href="/jobs"`);
+    expect(volunteerNav).not.toContain(`href="/admin"`);
     expect(volunteerNav).not.toContain(`href="/design"`);
     expect(volunteerNav).toContain(`href="/glossary"`);
     // /design is off the nav but not walled off: it reads no records, so a
@@ -775,6 +777,10 @@ describe("/jobs page", () => {
     await grant(true);
     const admin = appFor();
     expect((await admin.request("/jobs")).status).toBe(200);
+    // An admin reaches Jobs and Design from the admin page, not the menu (beeline-dha8.3).
+    const adminPage = await (await admin.request("/admin")).text();
+    expect(adminPage).toContain(`<a href="/jobs">`);
+    expect(adminPage).toContain(`<a href="/design">`);
   });
 });
 

@@ -2,6 +2,7 @@ import type { Messages } from "../messages/index.js";
 import {
   DECIDED_FILTERS,
   DISCOVERLIFE_FILTERS,
+  NOMENCLATURE,
   STANDING_FILTERS,
   discoverLifeHref,
   ecdysisTaxonHref,
@@ -330,15 +331,15 @@ export function TaxonomyIndex({
         </Meta>
       )}
       <Meta block>
-        <a href="/taxonomy.csv">{t.csv}</a>
+        <a href={`${NOMENCLATURE}.csv`}>{t.csv}</a>
       </Meta>
 
       <FilterBar
-        action="/taxonomy"
+        action={NOMENCLATURE}
         actions={
           <>
             <Button>{t.apply}</Button>
-            <a class="button outlined" href="/taxonomy">
+            <a class="button outlined" href={NOMENCLATURE}>
               {t.clear}
             </a>
           </>
@@ -615,7 +616,7 @@ export function TaxonPage({ m, node, admin, collected }: { m: Messages; node: Ta
   const t = m.taxonomy;
   return (
     <>
-      <Breadcrumbs label={t.filedUnder} trail={[{ href: "/taxonomy", label: t.title }, ...trailTo(node.lineage)]} />
+      <Breadcrumbs label={t.filedUnder} trail={[{ href: NOMENCLATURE, label: t.title }, ...trailTo(node.lineage)]} />
       <PageHeader
         title={<Name taxon={node} authorship={node.authorship} />}
         meta={

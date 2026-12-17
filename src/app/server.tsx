@@ -46,6 +46,7 @@ import { Glossary } from "./views/glossary.js";
 import { Calendar } from "./views/calendar.js";
 import { HowItWorks } from "./views/how-it-works.js";
 import { TaxonomyIndex, TaxonPage } from "./views/taxonomy.js";
+import { AdminPage } from "./views/admin.js";
 import { ProgramIndex, ProgramPage, ProgramTabs } from "./views/programs.js";
 import { ProgramData, ProgramDataRefusal, type EcdysisUploadSection } from "./views/program-data.js";
 import { AreaIndex, areasHref } from "./views/areas.js";
@@ -54,7 +55,7 @@ import { registerNewsletterPages } from "./newsletter-pages.js";
 import { frontPageIssues, mayReadNewsletter, newslettersOf, type Newsletter } from "./newsletters.js";
 import { listPrograms, loadProgram, programDataAccess, programDataHref, programHref, type ProgramDataAccess } from "./programs.js";
 import { readProgramContacts, recordProgramContact, programContactProblem } from "../program-contacts.js";
-import { browseStart, isFiltering, loadTaxon, parseTaxonomyQuery, searchTaxa, taxonomyCsv, taxonomySummary } from "./taxonomy.js";
+import { NOMENCLATURE, browseStart, isFiltering, loadTaxon, parseTaxonomyQuery, searchTaxa, taxonomyCsv, taxonomySummary } from "./taxonomy.js";
 import {
   addSpecimensToBatch,
   addToBatch,
@@ -2433,13 +2434,14 @@ export function createApp({
     return c.html(await page(c, m.howItWorks.title, <HowItWorks m={m} />));
   });
 
-  // The taxonomy (beeline-45v.5). Read by everyone, like the glossary: it
+  // Nomenclature's Animals tab (beeline-45v.5; Taxonomy at /taxonomy until
+  // beeline-j5x1). Read by everyone, like the glossary: it
   // shows names and totals, and of records only the reader's own (a name's
   // page lists them, beeline-nstp); its links into records land on a listing
   // that applies its own scope. A name
   // is addressed by rank and name, the tree's own key, because an entity_id
   // is redrawn by every rebuild. Curation, when it comes, gets its own gate.
-  app.get("/taxonomy", async (c) => {
+  app.get(NOMENCLATURE, async (c) => {
     const m = c.get("m");
     const query = parseTaxonomyQuery(new URL(c.req.url).searchParams);
     const summary = await taxonomySummary(db);
@@ -2452,9 +2454,9 @@ export function createApp({
 
   // The whole tree as a file (beeline-7dve), read by everyone like the page:
   // names and totals, nobody's records.
-  app.get("/taxonomy.csv", async (c) => csv(c, await taxonomyCsv(db), "beeline-taxonomy"));
+  app.get(`${NOMENCLATURE}.csv`, async (c) => csv(c, await taxonomyCsv(db), "beeline-taxonomy"));
 
-  app.get("/taxonomy/:rank/:name", async (c) => {
+  app.get(`${NOMENCLATURE}/:rank/:name`, async (c) => {
     const m = c.get("m");
     const node = await loadTaxon(db, c.req.param("rank"), c.req.param("name"));
     if (node === null) return errorResponse(c, "notFound", { message: m.taxonomy.notFound });
@@ -2463,6 +2465,16 @@ export function createApp({
     const collected = await collectedOf(db, c.get("acting").personId, node.entity_id);
     return c.html(await page(c, node.scientific_name, <TaxonPage m={m} node={node} admin={c.get("admin")} collected={collected} />));
   });
+
+  // The page was Taxonomy at /taxonomy until beeline-j5x1: links in emails,
+  // bookmarks and the old pages' CSV keep working. The path is rewritten as
+  // it came, still encoded, and the query string goes with it.
+  for (const old of ["/taxonomy", "/taxonomy.csv", "/taxonomy/:rank/:name"]) {
+    app.get(old, (c) => {
+      const url = new URL(c.req.url);
+      return c.redirect(`${NOMENCLATURE}${url.pathname.slice("/taxonomy".length)}${url.search}`, 301);
+    });
+  }
 
   // The programs (beeline-rrit). Read by everyone, like the taxonomy: totals,
   // the program's own leads and the address it gives for questions, and
@@ -2725,6 +2737,14 @@ export function createApp({
   app.get("/patterns", (c) => c.redirect("/design", 301));
   app.get("/patterns/messages", (c) => c.redirect("/design/messages", 301));
   app.get("/patterns/qc", (c) => c.redirect("/design/qc", 301));
+
+  // The admin page (beeline-dha8.3): the menu's way to Jobs and Design.
+  // Gated like /jobs; /design itself stays open, since it reads no records.
+  app.get("/admin", async (c) => {
+    if (!c.get("admin")) return c.text("Admins only.", 403);
+    const m = c.get("m");
+    return c.html(await page(c, m.admin.title, <AdminPage m={m} jobsFailing={await jobsFailing()} />));
+  });
 
   app.get("/jobs", async (c) => {
     if (!c.get("admin")) return c.text("Admins only.", 403);

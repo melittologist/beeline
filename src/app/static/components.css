@@ -838,6 +838,10 @@ dialog > :last-child { margin-bottom: 0; }
 .job-troubles h2 { font: var(--md-sys-typescale-title); margin: 0 0 var(--space-2); }
 .job-troubles h2 .icon { vertical-align: text-bottom; }
 .job-troubles ul { margin: 0; padding-left: var(--space-5); }
+
+/* Jobs on the admin page (beeline-dha8.3) carries the menu's alert symbol
+   when a job is failing: the symbol in the error colour, the link its own. */
+.admin-link h2 .icon { color: var(--md-sys-color-error); vertical-align: text-bottom; }
 .job-troubles li + li { margin-top: var(--space-3); }
 .job-troubles li p { margin: 0; }
 /* The run's own words: an error message, often long and unbroken. */

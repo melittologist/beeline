@@ -351,17 +351,16 @@ export const en = {
       calendar: "Calendar",
       howItWorks: "How Beeline works",
       people: "People",
-      design: "Design",
-      jobs: "Jobs",
-      taxonomy: "Taxonomy",
+      /** The staff's page that links to Jobs and Design (beeline-dha8.3). */
+      admin: "Admin",
+      /** The names specimens are determined to, renamed from Taxonomy (beeline-j5x1). */
+      nomenclature: "Nomenclature",
       programs: "Programs",
       areas: "Areas",
       printRuns: "Print runs",
       exports: "Exports",
       uploads: "Uploads",
       identify: "Identify specimens",
-      unclaimed: "Unknown collectors",
-      registrations: "Registrations",
     },
     /**
      * The menu's destinations beyond the records — reference pages and staff
@@ -410,7 +409,7 @@ export const en = {
     },
     /** The hamburger button left of the brand: reference pages and staff tools, and the nav on narrow screens. */
     menu: "Menu",
-    /** Said beside "Jobs" in the menu, and on the menu's button, when a job has something wrong (beeline-222u). */
+    /** Said beside "Admin" in the menu, on the menu's button, and beside Jobs on the admin page, when a job has something wrong (beeline-222u). */
     jobsFailing: "a job is failing",
     /** The avatar button that opens the account menu. */
     account: (login: string) => `Account: ${login}`,
@@ -2445,14 +2444,15 @@ export const en = {
   },
 
   /**
-   * The taxonomy (/taxonomy, beeline-45v.5): the names specimens are
+   * Nomenclature (/nomenclature, beeline-45v.5; called Taxonomy until
+   * beeline-j5x1): the names specimens are
    * determined to, and how each stands in Ecdysis's list of names
    * (beeline-7gob; ITIS until 2026-10-23). Read by everyone, like the
    * glossary, so written for a volunteer who has never opened Ecdysis.
    * Curation will land on these same pages.
    */
   taxonomy: {
-    title: "Taxonomy",
+    title: "Nomenclature",
     intro:
       "The taxonomic names applied to specimens, organized under the program's taxonomy, and their status in the Ecdysis museum database.",
     aboutEcdysis: "More about Ecdysis.",
@@ -3773,6 +3773,17 @@ export const en = {
     },
     noSpecimen: "no specimen in new Beeline",
   },
+  /** The Beeline admin page (/admin, beeline-dha8.3): links to the tools that look after Beeline itself. Staff-facing, English-only. */
+  admin: {
+    title: "Beeline admin",
+    heading: "Beeline admin",
+    intro: "The tools for looking after Beeline itself, rather than the program's records.",
+    jobs: "Jobs",
+    jobsAbout: "Everything Beeline runs on a schedule, such as reading iNaturalist and Ecdysis each night, and how the recent runs went.",
+    design: "Design",
+    designAbout: "How Beeline's pages are made: its colours, type and components, and the wording of every message.",
+  },
+
   jobs: {
     title: "Jobs",
     heading: "Scheduled jobs",
@@ -4262,6 +4273,13 @@ export const en = {
       "two people share this name, and the view cannot tell them apart — give one of them a distinguishing name first",
     title: "People",
     heading: "People",
+    /** The tabs between /people, /registrations and /unclaimed (beeline-dha8.2). The label is read aloud, never shown. */
+    tabs: {
+      label: "Lists of people",
+      people: "People",
+      registrations: "Registrations",
+      unclaimed: "Unknown collectors",
+    },
     /**
      * What the page is, in the order it matters: people first. Which account
      * promotion picked for each of them, and how sure that is, is a job that
