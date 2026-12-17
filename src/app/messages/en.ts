@@ -3222,9 +3222,73 @@ export const en = {
       samplesCantUse: (count: number, split: string) => `${n(count)} ${count === 1 ? "row" : "rows"} can't be used: see the notes in your file${split}.`,
       samplesDiffer: (count: number, split: string) => `${n(count)} existing ${count === 1 ? "sample differs" : "samples differ"} from what Beeline has${split}.`,
       samplesSame: (count: number, split: string) => `${n(count)} ${count === 1 ? "is" : "are"} the same as Beeline has${split}.`,
-      samplesUnknownCollectors: (names: string) =>
-        `Beeline doesn't know these collectors, or can't tell which person is meant: ${names}. Add them on the Unclaimed or People page, or name them by their id, and upload the file again.`,
-      samplesUnknownCollector: (name: string, rows: number) => `${name} (${n(rows)} ${rows === 1 ? "row" : "rows"})`,
+      /** Collectors the file names that Beeline can't place: listed for everyone who sees the upload. */
+      collectorsHeading: "Collectors Beeline doesn't know",
+      collectorsLede:
+        "A new sample that names one of them is left out; for an existing sample, only its change of collectors waits. Say who they are: someone already in Beeline, or a new person. Doing so does not apply the file; the page then shows the rows as they will be made.",
+      collectorsColumns: { name: "Name in the file", who: "Who they are" },
+      collectorSpellings: (spellings: string, rows: number) => `${spellings} (${n(rows)} ${rows === 1 ? "row" : "rows"})`,
+      collectorNotAdded: "Not added yet.",
+      /** Said beside the choices for a name that more than one person fits, in place of the matcher's sentence, which tells the reader to type an id. */
+      collectorSeveral: "More than one person fits this name. Choose who it is.",
+      /**
+       * The note beside a person offered as a choice, which tells look-alikes apart by what they have collected: how many
+       * samples, in which years, for which programs (joined, or empty), and the iNaturalist login where there is one (or empty).
+       * Positional, as every message is, so the proofing page can call it with placeholders.
+       */
+      collectorPersonNote: (samples: number, first: number | null, last: number | null, programs: string, login: string) =>
+        [
+          samples === 0 ? "No samples yet" : `${n(samples)} ${samples === 1 ? "sample" : "samples"}`,
+          samples === 0 || first === null || last === null ? null : first === last ? `${first}` : `${first}–${last}`,
+          programs === "" ? null : programs,
+          login === "" ? null : `iNaturalist @${login}`,
+        ]
+          .filter((x) => x !== null)
+          .join(", "),
+      collectorChoiceOther: "Someone else",
+      collectorChoiceOtherHint: "Type their name and choose it from the list.",
+      collectorOtherLabel: "Name of the person",
+      collectorChoiceNew: "Add as a new person",
+      collectorChoiceLeave: "Leave it for now",
+      collectorChoicesLegend: (name: string) => `Who ${name} is`,
+      collectorChangeSummary: (name: string) => `Change who ${name} is`,
+      collectorGivenLabel: "Given name",
+      collectorFamilyLabel: "Family name",
+      collectorSuggested: (upload: number, file: string) => `Chosen because upload ${upload} (${file}) linked this name to them. Nothing is saved until you press the button.`,
+      collectorCannotPlace: "This can only be corrected in the file.",
+      collectorsAddButton: "Add these people and links",
+      collectorFoundHeading: "Found through an old spelling",
+      collectorFoundBefore: (name: string, rows: number) => `${name} (${n(rows)} ${rows === 1 ? "row" : "rows"}) was written that way in old Beeline for`,
+      collectorFoundAfter: (rows: number) => `, so ${rows === 1 ? "that row names" : "those rows name"} them.`,
+      /** Names of this upload that were linked to a person, here and on the page of the applied upload. */
+      collectorsLinkedHeading: "Collectors named from this upload",
+      collectorsLinkedLede: "Until the file is applied, a link can be changed to another person, or removed. Removing a link drops this upload's choice, and the name is then matched as any other name is. A person this upload added stays in Beeline either way.",
+      collectorLinkedFile: (spellings: string) => `${spellings}: `,
+      /** The name as the applied page shows it, where the file is not read again. */
+      collectorLinkedName: (name: string) => `${name}: `,
+      collectorLinkedAdded: ", added from this upload",
+      collectorLinkedExisting: ", named as an existing person",
+      collectorChange: "Change",
+      collectorRemove: "Remove the link",
+      collectorsRefused: "Nobody was added. Fix these and try again:",
+      collectorLinkRefused: "The link was not changed:",
+      collectorRefusedOtherEmpty: (name: string) => `${name}: you chose Someone else but did not type a name.`,
+      collectorRefusedOtherNobody: (name: string, typed: string) => `${name}: Beeline has nobody it can match to ${JSON.stringify(typed)}. Choose a name from the list, or add them as a new person.`,
+      collectorRefusedOtherMany: (name: string, typed: string) => `${name}: more than one person fits ${JSON.stringify(typed)}. The people it could be are among the choices below; pick one.`,
+      /** The Change form has no way to add anybody, so a name that fits nobody is only to be checked or replaced by a person listed. */
+      collectorChangeNobody: (name: string, typed: string) => `${name}: Beeline has nobody it can match to ${JSON.stringify(typed)}. Check the name, or choose someone listed.`,
+      /** Said when a link was changed or removed from another page after this one was drawn; the page shows the link as it is now. */
+      collectorLinkChangedSince: (name: string) => `The link for ${name} was changed after this page was drawn, so nothing was written. It is shown as it is now.`,
+      collectorRefusedPart: (name: string) => `${name}: a new person needs both a given name and a family name.`,
+      collectorRefusedNotName: (name: string, display: string) => `${name}: ${JSON.stringify(display)} is not a name Beeline can use; it must not start with "inat:" and must have a letter or digit.`,
+      collectorRefusedNotPerson: (name: string, id: string) => `${name}: ${JSON.stringify(id)} is not the id of a person in Beeline.`,
+      collectorRefusedTwice: (name: string, display: string) => `${name}: another new person on this list is also called ${display}.`,
+      collectorRefusedTaken: (name: string, display: string) =>
+        `${name}: ${display} is a name that already reaches somebody in Beeline. If you meant that person, choose them or "Someone else". If you meant a different person, change the given or family name.`,
+      collectorNotMade: (name: string, why: string) => `${name} could not be added: ${why}. Those added before it are kept; submit again to add the rest.`,
+      collectorMadeWithProblem: (name: string, why: string) => `${name} was added and linked, but Beeline reported: ${why}.`,
+      /** The reason the overlay rows of a person added from an upload carry: that person's history says where they came from. */
+      collectorAddedReason: (id: number, file: string) => `Added from upload ${id}, ${file}`,
       samplesNothingChanged:
         "Nothing has been changed yet. Applying this file makes its new trap samples and makes the changes to existing samples that are ticked below.",
       samplesApply: "Apply",
@@ -3284,7 +3348,7 @@ export const en = {
         title: "Delete the samples this upload made",
         heading: (file: string) => `Delete the samples made from ${file}?`,
         explain:
-          "Every sample this upload made that has not been printed, is in no print run and has no specimens is deleted, with its collectors and its place, as the Delete button on a sample does. The ones that cannot be deleted are listed afterwards with why. Each deletion is recorded, and the upload's own record of what it made stays. It cannot be undone: to get a sample back, enter it again.",
+          "Every sample this upload made that has not been printed, is in no print run and has no specimens is deleted, with its collectors and its place, as the Delete button on a sample does. The ones that cannot be deleted are listed afterwards with why. Each deletion is recorded, and the upload's own record of what it made stays. It cannot be undone: to get a sample back, enter it again. The people this upload added as collectors stay in Beeline.",
         confirm: "Delete them",
         cancel: "Keep them",
         done: (deleted: number, couldNot: number) =>
@@ -3386,6 +3450,8 @@ export const en = {
       unitUnchanged: (label: string) => `Unchanged: ${label} was already as the file says.`,
       unitNotApplied: (label: string, why: string) => `Not applied (${label}): ${why}`,
       appliedCell: (column: string, was: string, now: string) => `${column} was ${was}, now ${now}`,
+      /** What a row says when a collector nobody is called is not added yet. */
+      collectorNotKnown: (name: string) => `Beeline doesn't know ${name}. Staff can add them from this file's preview in Beeline, or the file can give their id instead of the name.`,
       newTrapCantUse: (why: string) => `New trap sample, can't use: ${why}`,
       /**
        * The reasons only the samples file has. The reasons it shares with the specimens file are in `reason`. Two have no
