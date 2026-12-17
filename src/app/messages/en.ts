@@ -3773,7 +3773,7 @@ export const en = {
     },
     noSpecimen: "no specimen in new Beeline",
   },
-  /** The Beeline admin page (/admin, beeline-dha8.3): links to the tools that look after Beeline itself. Staff-facing, English-only. */
+  /** The Beeline admin page (/beeline-admin, beeline-dha8.3): links to the tools that look after Beeline itself. Staff-facing, English-only. */
   admin: {
     title: "Beeline admin",
     heading: "Beeline admin",

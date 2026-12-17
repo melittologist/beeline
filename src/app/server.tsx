@@ -2740,7 +2740,9 @@ export function createApp({
 
   // The admin page (beeline-dha8.3): the menu's way to Jobs and Design.
   // Gated like /jobs; /design itself stays open, since it reads no records.
-  app.get("/admin", async (c) => {
+  // Not /admin: that sends a bookmark of old Beeline's admin page to the old
+  // Beeline until it closes (src/app/old-beeline.ts).
+  app.get("/beeline-admin", async (c) => {
     if (!c.get("admin")) return c.text("Admins only.", 403);
     const m = c.get("m");
     return c.html(await page(c, m.admin.title, <AdminPage m={m} jobsFailing={await jobsFailing()} />));

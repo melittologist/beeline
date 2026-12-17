@@ -128,7 +128,7 @@ describe("the taxonomy pages", () => {
     expect(menu).toContain(`href="/nomenclature"`);
     expect(menu).toContain(`href="/glossary"`);
     // Grouped by purpose, shown by access: the staff tools are not offered.
-    for (const staff of ["/people", "/admin", "/jobs", "/design"]) expect(menu).not.toContain(`href="${staff}"`);
+    for (const staff of ["/people", "/beeline-admin", "/jobs", "/design"]) expect(menu).not.toContain(`href="${staff}"`);
     // The account menu is about the person signed in, not a place to find pages.
     for (const path of ["/glossary", "/nomenclature"]) expect(account).not.toContain(`href="${path}"`);
     // The header keeps the records people work through, and only those; the
@@ -145,7 +145,7 @@ describe("the taxonomy pages", () => {
     const body = await page(app, "/nomenclature");
     const menu = between(body, 'class="menu nav-menu"', "</details>");
     const account = between(body, 'class="menu account-menu"', "</details>");
-    for (const path of ["/glossary", "/nomenclature", "/people", "/admin", "/print-runs"]) {
+    for (const path of ["/glossary", "/nomenclature", "/people", "/beeline-admin", "/print-runs"]) {
       expect(menu).toContain(`href="${path}"`);
       expect(account).not.toContain(`href="${path}"`);
     }
@@ -165,7 +165,7 @@ describe("the taxonomy pages", () => {
     // The rest alphabetical, by the labels a person reads.
     const group = between(menu, `aria-label="${en.layout.more}"`, "</nav>");
     expect([...group.matchAll(/href="([^"]+)"/g)].map((match) => match[1])).toEqual([
-      "/admin",
+      "/beeline-admin",
       "/areas",
       "/calendar",
       "/exports",
