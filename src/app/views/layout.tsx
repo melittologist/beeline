@@ -103,14 +103,14 @@ function MoreLinks({ m, admin, jobsFailing }: { m: Messages; admin: boolean; job
         // Edited copies of the specimens download, compared before they are applied; staff's, like the link on /specimens.
         { href: "/specimens/upload", label: m.layout.nav.uploads, shown: admin },
         // Jobs and Design are linked from the admin page rather than the menu (beeline-dha8.3).
-        { href: "/admin", label: m.layout.nav.admin, shown: admin },
+        { href: "/beeline-admin", label: m.layout.nav.admin, shown: admin },
       ]
         .filter((link) => link.shown)
         // Alphabetical by the words on screen, so a renamed or translated
         // label keeps its place rather than the order this list is typed in.
         .sort((a, b) => a.label.localeCompare(b.label, m.locale))
         .map((link) =>
-          link.href === "/admin" && jobsFailing ? (
+          link.href === "/beeline-admin" && jobsFailing ? (
             <a href={link.href} class="menu-alert">
               {link.label} <AlertIcon />
               <span class="visually-hidden">{m.layout.jobsFailing}</span>

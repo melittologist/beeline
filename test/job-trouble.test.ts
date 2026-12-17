@@ -190,10 +190,10 @@ describe("the pages", () => {
     await runJob(deps, areasFail);
     const app = await appFor(deps, [areasFail]);
     const home = await (await app.request("/glossary")).text();
-    expect(home).toMatch(/<a href="\/admin" class="menu-alert">Admin /);
+    expect(home).toMatch(/<a href="\/beeline-admin" class="menu-alert">Admin /);
     expect(home).toContain("a job is failing");
     expect(home).toContain("nav-menu has-alert");
-    const admin = await (await app.request("/admin")).text();
+    const admin = await (await app.request("/beeline-admin")).text();
     const jobsLink = admin.slice(admin.indexOf('<a href="/jobs">'), admin.indexOf("</h2>", admin.indexOf('<a href="/jobs">')));
     expect(jobsLink).toContain("a job is failing");
   });
@@ -210,8 +210,8 @@ describe("the pages", () => {
     expect(jobs).not.toContain("needs attention");
     expect(jobs).not.toContain("menu-alert");
     const home = await (await app.request("/glossary")).text();
-    expect(home).toContain('<a href="/admin">Admin</a>');
+    expect(home).toContain('<a href="/beeline-admin">Admin</a>');
     expect(home).not.toContain("has-alert");
-    expect(await (await app.request("/admin")).text()).not.toContain("a job is failing");
+    expect(await (await app.request("/beeline-admin")).text()).not.toContain("a job is failing");
   });
 });
