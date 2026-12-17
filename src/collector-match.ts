@@ -16,12 +16,17 @@ import type { DuckDBConnection } from "@duckdb/node-api";
  * A name two people answer to, exactly or folded, is refused rather than
  * guessed between, and so is a name with no letter or digit in it. Nobody is
  * ever created here: a collector Beeline does not know is added first, on
- * /unclaimed or /people. Those pages are staff's, so a collector at the trap
- * form is told to ask staff instead (`staff: false`).
+ * /unclaimed or /people, or, for a name in a samples file, from that file's
+ * preview. Those pages are staff's, so a collector at the trap form is told
+ * to ask staff instead (`staff: false`).
  *
  * This is deliberately narrower than the person overlay's resolver
  * (src/apply-person-overlay.ts), which also knows every spelling legacy
- * promotion recorded for a person, and wider than promotion's own key
+ * promotion recorded for a person. The trap form and staff's collector
+ * correction use only these three rules. The samples file reads two more where
+ * these find nobody, in src/app/samples-upload-collectors.ts: the names staff
+ * linked to a person from that upload's preview, then the spellings legacy
+ * promotion recorded, folded as below. It is also wider than promotion's own key
  * (`legacy_name_key`, ingest/promote-legacy.sql), which keeps only a to z and
  * so drops an accented letter rather than reading it as its base letter. It
  * reads display names alone because they are what staff and collectors see
@@ -50,11 +55,27 @@ async function rows<T>(conn: DuckDBConnection, sql: string, params: unknown[] = 
  * display names; read once for a whole list.
  */
 export async function matchName(conn: DuckDBConnection, entry: string, people: readonly MatchedCollector[], staff: boolean): Promise<MatchedCollector | string> {
+  const found = await findName(conn, entry, people, staff);
+  return "person" in found ? found.person : found.problem;
+}
+
+/**
+ * {@link matchName} with the reason structured: `nobody` is true where no one is called this and it is a name, so
+ * that a caller which can do more than refuse (the samples file's preview) can tell it from a name two people answer
+ * to, an id that is nobody's, or something that is not a name.
+ */
+export async function findName(
+  conn: DuckDBConnection,
+  entry: string,
+  people: readonly MatchedCollector[],
+  staff: boolean,
+): Promise<{ person: MatchedCollector } | { problem: string; nobody: boolean }> {
+  const refused = (problem: string, nobody = false) => ({ problem, nobody });
   // Staff can tell people apart by id and add them on /unclaimed or /people; a collector cannot reach either.
   const tellApart = staff ? "name one by their id or iNaturalist login" : "ask staff to tell them apart";
   if (/^\d+$/.test(entry)) {
     const found = people.find((p) => p.person_id === Number(entry));
-    return found ?? `Beeline has nobody whose id is ${entry}`;
+    return found === undefined ? refused(`Beeline has nobody whose id is ${entry}`) : { person: found };
   }
   const account = /^inat:\s*(.+)$/i.exec(entry);
   if (account !== null) {
@@ -69,21 +90,21 @@ export async function matchName(conn: DuckDBConnection, entry: string, people: r
       [handle],
     );
     // Logins are cached, so two accounts can briefly answer to one login in different case: refused, never guessed.
-    if (found.length > 1) return `${found.length} people answer to the iNaturalist login ${handle}; name one by their id`;
+    if (found.length > 1) return refused(`${found.length} people answer to the iNaturalist login ${handle}; name one by their id`);
     const person = found[0] === undefined ? undefined : people.find((p) => p.person_id === Number(found[0]!.person_id));
-    return person ?? `Beeline knows nobody by the iNaturalist ${byId ? "user id" : "login"} ${handle}`;
+    return person === undefined ? refused(`Beeline knows nobody by the iNaturalist ${byId ? "user id" : "login"} ${handle}`) : { person };
   }
   const exact = people.filter((p) => p.display_name === entry);
-  if (exact.length === 1) return exact[0]!;
-  if (exact.length > 1) return `${exact.length} people are called ${entry}; ${tellApart}`;
+  if (exact.length === 1) return { person: exact[0]! };
+  if (exact.length > 1) return refused(`${exact.length} people are called ${entry}; ${tellApart}`);
   const key = foldName(entry);
-  if (key === "") return `${JSON.stringify(entry)} is not a name`;
+  if (key === "") return refused(`${JSON.stringify(entry)} is not a name`);
   const folded = people.filter((p) => foldName(p.display_name) === key);
-  if (folded.length === 1) return folded[0]!;
+  if (folded.length === 1) return { person: folded[0]! };
   if (folded.length > 1) {
-    return `${entry} could be any of ${folded.map((p) => p.display_name).join(", ")}; ${tellApart}`;
+    return refused(`${entry} could be any of ${folded.map((p) => p.display_name).join(", ")}; ${tellApart}`);
   }
-  return `Beeline has nobody called ${entry}; ${staff ? "add them on /unclaimed or /people first" : "ask staff to add them"}`;
+  return refused(`Beeline has nobody called ${entry}; ${staff ? "add them on /unclaimed or /people first" : "ask staff to add them"}`, true);
 }
 
 /** Every person, as display names: what a name is matched against. A caller matching many lists reads it once and passes it to each. */

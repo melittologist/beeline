@@ -4,7 +4,7 @@ import type { Messages } from "./messages/en.js";
 import { samplesWorkbook } from "./sample-workbook.js";
 import { type OutcomeRow } from "./samples-upload-apply.js";
 import { readQueuedUnit } from "./samples-upload-change.js";
-import { SAMPLES_UNITS, countRows, isHeld, type SampleRowResult, type SamplesCounts, type SamplesPlan, type SamplesUnit, type UnknownCollector } from "./samples-upload-plan.js";
+import { SAMPLES_UNITS, countRows, isHeld, type SampleRowResult, type SamplesCounts, type SamplesPlan, type SamplesUnit, type FoundCollector, type LinkedCollector, type UnknownCollector } from "./samples-upload-plan.js";
 import { specimenWorkbook, type Audience } from "./specimen-workbook.js";
 import type { OtherProgram } from "./upload-atlases.js";
 import type { DraftPlan } from "./upload-drafts.js";
@@ -118,6 +118,10 @@ export interface SamplesSummary {
   counts: SamplesCounts;
   /** Names in the file that match nobody, or several people, each once. */
   unknownCollectors: UnknownCollector[];
+  /** Names taken to be a person through a spelling old Beeline recorded. */
+  foundCollectors: FoundCollector[];
+  /** Names staff linked to a person from this upload's preview. */
+  linkedCollectors: LinkedCollector[];
   /** New rows that wait to be ticked, before the file is applied. */
   held: HeldRow[];
   /** What applying did, once it was applied. */
@@ -399,7 +403,7 @@ export function samplesNotes(m: Messages, upload: ParsedUpload, plan: SamplesPla
         };
   return {
     notes,
-    summary: { kind: "samples", rows: upload.rows.length, counts: done.size === 0 ? plan.counts : countRows(open), unknownCollectors: plan.unknownCollectors, held, outcomes: summaryOfOutcomes(m, outcomes), obas, labelsReady, changes, otherPrograms: done.size > 0 ? [] : (plan.otherPrograms ?? []) },
+    summary: { kind: "samples", rows: upload.rows.length, counts: done.size === 0 ? plan.counts : countRows(open), unknownCollectors: plan.unknownCollectors, foundCollectors: plan.foundCollectors, linkedCollectors: plan.linkedCollectors, held, outcomes: summaryOfOutcomes(m, outcomes), obas, labelsReady, changes, otherPrograms: done.size > 0 ? [] : (plan.otherPrograms ?? []) },
   };
 }
 
@@ -438,13 +442,15 @@ function summaryOfOutcomes(m: Messages, outcomes: readonly OutcomeRow[]): Outcom
  * The samples file's page once it is applied: what was done to each row, read from the outcome rows without working the
  * comparison out again. The notes for each row come from the full plan, only for the file with notes.
  */
-export function samplesClaimedSummary(m: Messages, upload: ParsedUpload, outcomes: readonly OutcomeRow[]): SamplesSummary {
+export function samplesClaimedSummary(m: Messages, upload: ParsedUpload, outcomes: readonly OutcomeRow[], linkedCollectors: LinkedCollector[] = []): SamplesSummary {
   const split = () => ({ active: 0, settled: 0, unplaced: 0 });
   return {
     kind: "samples",
     rows: upload.rows.length,
     counts: { rows: split(), newReady: split(), newHeld: split(), cantUse: split(), differ: split(), same: split() },
     unknownCollectors: [],
+    foundCollectors: [],
+    linkedCollectors,
     held: [],
     outcomes: summaryOfOutcomes(m, outcomes),
     obas: null,

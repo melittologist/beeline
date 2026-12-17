@@ -1,5 +1,6 @@
 import type { Messages } from "../messages/index.js";
 import { driveFileHref } from "../upload-archive.js";
+import type { UnknownCollector } from "../samples-upload-plan.js";
 import type { SamplesSummary, StaffSummary, VolunteerSummary } from "../upload-notes.js";
 import type { SeasonSplit, UnrecognisedColumn } from "../upload-plan.js";
 import { Button, Callout, Card, DataTable, EmptyState, Field, LinkButton, Meta, PageHeader, TextField } from "./components/index.js";
@@ -218,6 +219,89 @@ export interface SamplesPreview {
   stoppedNote: string | null;
   /** Staff may delete the samples this upload made (the job is not working on it, and it made some that still exist). */
   canUndo: boolean;
+  /** The person looking is the staff member who uploaded the file and it is not applied: the collectors it names that Beeline doesn't know can be added. */
+  canAddPeople: boolean;
+  /** What was asked of the add action that was refused, so the form shows it again: by the name's key. */
+  collectorForm: Map<string, { add: boolean; given: string; family: string; existing: string }>;
+  /** Why the add action added nobody, or stopped part way: a lead-in where there is one, and a sentence for each name. */
+  collectorRefusals: { lead: string | null; lines: string[] } | null;
+}
+
+/**
+ * The collectors the file names that Beeline cannot place, for everyone who sees the upload; the form to add them is
+ * the staff member's who uploaded it, and its own action: adding people does not apply the file.
+ */
+function CollectorsUnknown({ m, upload, collectors, samples }: { m: Messages; upload: number; collectors: UnknownCollector[]; samples: SamplesPreview | null }) {
+  const p = m.uploads.page;
+  const form = samples?.canAddPeople === true;
+  const table = (
+    <DataTable
+      rows={collectors}
+      columns={[
+        { label: p.collectorsColumns.name, cell: (c) => p.collectorSpellings(m.format.list(c.spellings), c.rows) },
+        {
+          label: p.collectorsColumns.same,
+          cell: (c) =>
+            c.sameFamily.length === 0 ? (
+              p.collectorNoSame
+            ) : (
+              <>
+                {c.sameFamily.map((x, i) => (
+                  <>
+                    {i > 0 && ", "}
+                    <a href={`/people/${x.person_id}`}>{x.display_name}</a> (id {x.person_id})
+                  </>
+                ))}
+              </>
+            ),
+        },
+        {
+          label: p.collectorsColumns.who,
+          cell: (c) => {
+            if (!c.addable) return c.problem;
+            if (!form) return p.collectorNotAdded;
+            const kept = samples!.collectorForm.get(c.key);
+            return (
+              <>
+                <label>
+                  <input type="checkbox" name="add" value={c.key} checked={kept?.add ?? false} aria-label={p.collectorAdd(c.name)} /> {p.collectorAdd(c.name)}
+                </label>
+                <div class="collector-names">
+                  <label>
+                    {p.collectorGivenLabel}
+                    <input type="text" name={`given:${c.key}`} value={kept?.given ?? c.given} aria-label={p.collectorGiven(c.name)} />
+                  </label>
+                  <label>
+                    {p.collectorFamilyLabel}
+                    <input type="text" name={`family:${c.key}`} value={kept?.family ?? c.family} aria-label={p.collectorFamily(c.name)} />
+                  </label>
+                </div>
+                <label>
+                  {p.collectorExistingLabel}
+                  <input type="text" name={`existing:${c.key}`} value={kept?.existing ?? ""} inputmode="numeric" size={6} aria-label={p.collectorExisting(c.name)} />
+                </label>
+              </>
+            );
+          },
+        },
+      ]}
+    />
+  );
+  return (
+    <>
+      <h2>{p.collectorsHeading}</h2>
+      <p>{p.collectorsLede}</p>
+      {form ? (
+        <form method="post" action={`${uploadHref(upload)}/add-collectors`}>
+          <p>{p.collectorsLedeStaff}</p>
+          {table}
+          <Button>{p.collectorsAddButton}</Button>
+        </form>
+      ) : (
+        table
+      )}
+    </>
+  );
 }
 
 /** Columns the file has that Beeline did not read, and tabs it did not read: a line each, only where there are any. */
@@ -379,8 +463,46 @@ export function UploadPreview({
         <p>{line}</p>
       ))}
       {samplesSummary !== null && samples?.canApply === true && samplesSummary.labelsReady > 0 && <Callout tone="warning">{p.labelsReady(samplesSummary.labelsReady)}</Callout>}
+      {samplesSummary !== null && samples !== null && samples.collectorRefusals !== null && (
+        <Callout tone="warning">
+          {samples.collectorRefusals.lead}
+          <ul>
+            {samples.collectorRefusals.lines.map((line) => (
+              <li>{line}</li>
+            ))}
+          </ul>
+        </Callout>
+      )}
+      {samplesSummary !== null && samplesSummary.foundCollectors.length > 0 && (
+        <>
+          <h2>{p.collectorFoundHeading}</h2>
+          <ul>
+            {samplesSummary.foundCollectors.map((f) => (
+              <li>
+                {p.collectorFoundBefore(f.name, f.rows)} <a href={`/people/${f.person_id}`}>{f.display_name}</a>
+                {p.collectorFoundAfter(f.rows)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {samplesSummary !== null && samplesSummary.linkedCollectors.length > 0 && (
+        <>
+          <h2>{p.collectorsLinkedHeading}</h2>
+          <ul>
+            {samplesSummary.linkedCollectors.map((l) => (
+              <li>
+                {l.spellings.length > 0 && p.collectorLinkedFile(m.format.list(l.spellings))}
+                <a href={`/people/${l.person_id}`}>{l.display_name}</a>
+                {p.collectorLinkedId(l.person_id)}
+                {l.created ? p.collectorLinkedAdded : p.collectorLinkedExisting}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {samplesSummary !== null && samplesSummary.unknownCollectors.length > 0 && (
-        <p>{p.samplesUnknownCollectors(m.format.list(samplesSummary.unknownCollectors.map((c) => p.samplesUnknownCollector(c.name, c.rows))))}</p>
+        <CollectorsUnknown m={m} upload={upload.entity_id} collectors={samplesSummary.unknownCollectors} samples={samples} />
       )}
       <NotRead m={m} unrecognised={unrecognised} otherSheets={otherSheets} read={samplesSummary !== null ? "samples" : undefined} legacy={legacyFormat} />
       {samples !== null && samples.canApply && samplesSummary !== null && (

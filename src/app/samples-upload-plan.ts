@@ -1,6 +1,7 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { sql, type Kysely } from "kysely";
-import { matchCollectors, matchName, readPeople, type MatchedCollector } from "../collector-match.js";
+import { foldName, matchCollectors, readPeople } from "../collector-match.js";
+import { nameResolver, peopleOfFamily, splitName, type NameResolution } from "./samples-upload-collectors.js";
 import type { Database } from "../model.js";
 import { oregonToday } from "../oregon-today.js";
 import { en } from "./messages/en.js";
@@ -229,13 +230,47 @@ export interface SamplesCounts {
   same: SeasonSplit;
 }
 
-/** A name in `recordedBy` that matches nobody, or several people. */
+/** The names in `recordedBy` that match nobody, or several people, which fold to the same letters and digits: one entry for each such group. */
 export interface UnknownCollector {
+  /** The group: the name folded to letters and digits. */
+  key: string;
+  /** The first spelling of the group, in order, which is what is shown. */
   name: string;
+  /** Every spelling the file has, in order. */
+  spellings: string[];
   /** How many rows name it. */
   rows: number;
   /** The matcher's sentence. */
   problem: string;
+  /** Staff can add them as a new person or name an existing one: nobody is called this, and it is a name. */
+  addable: boolean;
+  /** The given and family names to add them with, read from the name. */
+  given: string;
+  family: string;
+  /** People with the same family name, whom this may be. At most ten. */
+  sameFamily: Array<{ person_id: number; display_name: string }>;
+}
+
+/** A name that Beeline's own matcher could not place but old Beeline's spellings did: the person it is taken to be. */
+export interface FoundCollector {
+  name: string;
+  /** How many rows name it. */
+  rows: number;
+  person_id: number;
+  display_name: string;
+}
+
+/** A name in the file that staff linked to a person from this upload's preview. */
+export interface LinkedCollector {
+  /** The name folded to letters and digits. */
+  key: string;
+  /** Every spelling the file has, in order; empty where the file is not read (an applied upload's page). */
+  spellings: string[];
+  rows: number;
+  person_id: number;
+  display_name: string;
+  /** The preview added the person; false for one already in Beeline. */
+  created: boolean;
 }
 
 export interface SamplesPlan {
@@ -245,6 +280,10 @@ export interface SamplesPlan {
   otherSheets: string[];
   rows: SampleRowResult[];
   unknownCollectors: UnknownCollector[];
+  /** Names taken to be a person through a spelling old Beeline recorded. */
+  foundCollectors: FoundCollector[];
+  /** Names staff linked to a person from this upload's preview. */
+  linkedCollectors: LinkedCollector[];
   /** New rows with nothing wrong and no number, which are given the next numbers in the series, from the first to the last of them. */
   numbering: { blank: number; from: string | null; to: string | null };
   changes: ChangesSummary;
@@ -447,6 +486,8 @@ export interface SamplesPlanOptions {
   createAnyway?: ReadonlySet<number>;
   /** The box "I've checked these OBAS numbers" was ticked. */
   obasChecked?: boolean;
+  /** The upload the file came from, whose links from names to people are read (schema/182). Absent: none. */
+  uploadId?: number;
   /** The kinds of change to existing samples that were ticked; `DEFAULT_KINDS` when the page is first shown. */
   kinds?: ReadonlySet<SamplesUnit>;
   /** The catalogue the sentences of predicted refusals come from. */
@@ -482,22 +523,39 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
   const now = await readNow(db, [...timesNamed.keys()], options.reader ?? STAFF_READER);
   const { settled, activeSince } = await readSeasons(db, [...now.keys()]);
   const people = await readPeople(conn);
+  const resolver = await nameResolver(conn, people, options.uploadId ?? null);
 
   const results: SampleRowResult[] = [];
 
-  // What each name in a list of collectors comes to, once for the file; and the names that come to nobody, with their rows.
-  const named = new Map<string, MatchedCollector | string>();
-  const unknown = new Map<string, { rows: Set<number>; problem: string }>();
-  const nameResult = async (name: string) => {
-    if (!named.has(name)) named.set(name, await matchName(conn, name, people, true));
-    return named.get(name)!;
+  // What each name in a list of collectors comes to, once for the file: the names that come to nobody, grouped by their
+  // folded form; those found through an old spelling; and those staff linked to a person; each with their rows.
+  const unknown = new Map<string, { spellings: Set<string>; rows: Set<number>; problem: string; addable: boolean }>();
+  const found = new Map<string, { rows: Set<number>; person_id: number; display_name: string }>();
+  const linked = new Map<string, { spellings: Set<string>; rows: Set<number>; person_id: number; display_name: string; created: boolean }>();
+  /** What a row says of a name that is not placed: the sentence for a name that may be added, else the matcher's. */
+  const noteOf = (r: Extract<NameResolution, { kind: "unknown" }>, name: string): string => (r.addable ? messages.uploads.notes.collectorNotKnown(name) : `${r.problem}.`);
+  /** The first name of a list that is not placed, as a sentence for the row; null where every name is. */
+  const unplaced = async (items: readonly string[]): Promise<string | null> => {
+    for (const name of items) {
+      const r = await resolver.resolve(name);
+      if (r.kind === "unknown") return noteOf(r, name);
+    }
+    return null;
   };
   const noteNames = async (items: string[], row: number) => {
     for (const name of items) {
-      const found = await nameResult(name);
-      if (typeof found !== "string") continue;
-      const kept = unknown.get(name) ?? unknown.set(name, { rows: new Set(), problem: `${found}.` }).get(name)!;
-      kept.rows.add(row);
+      const r = await resolver.resolve(name);
+      if (r.kind === "old_spelling") {
+        (found.get(name) ?? found.set(name, { rows: new Set(), person_id: r.person.person_id, display_name: r.person.display_name }).get(name)!).rows.add(row);
+      } else if (r.kind === "linked") {
+        const kept = linked.get(r.key) ?? linked.set(r.key, { spellings: new Set(), rows: new Set(), person_id: r.person.person_id, display_name: r.person.display_name, created: r.created }).get(r.key)!;
+        kept.spellings.add(name);
+        kept.rows.add(row);
+      } else if (r.kind === "unknown") {
+        const kept = unknown.get(r.key) ?? unknown.set(r.key, { spellings: new Set(), rows: new Set(), problem: `${r.problem}.`, addable: r.addable }).get(r.key)!;
+        kept.spellings.add(name);
+        kept.rows.add(row);
+      }
     }
   };
 
@@ -588,7 +646,8 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
       const form: TrapSampleForm = {
         // A blank number is given the next in the series when the sample is made; the form is checked with a stand-in.
         sample_number: fileNumber === "" ? AUTO_NUMBER_PLACEHOLDER : fileNumber,
-        collectors: names,
+        // A name found through an old spelling, or linked to a person from the preview, is read by its person's id.
+        collectors: await resolver.substitute(names),
         date_start: when.kind === "days" ? when.start : full.get("eventDate")!.fileText,
         date_end: when.kind === "days" ? when.end : "",
         method: full.get("samplingProtocol")!.fileText,
@@ -606,7 +665,9 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
       if ("problems" in checked) {
         for (const [field, sentence] of Object.entries(checked.problems) as Array<[keyof TrapSampleForm, string]>) {
           if (FORM_COLUMNS[field].some((c) => flagged.has(c))) continue;
-          result.problems.push({ reason: "new_row_problem", unit: null, column: FORM_COLUMNS[field][0]!, detail: sentence, cells: [] });
+          // A name that is not placed is said as what staff can do about it, not as the trap form says it.
+          const detail = field === "collectors" ? ((await unplaced(names)) ?? sentence) : sentence;
+          result.problems.push({ reason: "new_row_problem", unit: null, column: FORM_COLUMNS[field][0]!, detail, cells: [] });
         }
       } else if (result.problems.length === 0) {
         // What applying would write, with the collectors as the ids they came to. The number's guard is applied
@@ -678,9 +739,9 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
       let collectorIds: number[] = [];
       if (unit === "collectors" && list.kind === "list") {
         // The rule the trap form and staff's collector correction name people by, so that this predicts what a write will do.
-        const matched = await matchCollectors(conn, list.items, { staff: true, people });
+        const matched = await matchCollectors(conn, await resolver.substitute(list.items), { staff: true, people });
         if ("problem" in matched) {
-          hold("collector_unknown", "recordedBy", matched.problem);
+          hold("collector_unknown", "recordedBy", (await unplaced(list.items)) ?? matched.problem);
           continue;
         }
         collectorIds = matched.collectors.map((c) => c.person_id);
@@ -786,9 +847,19 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
   }
 
   const counts = countRows(results);
-  const unknownCollectors = [...unknown]
-    .map(([name, { rows: at, problem }]) => ({ name, rows: at.size, problem }))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const sameFamily = await peopleOfFamily(conn, [...unknown.values()].filter((g) => g.addable).map((g) => splitName([...g.spellings][0]!).family));
+  const unknownCollectors: UnknownCollector[] = [...unknown]
+    .map(([key, g]): UnknownCollector => {
+      const name = [...g.spellings][0]!;
+      const parts = splitName(name);
+      return { key, name, spellings: [...g.spellings], rows: g.rows.size, problem: g.problem, addable: g.addable, given: parts.given, family: parts.family, sameFamily: g.addable ? (sameFamily.get(foldName(parts.family)) ?? []) : [] };
+    })
+    .sort(byName);
+  const foundCollectors: FoundCollector[] = [...found].map(([name, f]) => ({ name, rows: f.rows.size, person_id: f.person_id, display_name: f.display_name })).sort(byName);
+  const linkedCollectors: LinkedCollector[] = [...linked]
+    .map(([key, l]) => ({ key, spellings: [...l.spellings], rows: l.rows.size, person_id: l.person_id, display_name: l.display_name, created: l.created }))
+    .sort((a, b) => (a.display_name < b.display_name ? -1 : a.display_name > b.display_name ? 1 : 0));
   const split = () => emptySplit();
   const changes: ChangesSummary = {
     samples: split(),
@@ -828,5 +899,5 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
     ];
     others = await otherPrograms(db, options.uploader, changed);
   }
-  return { kind: "samples", counts, unrecognised: upload.unrecognised, otherSheets: upload.otherSheets, rows: results, unknownCollectors, numbering, changes, otherPrograms: others };
+  return { kind: "samples", counts, unrecognised: upload.unrecognised, otherSheets: upload.otherSheets, rows: results, unknownCollectors, foundCollectors, linkedCollectors, numbering, changes, otherPrograms: others };
 }

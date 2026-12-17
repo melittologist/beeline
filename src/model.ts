@@ -1650,6 +1650,18 @@ export interface UploadAppliedTable {
   stopped_row: number | null;
 }
 
+/** Who staff said a collector name in a samples file means (schema/182, beeline-kgyd.4.13). */
+export interface UploadCollectorTable {
+  upload_id: number;
+  /** The name folded to letters and digits (`foldName`). */
+  name_key: string;
+  person_id: number;
+  /** The upload's preview added the person; false for a person who was already here. */
+  created: boolean;
+  decided_by: number;
+  decided_at: Timestamped;
+}
+
 /** A trap sample staff deleted (schema/048, beeline-kgyd.4.10). */
 export interface SampleDeletionTable {
   entity_id: Generated<number>;
@@ -2880,6 +2892,7 @@ export interface Database {
   legacy_duplicate_record: LegacyDuplicateRecordTable;
   upload: UploadTable;
   upload_applied: UploadAppliedTable;
+  upload_collector: UploadCollectorTable;
   upload_sample_outcome: UploadSampleOutcomeTable;
   sample_deletion: SampleDeletionTable;
   animal_caste: AnimalCasteTable;

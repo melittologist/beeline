@@ -97,6 +97,8 @@ import { UploadPreview, UploadProblem, UploadUndo, Uploads, uploadHref, uploadPa
 import { specimenWorkbook } from "./specimen-workbook.js";
 import { samplesFileRow, samplesWorkbook } from "./sample-workbook.js";
 import { SAMPLES_UNITS, planSamples, type SamplesUnit } from "./samples-upload-plan.js";
+import { readPeople } from "../collector-match.js";
+import { checkChoices, displayNameOf, newPersonRows, readLinkedCollectors, type CollectorChoice, type CollectorRefusal } from "./samples-upload-collectors.js";
 import { APPLY_JOB, claimUpload, clearStopped, digestOf, readOutcomes, rowsToApply, settleUndone, unitsToApply } from "./samples-upload-apply.js";
 import {
   MAX_FILE_BYTES,
@@ -3309,9 +3311,9 @@ export function createApp({
       // worked out again for it, only for the file with notes.
       if (row.applied_at !== null && options.full !== true) {
         const outcomes = await readOutcomes(db, row.entity_id);
-        return { kind: "samples" as const, plan: null, outcomes, noted: { notes: new Map<number, string>(), summary: samplesClaimedSummary(m, kept.upload, outcomes) } };
+        return { kind: "samples" as const, plan: null, outcomes, noted: { notes: new Map<number, string>(), summary: samplesClaimedSummary(m, kept.upload, outcomes, await readLinkedCollectors(conn, row.entity_id)) } };
       }
-      const plan = await planSamples(db, conn, kept.upload, { ...(c.get("admin") ? {} : { reader: readerOf(c) }), uploader: row.uploaded_by, today: uploadToday?.(), createAnyway: options.createAnyway, obasChecked: options.obasChecked, kinds: options.kinds, messages: m });
+      const plan = await planSamples(db, conn, kept.upload, { ...(c.get("admin") ? {} : { reader: readerOf(c) }), uploader: row.uploaded_by, uploadId: row.entity_id, today: uploadToday?.(), createAnyway: options.createAnyway, obasChecked: options.obasChecked, kinds: options.kinds, messages: m });
       // What applying did to each row, once the file was applied: the notes and the counts say it.
       const outcomes = row.applied_at === null ? [] : await readOutcomes(db, row.entity_id);
       return { kind: "samples" as const, plan, outcomes, noted: samplesNotes(m, kept.upload, plan, outcomes, !c.get("admin")) };
@@ -3337,6 +3339,8 @@ export function createApp({
     outcome: UploadOutcome,
     changedSince = false,
     samplesNotice: "changed" | "nothing_ticked" | "confirm_elsewhere" | "conflict" | null = null,
+    /** What the add action was given and why it refused, so that the form shows it again. */
+    addedPeople: { form: Map<string, { add: boolean; given: string; family: string; existing: string }>; refusals: { lead: string | null; lines: string[] } } | null = null,
   ) => {
     const m = c.get("m");
     const { sha256: _kept, uploaded_by: _by, applied_at, draft_count, stopped_row, ...shown } = row;
@@ -3381,6 +3385,9 @@ export function createApp({
             applied: applied_at === null ? null : { at: applied_at, by: row.uploader },
             notice: samplesNotice === "conflict" ? null : samplesNotice,
             stoppedRow: stopped_row,
+            canAddPeople: c.get("admin") && row.uploaded_by === c.get("session").personId && applied_at === null,
+            collectorForm: addedPeople?.form ?? new Map(),
+            collectorRefusals: addedPeople?.refusals ?? null,
             canRetry: c.get("admin") && stopped_row !== null,
             stoppedNote: stopped_row === null ? null : (outcome.outcomes.find((o) => o.outcome === "pending" && o.detail !== null)?.detail ?? null),
             // Not while the job is still working on it: rows pending and the upload not stopped.
@@ -3554,6 +3561,97 @@ export function createApp({
       throw err;
     }
     return recorded ? c.redirect(uploadHref(row.entity_id), 303) : stale();
+  });
+
+  /**
+   * Adds the people staff chose from the collectors a samples file names that Beeline doesn't know, or links a name to
+   * a person who is already here (beeline-kgyd.4.13). An action of its own, not part of applying: the preview that
+   * follows is the ordinary one, so applying makes exactly what it shows. Every choice is checked before anybody is
+   * written; the people are then added through `commitDecisions` as /people/new adds one, less the iNaturalist
+   * account, and each is linked to its name in the same turn. A name already linked is left as it is, so a second
+   * submission, or a retry after a person could not be made, adds nobody twice. In its turn behind every other
+   * decision about a person, since the checks read the people there are.
+   */
+  app.post("/uploads/:id{[0-9]+}/add-collectors", async (c) => {
+    const refused = uploadsGate(c);
+    if (refused !== null) return refused;
+    const m = c.get("m");
+    if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
+    const row = await visibleUpload(c, Number(c.req.param("id")));
+    if (row === null || row.uploaded_by !== c.get("session").personId || !c.get("admin")) {
+      return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
+    }
+    if (conn === undefined) return c.text("This instance cannot enter samples.", 503);
+    if (row.applied_at !== null) return c.redirect(uploadHref(row.entity_id), 303);
+    const body = await c.req.formData();
+    const kept = await readKept(c, row, layoutFor(true));
+    if (kept.problem !== undefined) return kept.problem;
+    if (kept.upload.layout.kind !== "samples") return errorResponse(c, "notFound", { message: m.uploads.page.notFound });
+    const p = m.uploads.page;
+    const field = (name: string) => String(body.get(name) ?? "").trim();
+    return oneDecisionAtATime(async () => {
+      const outcome = await uploadOutcome(c, row, kept);
+      if (outcome.kind !== "samples" || outcome.plan === null) return errorResponse(c, "notFound", { message: p.notFound });
+      // Only a name the file has and Beeline cannot place is chosen for; one already linked (an earlier submission) is left as it is.
+      const offered = new Map(outcome.plan.unknownCollectors.filter((g) => g.addable).map((g) => [g.key, g]));
+      const ticked = new Set(body.getAll("add").map(String));
+      const form = new Map<string, { add: boolean; given: string; family: string; existing: string }>();
+      const choices: CollectorChoice[] = [];
+      const refusals: CollectorRefusal[] = [];
+      for (const key of offered.keys()) {
+        const add = ticked.has(key);
+        const existing = field(`existing:${key}`);
+        form.set(key, { add, given: field(`given:${key}`), family: field(`family:${key}`), existing });
+        if (!add && existing === "") continue;
+        if (existing !== "" && !/^\d{1,10}$/.test(existing)) {
+          refusals.push({ key, reason: "not_a_person", id: existing });
+          continue;
+        }
+        choices.push({
+          key,
+          ...(add ? { add: { given: field(`given:${key}`), family: field(`family:${key}`) } } : {}),
+          ...(existing !== "" ? { existing: Number(existing) } : {}),
+        });
+      }
+      const people = await readPeople(conn);
+      refusals.push(...(await checkChoices(conn, people, choices)));
+      const say = (r: CollectorRefusal): string => {
+        const name = offered.get(r.key)!.name;
+        switch (r.reason) {
+          case "both":
+            return p.collectorRefusedBoth(name);
+          case "name_part":
+            return p.collectorRefusedPart(name);
+          case "not_a_person":
+            return p.collectorRefusedNotPerson(name, r.id);
+          case "twice":
+            return p.collectorRefusedTwice(name, r.name);
+          case "taken":
+            return p.collectorRefusedTaken(name, r.name);
+        }
+      };
+      const shown = async (shownRefusals: { lead: string | null; lines: string[] }) =>
+        c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, { form, refusals: shownRefusals })).text(), 409);
+      if (refusals.length > 0) return shown({ lead: p.collectorsRefused, lines: refusals.map(say) });
+      const author = c.get("session").login;
+      const by = c.get("session").personId;
+      const link = (key: string, personId: number, created: boolean) =>
+        db.insertInto("upload_collector").values({ upload_id: row.entity_id, name_key: key, person_id: personId, created, decided_by: by, decided_at: new Date().toISOString() }).execute();
+      for (const choice of choices.filter((x) => x.existing !== undefined)) await link(choice.key, choice.existing!, false);
+      for (const choice of choices.filter((x) => x.add !== undefined)) {
+        const name = displayNameOf(choice.add!);
+        const reason = p.collectorAddedReason(row.entity_id, row.file_name);
+        const rows = newPersonRows(choice.add!, author, reason);
+        const found = async () => (await db.selectFrom("person").select("entity_id").where("display_name", "=", name).executeTakeFirst())?.entity_id ?? null;
+        const made = await commitDecisions({ rows, ref: rows[0]!.person_ref, author, reason, personId: null, boundBefore: null, findAfter: found });
+        const personId = made.problem === null ? made.personId : null;
+        if (personId === null) {
+          return shown({ lead: null, lines: [p.collectorNotMade(offered.get(choice.key)!.name, made.problem ?? "the person was not made")] });
+        }
+        await link(choice.key, personId, true);
+      }
+      return c.redirect(uploadHref(row.entity_id), 303);
+    });
   });
 
   // Applying a staff member's samples file (beeline-kgyd.4.10): its new rows become trap samples. The plan is worked

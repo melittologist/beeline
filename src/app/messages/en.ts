@@ -3219,9 +3219,42 @@ export const en = {
       samplesCantUse: (count: number, split: string) => `${n(count)} ${count === 1 ? "row" : "rows"} can't be used: see the notes in your file${split}.`,
       samplesDiffer: (count: number, split: string) => `${n(count)} existing ${count === 1 ? "sample differs" : "samples differ"} from what Beeline has${split}.`,
       samplesSame: (count: number, split: string) => `${n(count)} ${count === 1 ? "is" : "are"} the same as Beeline has${split}.`,
-      samplesUnknownCollectors: (names: string) =>
-        `Beeline doesn't know these collectors, or can't tell which person is meant: ${names}. Add them on the Unclaimed or People page, or name them by their id, and upload the file again.`,
-      samplesUnknownCollector: (name: string, rows: number) => `${name} (${n(rows)} ${rows === 1 ? "row" : "rows"})`,
+      /** Collectors the file names that Beeline can't place: listed for everyone who sees the upload. */
+      collectorsHeading: "Collectors Beeline doesn't know",
+      collectorsLede:
+        "A row that names one of them is left out until they are added as a new person, or named as someone who is already in Beeline. Adding them does not apply the file.",
+      collectorsLedeStaff:
+        "For each name, tick Add to make a new person, whose given and family names are what their labels print, or give the id of the person it means. Then add these people: the page shows the rows as they will be made, with their numbers.",
+      collectorsColumns: { name: "Name in the file", same: "People with the same family name", who: "Who they are" },
+      collectorSpellings: (spellings: string, rows: number) => `${spellings} (${n(rows)} ${rows === 1 ? "row" : "rows"})`,
+      collectorNoSame: "Nobody",
+      collectorNotAdded: "Not added yet.",
+      collectorAdd: (name: string) => `Add ${name}`,
+      collectorGivenLabel: "Given name",
+      collectorFamilyLabel: "Family name",
+      collectorGiven: (name: string) => `Given name of ${name}`,
+      collectorFamily: (name: string) => `Family name of ${name}`,
+      collectorExistingLabel: "or the id of the person it means",
+      collectorExisting: (name: string) => `Id of the person ${name} means`,
+      collectorsAddButton: "Add these people",
+      collectorFoundHeading: "Found through an old spelling",
+      collectorFoundBefore: (name: string, rows: number) => `${name} (${n(rows)} ${rows === 1 ? "row" : "rows"}) was written that way in old Beeline for`,
+      collectorFoundAfter: (rows: number) => `, so ${rows === 1 ? "that row names" : "those rows name"} them.`,
+      /** Names of this upload that were linked to a person, here and on the page of the applied upload. */
+      collectorsLinkedHeading: "Collectors named from this upload",
+      collectorLinkedFile: (spellings: string) => `${spellings}: `,
+      collectorLinkedAdded: ", added from this upload",
+      collectorLinkedExisting: ", named as an existing person",
+      collectorLinkedId: (id: number) => `, id ${id}`,
+      collectorsRefused: "Nobody was added. Fix these and try again:",
+      collectorRefusedBoth: (name: string) => `${name}: tick Add or give an id, not both.`,
+      collectorRefusedPart: (name: string) => `${name}: a new person needs both a given name and a family name.`,
+      collectorRefusedNotPerson: (name: string, id: string) => `${name}: ${JSON.stringify(id)} is not the id of a person in Beeline.`,
+      collectorRefusedTwice: (name: string, display: string) => `${name}: another new person on this list is also called ${display}.`,
+      collectorRefusedTaken: (name: string, display: string) =>
+        `${name}: ${display} is a name that already reaches somebody in Beeline. Change the given or family name, or give that person's id.`,
+      collectorNotMade: (name: string, why: string) => `${name} could not be added: ${why}. Those added before it are kept; submit again to add the rest.`,
+      collectorAddedReason: (id: number, file: string) => `Added from upload ${id}, ${file}`,
       samplesNothingChanged:
         "Nothing has been changed yet. Applying this file makes its new trap samples and makes the changes to existing samples that are ticked below.",
       samplesApply: "Apply",
@@ -3281,7 +3314,7 @@ export const en = {
         title: "Delete the samples this upload made",
         heading: (file: string) => `Delete the samples made from ${file}?`,
         explain:
-          "Every sample this upload made that has not been printed, is in no print run and has no specimens is deleted, with its collectors and its place, as the Delete button on a sample does. The ones that cannot be deleted are listed afterwards with why. Each deletion is recorded, and the upload's own record of what it made stays. It cannot be undone: to get a sample back, enter it again.",
+          "Every sample this upload made that has not been printed, is in no print run and has no specimens is deleted, with its collectors and its place, as the Delete button on a sample does. The ones that cannot be deleted are listed afterwards with why. Each deletion is recorded, and the upload's own record of what it made stays. It cannot be undone: to get a sample back, enter it again. The people this upload added as collectors stay in Beeline.",
         confirm: "Delete them",
         cancel: "Keep them",
         done: (deleted: number, couldNot: number) =>
@@ -3383,6 +3416,8 @@ export const en = {
       unitUnchanged: (label: string) => `Unchanged: ${label} was already as the file says.`,
       unitNotApplied: (label: string, why: string) => `Not applied (${label}): ${why}`,
       appliedCell: (column: string, was: string, now: string) => `${column} was ${was}, now ${now}`,
+      /** What a row says when a collector nobody is called is not added yet. */
+      collectorNotKnown: (name: string) => `Beeline doesn't know ${name}. Add them as a new person from the list of collectors on this page, or name them by their id in the file.`,
       newTrapCantUse: (why: string) => `New trap sample, can't use: ${why}`,
       /**
        * The reasons only the samples file has. The reasons it shares with the specimens file are in `reason`. Two have no
