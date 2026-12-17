@@ -34,5 +34,3 @@ gh label create ready-for-human --description "Requires human implementation"   
 The repo's own labels — `cross-cutting`, `decision-watch`, `ops` in beads, and GitHub's
 `question`, `bug`, `enhancement`, `accessibility` — are orthogonal to triage state and are not
 touched by it.
-
-Edit the right-hand column to match whatever vocabulary you actually use.

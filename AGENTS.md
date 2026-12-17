@@ -1,6 +1,6 @@
 # Project Instructions for AI Agents
 
-This file provides instructions and context for AI coding agents working on this project. (CLAUDE.md is a symlink to this file.) `test/agents-md-size.test.ts` holds it under 12 KB: put detail that matters only for one kind of work in `docs/agents/` behind a pointer, not here.
+This file provides instructions and context for AI coding agents working on this project. (CLAUDE.md is a symlink to this file. Edit AGENTS.md: `sed -i` or `perl -i` on CLAUDE.md replaces the link with a copy.) `test/agents-md-size.test.ts` holds it under 12 KB: put detail that matters only for one kind of work in `docs/agents/` behind a pointer, not here.
 
 ## Build & Test
 
@@ -28,7 +28,6 @@ How each part of Beeline works is in [`docs/architecture/`](docs/architecture/RE
 
 - Build only what the current roadmap phase needs; the fuller domain sketch waits in [docs/schema-sketch.md](docs/schema-sketch.md) and is re-reviewed when its phase arrives.
 - Keep DDL dialect-neutral (ADR 0001): `TEXT` + `CHECK` for enum-ish columns, `concat()`/`concat_ws()` over `||`, no partial unique indexes. **Never `~`**: DuckDB and Postgres answered it differently without erroring, so write `regexp_matches` (part of the string) or `regexp_full_match` (all of it). Before changing any `schema/*.sql` file or a migration, read [docs/agents/schema-conventions.md](docs/agents/schema-conventions.md): it names the three deliberate exceptions, the Postgres port decision, and the rules for entity ids, `COMMENT ON` and Kysely.
-- `src/model.ts` (Kysely types) follows the SQL by hand: update it with any schema change. Kysely stays on 0.28.x until `kysely-duckdb` supports 0.29.
 - A `TIMESTAMP` means UTC in every process. Write an instant as `current_timestamp` or `toISOString()`, never as a local-time string (the reason is in the schema-conventions doc above).
 - Collectors are a list: `sample_collector` in `recordedBy` order, position 1 is the primary. There is no `sample.collector_id`; read the primary through `sample_primary_collector` and "my samples" through the list. The legacy name register is a report, not an authority or a worklist (Peter, 2026-08-28). Before changing how collectors or person names are modelled, promoted or read, read [docs/agents/collectors-and-people.md](docs/agents/collectors-and-people.md).
 - Scientific names are split into parts in exactly one place, `ingest/parse-names.sql`; misspellings are curated only in `ingest/taxon-aliases.csv`. Before changing the parser or touching either file, read [docs/agents/scientific-names.md](docs/agents/scientific-names.md).
@@ -53,7 +52,7 @@ Also: `scp` and `ssh` with `-o BatchMode=yes` (fail instead of prompting), `apt-
 - **Do not commit or push to `main` directly**: nothing is reviewed on the way in that way.
 - Peter's branches are reviewed locally with the CodeRabbit CLI before the PR is opened; the PR bot skips his PRs (`.coderabbit.yaml`) and still reviews everyone else's. Triage what it says: fix what is real, and give the reason in the PR when declining.
 - Deploying production (`fly deploy -c fly.production.toml`, docs/runbooks/deploy-fly.md) is done when asked, never as the tail of a merge.
-- **Beads make no commits at all** (Peter, 2026-10-23). Run `bd sync` without asking, after filing or changing issues and before ending a session (the SessionStart hook runs it too); it pushes the Dolt store over `refs/dolt/data`, and nothing in the working tree changes. The JSONL export is ignored; `bd export -o <file>` writes one when something needs it.
+- **Beads make no commits at all** (Peter, 2026-10-23): `bd sync` pushes the Dolt store over `refs/dolt/data` and changes nothing in the working tree. PRIME.md says when to run it.
 - Don't commit someone else's uncommitted work, don't rewrite published history, and keep documentation current in the same commit as the change it describes.
 
 ## Issue tracker and domain docs
@@ -64,4 +63,4 @@ Also: `scp` and `ssh` with `-o BatchMode=yes` (fail instead of prompting), `apt-
 
 ## Beads
 
-How to track work in beads, the commands, and what to do before finishing are in [`.beads/PRIME.md`](.beads/PRIME.md), which `bd prime` prints. Claude Code's SessionStart hook runs `bd sync` and then `bd prime`, and Codex's hook adds PRIME.md to the session; if it did not appear when your session started (a subagent, or Codex without hooks), run `bd prime` before starting work. Don't run `bd setup` or `bd init` here: either writes a generic beads block back into this file, and that block contradicts the Git Authority section above. Beads data is public, like the repo, so don't use `bd remember`.
+How to track work in beads, the commands, and what to do before finishing are in [`.beads/PRIME.md`](.beads/PRIME.md), which `bd prime` prints. Claude Code's SessionStart hook runs `bd sync` and then `bd prime`, and Codex's hook adds PRIME.md to the session; if it did not appear when your session started (a subagent, or Codex without hooks), run `bd prime` before starting work. Don't run `bd setup` or `bd init` here: either writes a generic beads block back into this file, and that block contradicts the Git Authority section above.
