@@ -13,6 +13,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "legacy:fetch": "scripts/fetch-legacy.sh",
+    "old-labels:extract": "tsx src/old-label-sheets.ts",
     "legacy:load": "tsx src/load-legacy.ts",
     "legacy:promote": "tsx src/promote-legacy.ts",
     "legacy:reconcile": "tsx src/reconcile-legacy.ts",

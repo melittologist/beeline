@@ -1,0 +1,212 @@
+import { describe, expect, it } from "vitest";
+import {
+  type PlacedLabel,
+  checkOrder,
+  csvField,
+  kindFor,
+  layoutFor,
+  parseBboxPages,
+  parseSheetName,
+  readPage,
+  readTaskOptions,
+} from "../src/old-label-sheets.js";
+
+/*
+ * pdftotext -bbox-layout, written by hand in its shape. The words stand where
+ * old Beeline's label code put them on a Letter page: label (row, col) starts at
+ * x = 18 + col × 58.672, y (from the top) = 36 + row × 29.067. Invented texts
+ * only: real labels carry collectors' names and coordinates.
+ */
+const PITCH_X = 58.672;
+const PITCH_Y = 29.067;
+
+function word(x: number, y: number, text: string, width = 20, height = 3.9): string {
+  return `<word xMin="${x.toFixed(3)}" yMin="${y.toFixed(3)}" xMax="${(x + width).toFixed(3)}" yMax="${(y + height).toFixed(3)}">${text}</word>`;
+}
+
+interface Drawn {
+  row: number;
+  col: number;
+  location: string[]; // wrapped lines
+  coordinates?: string;
+  date: string;
+  collector: string[];
+  method: string;
+  number: string;
+}
+
+function drawLabel(d: Drawn): string[] {
+  const x0 = 18 + d.col * PITCH_X;
+  const top = 36 + d.row * PITCH_Y;
+  const words: string[] = [];
+  d.location.forEach((line, i) =>
+    line.split(" ").forEach((w, j) => words.push(word(x0 + 0.4 + j * 9, top - 0.3 + i * 3, w, 8))),
+  );
+  if (d.coordinates) {
+    d.coordinates.split(" ").forEach((w, j) => words.push(word(x0 + 0.4 + j * 9, top + 8.4, w, 8)));
+  }
+  words.push(word(x0 + 0.4, top + 13.2, d.date, 33, 2.8));
+  d.collector.forEach((line, i) => words.push(word(x0 + 0.4, top + 17.1 + i * 2, line, 15, 2.5)));
+  words.push(word(x0 + 26, top + 17.7, d.method, 7, 4));
+  // The number runs up the right edge: pdftotext gives it one tall, narrow box
+  words.push(
+    `<word xMin="${(x0 + 42.4).toFixed(3)}" yMin="${top.toFixed(3)}" xMax="${(x0 + 48.4).toFixed(3)}" yMax="${(top + 22).toFixed(3)}">${d.number}</word>`,
+  );
+  return words;
+}
+
+function bbox(pages: Drawn[][]): string {
+  const body = pages
+    .map(
+      (labels) =>
+        `<page width="612.000000" height="792.000000"><flow><block><line>${labels.flatMap(drawLabel).join("\n")}</line></block></flow></page>`,
+    )
+    .join("\n");
+  return `<?xml version="1.0"?><html><body><doc>${body}</doc></body></html>`;
+}
+
+const base = (row: number, col: number, number: string, extra: Partial<Drawn> = {}): Drawn => ({
+  row,
+  col,
+  location: ["USA:OR:LaneCo", "Test Meadow"],
+  coordinates: "44.123 -123.456",
+  date: "1.VI-2.VI2025-OBAS0001.1",
+  collector: ["JTestcollector"],
+  method: "net",
+  number,
+  ...extra,
+});
+
+describe("reading a page by position", () => {
+  it("assigns each word to its label and its box, and numbers cells row-major from the top left", () => {
+    const html = bbox([[base(0, 0, "25000001"), base(0, 9, "25000002"), base(24, 9, "25000003", { method: "trap" })]]);
+    const pages = parseBboxPages(html);
+    expect(pages).toHaveLength(1);
+    const labels = readPage(pages[0]!, "six_fields", 0);
+    expect(labels.map((l) => l.cell)).toEqual([0, 9, 249]);
+    expect(labels[0]).toMatchObject({
+      page: 0,
+      location_text: "USA:OR:LaneCo Test Meadow",
+      coordinates_text: "44.123 -123.456",
+      date_text: "1.VI-2.VI2025-OBAS0001.1",
+      collector_text: "JTestcollector",
+      method_text: "net",
+      number_text: "25000001",
+    });
+    expect(labels[2]?.method_text).toBe("trap");
+  });
+
+  it("joins wrapped lines of a long location and a collector name", () => {
+    const html = bbox([
+      [
+        base(3, 4, "25000010", {
+          location: ["USA:OR:LaneCo", "A long place", "name here"],
+          collector: ["M. | D.", "Testname"],
+        }),
+      ],
+    ]);
+    const label = readPage(parseBboxPages(html)[0]!, "six_fields", 0)[0]!;
+    expect(label.cell).toBe(3 * 10 + 4);
+    expect(label.location_text).toBe("USA:OR:LaneCo A long place name here");
+    expect(label.collector_text).toBe("M. | D. Testname");
+  });
+
+  it("leaves the coordinates inside the location on a sheet of the old layout", () => {
+    const html = bbox([[base(0, 1, "24000001", { location: ["USA:OR:LaneCo", "Test Meadow 44.123 -123.456"], coordinates: undefined })]]);
+    const label = readPage(parseBboxPages(html)[0]!, "location_with_coordinates", 0)[0]!;
+    expect(label.coordinates_text).toBe("");
+    expect(label.location_text).toBe("USA:OR:LaneCo Test Meadow 44.123 -123.456");
+  });
+
+  it("keeps an elevation with the coordinates", () => {
+    const html = bbox([[base(0, 0, "25000011", { coordinates: "44.123 -123.456 1201m" })]]);
+    const label = readPage(parseBboxPages(html)[0]!, "six_fields", 0)[0]!;
+    expect(label.coordinates_text).toBe("44.123 -123.456 1201m");
+  });
+
+  it("decodes entities and counts pages from zero", () => {
+    const html = bbox([[], [base(0, 2, "25000012", { collector: ["D.O&apos;Test"] })]]);
+    const pages = parseBboxPages(html);
+    expect(pages).toHaveLength(2);
+    const label = readPage(pages[1]!, "six_fields", 1)[0]!;
+    expect(label.page).toBe(1);
+    expect(label.collector_text).toBe("D.O'Test");
+  });
+});
+
+describe("naming a sheet", () => {
+  it("reads the tag, pads it and picks the layout by the date old Beeline changed it", () => {
+    expect(parseSheetName("labels_2025-8-25T22.27.44.pdf")).toEqual({ prefix: "labels", tag: "2025-8-25T22.27.44", madeAt: "2025-08-25T22:27:44" });
+    expect(layoutFor("2025-06-29T23:59:59")).toBe("location_with_coordinates");
+    expect(layoutFor("2025-06-30T00:00:00")).toBe("six_fields");
+    expect(layoutFor(null)).toBe("six_fields");
+  });
+
+  it("tells warnings sheets and unrecognised names apart, and finds the date in a renamed copy", () => {
+    expect(parseSheetName("labels_warnings_2026-10-04T03.26.37.pdf").prefix).toBe("warnings");
+    expect(parseSheetName("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf").prefix).toBe("other");
+    expect(parseSheetName("FINAL_labels_2025-5-5T2.42.40.pdf")).toMatchObject({ prefix: "other", madeAt: "2025-05-05T02:42:40" });
+    expect(parseSheetName("something.pdf")).toEqual({ prefix: "other", tag: null, madeAt: null });
+  });
+
+  it("takes uploaded and regenerated from the task's options before the file name", () => {
+    const tasks = readTaskOptions(
+      [
+        JSON.stringify({ tag: "2026-03-12T10.00.00", subtasks: [{ type: "labels", excludeOutput: true }] }),
+        JSON.stringify({ tag: "2026-03-13T10.00.00", subtasks: [{ type: "labels", ignoreDateLabelPrint: true }] }),
+        JSON.stringify({ tag: "2026-03-14T10.00.00", subtasks: [{ type: "observations" }, { type: "labels" }] }),
+      ].join("\n"),
+    );
+    const kind = (f: string) => kindFor(parseSheetName(f), tasks);
+    expect(kind("labels_2026-03-12T10.00.00.pdf")).toBe("uploaded");
+    expect(kind("labels_warnings_2026-03-12T10.00.00.pdf")).toBe("uploaded");
+    expect(kind("labels_2026-03-13T10.00.00.pdf")).toBe("regenerated");
+    expect(kind("labels_2026-03-14T10.00.00.pdf")).toBe("labels");
+    expect(kind("labels_warnings_2026-03-14T10.00.00.pdf")).toBe("warnings");
+    expect(kind("labels_2025-8-25T22.27.44.pdf")).toBe("labels");
+    expect(kind("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf")).toBe("unknown");
+  });
+});
+
+describe("checking the order old Beeline wrote", () => {
+  const at = (page: number, cell: number, collector: string, number: string): PlacedLabel => ({
+    page,
+    cell,
+    location_text: "",
+    coordinates_text: "",
+    date_text: "d",
+    collector_text: collector,
+    method_text: "net",
+    number_text: number,
+  });
+
+  it("accepts runs of one collector with rising numbers and a single blank between collectors, across pages", () => {
+    const labels = [at(0, 248, "A", "25000001"), at(0, 249, "A", "25000002"), at(1, 0, "A", "25000003"), at(1, 2, "B", "25000001")];
+    expect(checkOrder(labels, { checkBlanks: true, checkNumbers: true }).problems).toEqual([]);
+  });
+
+  it("reports a number that falls, a collector change with no blank and a gap that is not one cell", () => {
+    const labels = [at(0, 0, "A", "25000005"), at(0, 1, "A", "25000004"), at(0, 2, "B", "25000009"), at(0, 6, "B", "25000010")];
+    const problems = checkOrder(labels, { checkBlanks: true, checkNumbers: true }).problems;
+    expect(problems).toHaveLength(3);
+    expect(problems[0]).toMatch(/number 25000004 after 25000005/);
+    expect(problems[1]).toMatch(/collector changes with no blank cell/);
+    expect(problems[2]).toMatch(/3 empty cells in a row/);
+  });
+
+  it("does not look for blanks in a sheet made before old Beeline left them", () => {
+    const labels = [at(0, 0, "A", "25000005"), at(0, 1, "B", "25000006")];
+    expect(checkOrder(labels, { checkBlanks: false, checkNumbers: true }).problems).toEqual([]);
+  });
+
+  it("does not hold an older sheet to the number order, which it was not sorted by", () => {
+    expect(checkOrder([at(0, 0, "A", "25000005"), at(0, 1, "A", "25000004")], { checkBlanks: true, checkNumbers: false }).problems).toEqual([]);
+  });
+});
+
+describe("writing CSV", () => {
+  it("quotes a field with a comma, a quote or a line break", () => {
+    expect(csvField("plain")).toBe("plain");
+    expect(csvField('a,"b"')).toBe('"a,""b"""');
+  });
+});
