@@ -35,6 +35,7 @@ import {
   Term,
   TextField,
 } from "./components/index.js";
+import { NomenclatureTabs } from "./nomenclature-tabs.js";
 import { EMPTY_QUERY, MINE, listingHref } from "../listings.js";
 import type { Collected, CollectedGroup } from "../your-bees.js";
 
@@ -292,6 +293,7 @@ export function TaxonomyIndex({
           </>
         }
       />
+      <NomenclatureTabs m={m} current="animals" />
       {!loaded && <Callout>{t.notLoaded}</Callout>}
       {summary.discoverlifeFetchedOn === null &&
         (query.discoverlife !== "any" ||
