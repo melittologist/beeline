@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroupsClient } from "../src/announcements.js";
 import { configFromEnv } from "../src/app/config.js";
 import { createDecisionQueue, type DecisionQueue } from "../src/app/decision-queue.js";
+import { duckdbReader, recordPersonChanges } from "../src/person-change.js";
 import { upsertOverlay } from "../src/person-overlay.js";
 import { runJob } from "../src/app/jobs/framework.js";
 import { buildJobs } from "../src/app/jobs/registry.js";
@@ -16,6 +17,7 @@ import type { Registrant, RegistrantAddress } from "../src/ideal-logic.js";
 import {
   decideFromRegistration,
   parseMembershipFromRegistrationMode,
+  runMembershipFromRegistration,
   type MembershipFromRegistrationMode,
 } from "../src/membership-from-registration.js";
 import type { Database } from "../src/model.js";
@@ -183,11 +185,60 @@ describe("the nightly job", () => {
     expect(log).toContain("home address and atlas answer");
   });
 
-  it("sets a person nothing can name in the change log, and enters no change", async () => {
+  it("leaves for staff a person the change log cannot name, and counts them", async () => {
     await person("Pat Twin", "R-1");
     await person("Pat Twin", null);
-    await night([reg("R-1", { address: where("OR") })], "on");
-    expect((await rows(conn, `SELECT count(*) FROM person_membership`))[0]![0]).toBe(1n);
+    const run = await night([reg("R-1", { address: where("OR") })], "on");
+    expect((await rows(conn, `SELECT count(*) FROM person_membership`))[0]![0]).toBe(0n);
+    expect(run.detail).toContain("memberships: 0 set");
+    expect(run.detail).toContain("1 left for staff (no name to log under)");
+  });
+
+  it("writes the log before the store: a failed insert leaves entries that reconciliation corrects", async () => {
+    await person("Pat Linked", "R-1");
+    const failing = new Proxy(conn, {
+      get(target, key) {
+        if (key === "run") {
+          return (sql: string, ...rest: unknown[]) =>
+            sql.includes("INSERT INTO person_membership") ? Promise.reject(new Error("boom")) : (target.run as (...a: unknown[]) => unknown)(sql, ...rest);
+        }
+        const value = (target as unknown as Record<PropertyKey, unknown>)[key];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await expect(
+      runMembershipFromRegistration(db, failing, [reg("R-1", { address: where("OR") })], "on", { overlay, curatedOverlay: curated, changeLog: changes }),
+    ).rejects.toThrow("boom");
+    expect(await membershipOf("Pat Linked")).toEqual([]);
+    expect(await readFile(changes, "utf8")).toContain("ideal_logic_registrants");
+    // The startup pass compares the store with what the log last said, and records the difference.
+    const reconciled = await recordPersonChanges(duckdbReader(conn), changes, { source: "reconcile" });
+    expect(reconciled.appended).toBeGreaterThan(0);
+    // The membership the log holds is recorded as gone: an entry from the startup pass, from the atlas the log holds to nothing.
+    const entry = (await readFile(changes, "utf8")).split("\n").find((l) => l.includes(",membership,") && l.includes("reconcile"));
+    expect(entry).toBeDefined();
+    expect(entry).toContain(",membership,OBA,,");
+  });
+
+  it("sets no membership when the change log cannot be written", async () => {
+    await person("Pat Linked", "R-1");
+    const run = await night([reg("R-1", { address: where("OR") })], "on", false, undefined, dir);
+    expect(run.stepFailed).toBe(true);
+    expect(await membershipOf("Pat Linked")).toEqual([]);
+  });
+
+  it("sets nothing for a person staff unlink before the job's turn", async () => {
+    await person("Pat Linked", "R-1");
+    const queue = createDecisionQueue();
+    const turn: DecisionQueue = (work) => {
+      void queue(async () => {
+        await conn.run(`INSERT INTO person_registration_event (person_id, ideal_logic_id, evidence, decided_by) SELECT entity_id, NULL, 'staff', 'staff' FROM person WHERE display_name = 'Pat Linked'`);
+      });
+      return queue(work);
+    };
+    const run = await night([reg("R-1", { address: where("OR") })], "on", false, turn);
+    expect(await membershipOf("Pat Linked")).toEqual([]);
+    expect(run.detail).toContain("memberships: 0 set");
   });
 
   it("reads a state where the registration has no street", async () => {
@@ -288,7 +339,7 @@ describe("the nightly job", () => {
     expect(await membershipOf("Pat One")).toEqual(["ID"]);
     expect(await membershipOf("Pat Two")).toEqual([]);
     expect(run.detail).toContain("memberships: 0 set");
-    expect(run.detail).toContain("2 already decided by staff");
+    expect(run.detail).toContain("1 already decided by staff");
   });
 
   it("ignores a person linked to nothing, and a registration that left the fetch", async () => {

@@ -2,8 +2,10 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import type { Kysely } from "kysely";
 import { resolver } from "./apply-person-overlay.js";
 import type { Registrant, RegistrantRegion } from "./ideal-logic.js";
-import type { Database } from "./model.js";
+import { PROGRAM_MEMBERSHIP, type Database } from "./model.js";
 import {
+  type PersonChange,
+  type PersonState,
   appendChanges,
   diffPerson,
   duckdbReader,
@@ -37,8 +39,16 @@ import { CURATED_OVERLAY, mergeOverlays, readOverlay } from "./person-overlay.js
  * and an overlay row the job wrote would look to the job itself like a staff
  * decision. The row goes into `person_membership` and the change goes into the
  * person change log, with the job as author. It runs in a turn of the queue
- * of decisions about people, so a staff decision cannot slip between its
- * checks and its writes.
+ * of decisions about people, reading the links, the overlays and the
+ * memberships inside it, so a staff decision cannot slip between its checks
+ * and its writes.
+ *
+ * **The log is written first, then the store.** A person the log cannot name
+ * (a shared name and no account) is left for staff. If the log cannot be
+ * written no membership is set. If an insert fails after the log is written,
+ * the log says more than the store, and the app's reconciliation at startup
+ * (`recordPersonChanges` in src/app/main.ts) records the difference, since it
+ * compares the store with what the log last said.
  *
  * Only the program is stored. An address or email address is read for its
  * state and atlas answer, and is not kept: nothing here puts one in a row, a
@@ -139,38 +149,24 @@ export async function runMembershipFromRegistration(
   };
   const byId = new Map(registrants.map((r) => [r.id, r]));
 
-  // People linked to a registration, with no membership. A person has one
-  // linked registration (the latest decision, person_registration).
-  const linked = await db
-    .selectFrom("person_registration")
-    .leftJoin("person_membership", "person_membership.person_id", "person_registration.person_id")
-    .select(["person_registration.person_id", "person_registration.ideal_logic_id"])
-    .where("person_membership.person_id", "is", null)
-    .where("person_registration.ideal_logic_id", "is not", null)
-    .execute();
-
-  // Deciding is pure: it reads nothing that staff change.
   interface Candidate { personId: number; program: string; why: "address" | "answer" | "no_atlas" | "unusable" }
-  const candidates: Candidate[] = [];
-  let disagree = 0;
-  let ambiguous = 0;
-  for (const row of linked) {
-    // A registration this fetch no longer returns says nothing.
-    const registrant = byId.get(row.ideal_logic_id as string);
-    if (registrant === undefined) continue;
-    const address = addressSays(registrant);
-    const decision = decideFromRegistration(address.says === "atlas" ? address.code : null, registrant.atlases);
-    if (decision.kind === "disagree") disagree++;
-    else if (decision.kind === "ambiguous") ambiguous++;
-    else {
-      const why = decision.program !== "MM" ? (address.says === "atlas" ? "address" : "answer") : address.says === "atlas" ? "address" : address.says;
-      candidates.push({ personId: Number(row.person_id), program: decision.program, why });
-    }
-  }
 
-  // One turn: what staff decided, read now; the memberships, re-checked; the
-  // writes; the change log.
+  // One turn of the queue of decisions about people, so that a staff unlink,
+  // a "none" or a relink queued ahead of the job is seen: the links, the
+  // overlays and the memberships are all read inside it, and the decisions
+  // are made from what was just read. The change log is written before the
+  // store (below).
   const outcome = await turn(async () => {
+    // People linked to a registration, with no membership. A person has one
+    // linked registration (the latest decision, person_registration).
+    const linked = await db
+      .selectFrom("person_registration")
+      .leftJoin("person_membership", "person_membership.person_id", "person_registration.person_id")
+      .select(["person_registration.person_id", "person_registration.ideal_logic_id"])
+      .where("person_membership.person_id", "is", null)
+      .where("person_registration.ideal_logic_id", "is not", null)
+      .execute();
+
     const overlay = mergeOverlays(
       await readOverlay(paths.curatedOverlay ?? CURATED_OVERLAY),
       await readOverlay(paths.overlay),
@@ -184,44 +180,78 @@ export async function runMembershipFromRegistration(
       const found = resolve(r.person_ref);
       if (!("problem" in found)) staff.add(found.id);
     }
-    const had = new Set(
-      (await (await conn.run(`SELECT person_id FROM person_membership`)).getRows()).map((r) => Number(r[0])),
-    );
-    const todo: Candidate[] = [];
+
+    // Deciding reads nothing that staff change.
+    const candidates: Candidate[] = [];
+    let disagree = 0;
+    let ambiguous = 0;
     let decidedByStaff = 0;
+    for (const row of linked) {
+      // A registration this fetch no longer returns says nothing.
+      const registrant = byId.get(row.ideal_logic_id as string);
+      if (registrant === undefined) continue;
+      const address = addressSays(registrant);
+      const decision = decideFromRegistration(address.says === "atlas" ? address.code : null, registrant.atlases);
+      if (decision.kind === "disagree") disagree++;
+      else if (decision.kind === "ambiguous") ambiguous++;
+      else if (staff.has(Number(row.person_id))) decidedByStaff++;
+      else {
+        const why = decision.program !== "MM" ? (address.says === "atlas" ? "address" : "answer") : address.says === "atlas" ? "address" : address.says;
+        candidates.push({ personId: Number(row.person_id), program: decision.program, why });
+      }
+    }
+
+    // Each person's entry for the change log, as the store would read once the
+    // row is in. A person the log cannot name (a shared name and no account)
+    // is not set: a membership with no entry would be a change nobody could
+    // see.
+    const read = duckdbReader(conn);
+    const known = lastKnown(await readChanges(paths.changeLog));
+    const todo: Candidate[] = [];
+    const entries: PersonChange[] = [];
+    let unnamed = 0;
     for (const c of candidates) {
-      if (staff.has(c.personId) || had.has(c.personId)) decidedByStaff++;
-      else todo.push(c);
+      const states = await readPersonStates(read, `p.entity_id = ${c.personId}`);
+      const before = [...states.states.values()][0];
+      if (before === undefined) {
+        unnamed++;
+        continue;
+      }
+      const { states: _states, unreferenceable: _unreferenceable, ...store } = states;
+      const after: PersonState = {
+        ...before,
+        fields: { ...before.fields, membership: c.program === "MM" ? PROGRAM_MEMBERSHIP : c.program },
+      };
+      const seen = knownPerson({ known, ...store }, before);
+      entries.push(
+        ...diffPerson(seen?.ref ?? before.ref, before, after, {
+          source: "ideal_logic_registrants",
+          author: MEMBERSHIP_JOB_AUTHOR,
+          reason: MEMBERSHIP_JOB_REASON,
+        }),
+      );
+      todo.push(c);
     }
     if (mode === "on") {
-      const read = duckdbReader(conn);
+      // The log first, then the store. If the log cannot be written, no
+      // membership is set. If an insert then fails, the log says more than
+      // the store, and the app's reconciliation at startup (recordPersonChanges
+      // in src/app/main.ts) records the difference, as a change from the
+      // membership the log holds to none, since it compares the store with
+      // what the log last said.
+      await appendChanges(paths.changeLog, entries);
       for (const c of todo) {
-        const before = [...(await readPersonStates(read, `p.entity_id = ${c.personId}`)).states.values()][0];
         await conn.run(
           `INSERT INTO person_membership (person_id, program_id)
            SELECT $1, entity_id FROM program WHERE code = $2
            ON CONFLICT (person_id) DO NOTHING`,
           [c.personId, c.program] as never,
         );
-        // A person nothing can name in the log (a shared name and no
-        // account) has the row and no entry, as for any other writer.
-        const afterStates = await readPersonStates(read, `p.entity_id = ${c.personId}`);
-        const after = [...afterStates.states.values()][0];
-        if (before === undefined || after === undefined) continue;
-        const { states: _states, unreferenceable: _unreferenceable, ...store } = afterStates;
-        const known = knownPerson({ known: lastKnown(await readChanges(paths.changeLog)), ...store }, before);
-        await appendChanges(
-          paths.changeLog,
-          diffPerson(known?.ref ?? before.ref, before, after, {
-            source: "ideal_logic_registrants",
-            author: MEMBERSHIP_JOB_AUTHOR,
-            reason: MEMBERSHIP_JOB_REASON,
-          }),
-        );
       }
     }
-    return { todo, decidedByStaff };
+    return { todo, decidedByStaff, unnamed, disagree, ambiguous };
   });
+  const { disagree, ambiguous } = outcome;
 
   const set = new Map<string, number>();
   const mmWhy = { no_atlas: 0, unusable: 0 };
@@ -246,6 +276,7 @@ export async function runMembershipFromRegistration(
     `${disagree} left for staff (address and answer disagree)`,
     `${ambiguous} ambiguous`,
   ];
+  if (outcome.unnamed > 0) parts.push(`${outcome.unnamed} left for staff (no name to log under)`);
   if (outcome.decidedByStaff > 0) parts.push(`${outcome.decidedByStaff} already decided by staff`);
   return { detail: parts.join(", "), failed: false };
 }
