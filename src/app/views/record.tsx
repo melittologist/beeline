@@ -1837,8 +1837,10 @@ function SpecimenLabels({
         <Meta block>{c.legacy}</Meta>
       ) : (
         <>
+          {withheld && <Meta block>{c.withheld}</Meta>}
+          <Meta block>{c.intro}</Meta>
           {labelPictures.length > 0 && (
-            <div class="label-figures">
+            <div class="label-figures" tabindex={0} role="group" aria-label={c.row}>
               {labelPictures.map((p) => (
                 <figure class={p.current && labelPictures.length > 1 ? "label-figure current" : "label-figure"}>
                   {raw(p.svg)}
@@ -1857,8 +1859,6 @@ function SpecimenLabels({
               ))}
             </div>
           )}
-          {withheld && <Meta block>{c.withheld}</Meta>}
-          <Meta block>{c.intro}</Meta>
           <DataTable
             rows={labels}
             columns={[

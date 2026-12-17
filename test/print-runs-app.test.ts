@@ -536,6 +536,10 @@ describe("reprints (gh-218)", () => {
     expect(page.match(/<figure class="label-figure current"/g)).toHaveLength(1);
     expect(page.match(/<figcaption>/g)).toHaveLength(2);
     expect(page.match(/>current</g)).toHaveLength(1);
+    // One scrollable row of the pictures, after the intro and before the table.
+    expect(page).toContain('class="label-figures" tabindex="0" role="group" aria-label="Labels printed for this specimen"');
+    expect(page.indexOf("most recent one is correct")).toBeLessThan(page.indexOf('class="label-figures"'));
+    expect(page.indexOf('class="label-figures"')).toBeLessThan(page.indexOf("<table"));
     // The page also names the sample's locality elsewhere, so read the labels' own text.
     const drawn = [...page.matchAll(/aria-label="The label as printed: ([^"]*)"/g)].map((m) => m[1]);
     expect(drawn).toHaveLength(2);

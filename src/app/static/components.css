@@ -1163,10 +1163,13 @@ code.secret { user-select: all; overflow-wrap: anywhere; }
 
 /* The specimen page's picture of its label: the real label is 0.666 in
    wide, shown large, white with a thin border like a label on a desk. */
-/* Floats right of the intro; the run table starts below it, at full width. */
-.label-figures { float: right; max-width: 100%; margin: 0 0 var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
-.label-figures ~ .table-scroll { clear: both; }
-.label-figure { margin: 0; max-width: 100%; }
+/* After the intro, side by side, newest first; the row scrolls sideways when
+   they do not fit, and stops on each label. */
+.label-figures {
+  display: flex; gap: var(--space-4); margin: var(--space-3) 0 var(--space-4); padding-bottom: var(--space-2);
+  overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+}
+.label-figure { flex: none; max-width: 100%; margin: 0; scroll-snap-align: start; }
 /* With several labels the newest is marked by a stronger border and a caption chip. */
 .label-figure.current .label-image { border: 2px solid var(--md-sys-color-primary); }
 .label-figure figcaption { margin-top: var(--space-1); }

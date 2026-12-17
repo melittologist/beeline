@@ -2051,6 +2051,8 @@ export const en = {
         heading: "Label",
         /** The aria-label of the picture of the label, which has no text of its own: the six texts as printed, in reading order. */
         picture: (texts: string) => `The label as printed: ${texts}`,
+        /** The aria-label of the row of label pictures, which scrolls sideways when they do not fit. */
+        row: "Labels printed for this specimen",
         /** The chip in the caption of the newest label's picture, shown only when the page draws more than one label. */
         current: "current",
         /** Under the picture, when the run that holds this label has not printed yet. */
