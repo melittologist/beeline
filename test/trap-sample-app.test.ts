@@ -77,6 +77,7 @@ const entry = (over: Record<string, string> = {}) => {
     state_province: "OR",
     county: "Malheur",
     locality: "Fields-Denio N",
+    program: "OBA",
     ...over,
   });
   body.append("collector", "Tess Trapper");
@@ -297,5 +298,61 @@ describe("entering a trap sample", () => {
     const refused = await as("otherTrapper").post(`/samples/${id}/place`, new URLSearchParams({ locality: "Elsewhere", back: "/samples" }));
     expect(refused.status).toBe(404);
     expect(await rows(conn, `SELECT locality FROM sample WHERE entity_id = ${id}`)).toEqual([["Denio Junction"]]);
+  });
+});
+
+// beeline-3vs.12: Andony asked for the program on the form (GitHub #174). Peter, 2026-12-17: every program offered to
+// everyone, blank until the person has chosen one and then their last choice, and the choice stands whatever the state.
+describe("the program a trap sample is collected for", () => {
+  const programOf = (conn: Awaited<ReturnType<typeof trapApp>>["conn"], id: number) =>
+    rows(conn, `SELECT p.code, pe.display_name FROM sample_atlas sa JOIN program p ON p.entity_id = sa.atlas_id LEFT JOIN person pe ON pe.entity_id = sa.assigned_by WHERE sa.sample_id = ${id}`);
+  const selected = (code: string) => `<option value="${code}" selected="">`;
+  const idOf = (res: Response) => Number(res.headers.get("location")!.split("/")[2]);
+
+  it("is blank on a first entry and refused blank, then starts at the person's last choice", async () => {
+    const { as } = await trapApp();
+    const trapper = as("trapper");
+    const first = await (await trapper.app.request("/trap-samples/new")).text();
+    expect(first).toContain(selected(""));
+    expect(first).toContain(`<option value="BLM">BLM surveys</option>`);
+    const refused = await trapper.post("/trap-samples/new", entry({ program: "" }));
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("Choose the program this sample was collected for.");
+    expect((await trapper.post("/trap-samples/new", entry({ program: "BLM" }))).status).toBe(302);
+    expect(await (await trapper.app.request("/trap-samples/new")).text()).toContain(selected("BLM"));
+    // Someone else's choice is not theirs.
+    expect(await (await as("staffer").app.request("/trap-samples/new")).text()).toContain(selected(""));
+  });
+
+  it("refuses a program that is not listed", async () => {
+    const { as } = await trapApp();
+    const res = await as("trapper").post("/trap-samples/new", entry({ program: "XYZ" }));
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Choose one of the listed programs.");
+  });
+
+  it("is written as assigned by whoever chose it, and stays when the state changes", async () => {
+    const { as, conn } = await trapApp();
+    const id = idOf(await as("trapper").post("/trap-samples/new", entry({ program: "BLM" })));
+    expect(await programOf(conn, id)).toEqual([["BLM", "Tess Trapper"]]);
+    // A Washington point keeps the program chosen; the form shows it.
+    expect((await as("staffer").post(`/samples/${id}/trap`, entry({ program: "BLM", state_province: "WA" }))).status).toBe(302);
+    expect(await programOf(conn, id)).toEqual([["BLM", "Tess Trapper"]]);
+    expect(await (await as("trapper").app.request(`/samples/${id}/trap`)).text()).toContain(selected("BLM"));
+  });
+
+  it("is changed on the edit form, assigned then by whoever changed it", async () => {
+    const { as, conn } = await trapApp();
+    const id = idOf(await as("trapper").post("/trap-samples/new", entry()));
+    expect(await programOf(conn, id)).toEqual([["OBA", "Tess Trapper"]]);
+    expect((await as("staffer").post(`/samples/${id}/trap`, entry({ program: "NWR" }))).status).toBe(302);
+    expect(await programOf(conn, id)).toEqual([["NWR", "Sam Staff"]]);
+  });
+
+  it("holds a series number to the program chosen, not the state's", async () => {
+    const { as } = await trapApp();
+    // OBAS-00657 is the Oregon Bee Atlas's; under the BLM surveys the series is another one.
+    expect((await as("staffer").post("/trap-samples/new", entry({ sample_number: "OBAS-00657" }))).status).toBe(400);
+    expect((await as("staffer").post("/trap-samples/new", entry({ sample_number: "OBAS-00657", program: "BLM" }))).status).toBe(302);
   });
 });
