@@ -102,7 +102,7 @@ describe("the rows", () => {
     const body = await get("/nomenclature/plants");
     expect(rowFor(body, "Symphyotrichum chilense")).toContain(t.plants.listed);
     // The list has Salix, not Salix scouleri, although iNaturalist's own common name is shown for the species.
-    expect(rowFor(body, "Salix scouleri")).toContain(t.plants.listedUnder("Salix"));
+    expect(rowFor(body, "Salix scouleri")).toContain(`${t.plants.under} <span class="taxon"><i>Salix</i>`);
     expect(rowFor(body, "Eriogonum umbellatum")).toContain(en.absence.notRecorded);
     expect(rowFor(body, "Eriogonum umbellatum")).not.toContain(t.plants.listed);
     // The genus is itself the list's entry.

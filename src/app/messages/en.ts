@@ -2467,8 +2467,8 @@ export const en = {
       colList: "Old Beeline's plant list",
       /** The list has an entry for this very taxon. */
       listed: "Listed",
-      /** The list has no entry for the taxon but one above it, named here. */
-      listedUnder: (entry: string) => `Under ${entry}`,
+      /** The list has no entry for the taxon but one above it, whose name follows this word. */
+      under: "Under",
       /** In the rows' count's link, for a screen reader. */
       samplesOf: (name: string) => `Samples with ${name} as their host plant`,
       found: (total: number) => `${n(total)} ${total === 1 ? "plant" : "plants"}`,

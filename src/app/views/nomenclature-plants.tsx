@@ -64,7 +64,9 @@ export function PlantsIndex({ m, query, list }: { m: Messages; query: PlantsQuer
                 ) : row.list.depth === 0 ? (
                   t.listed
                 ) : (
-                  t.listedUnder(row.list.entry)
+                  <>
+                    {t.under} <TaxonName rank={row.list.rank} scientificName={row.list.entry} />
+                  </>
                 ),
             },
           ]}

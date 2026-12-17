@@ -41,7 +41,8 @@ export function plantsHref(query: PlantsQuery, overrides: Partial<PlantsQuery> =
 }
 
 /** How the old plant list stands against a taxon: its own entry (depth 0), or a coarser entry above it. */
-export type ListCover = { entry: string; depth: number } | null;
+/** `rank` is the rank iNaturalist gives the entry's current taxon, which says whether the entry's name is set in italics. */
+export type ListCover = { entry: string; rank: string; depth: number } | null;
 
 export interface PlantRow {
   taxonId: number;
@@ -94,9 +95,9 @@ function hosted(db: Kysely<Database>, search: string) {
 async function listCover(db: Kysely<Database>, ids: number[]): Promise<Map<number, NonNullable<ListCover>>> {
   const cover = new Map<number, NonNullable<ListCover>>();
   if (ids.length === 0) return cover;
-  const result = await sql<{ taxon_id: number | bigint; entry: string; depth: number | bigint }>`
-    SELECT taxon_id, entry, depth FROM (
-      SELECT a.inat_taxon_id AS taxon_id, t.scientific_name AS entry, a.depth,
+  const result = await sql<{ taxon_id: number | bigint; entry: string; rank: string | null; depth: number | bigint }>`
+    SELECT taxon_id, entry, rank, depth FROM (
+      SELECT a.inat_taxon_id AS taxon_id, t.scientific_name AS entry, entry_taxon.rank, a.depth,
              row_number() OVER (PARTITION BY a.inat_taxon_id
                                 ORDER BY a.depth, t.stored_taxon_id IS DISTINCT FROM t.current_taxon_id, t.list_key, t.scientific_name) AS place
       FROM inat_taxon_ancestor a
@@ -107,9 +108,10 @@ async function listCover(db: Kysely<Database>, ids: number[]): Promise<Map<numbe
             LEFT JOIN inat_taxon_current e ON e.inat_taxon_id = l.inat_taxon_id
             WHERE l.inat_taxon_id IS NOT NULL) t
         ON t.current_taxon_id = CASE WHEN ancestor_now.inat_taxon_id IS NULL THEN a.ancestor_id ELSE ancestor_now.current_taxon_id END
+      LEFT JOIN inat_taxon entry_taxon ON entry_taxon.inat_taxon_id = t.current_taxon_id
       WHERE a.inat_taxon_id IN (${sql.join(ids.map((id) => sql`${id}`))})
     ) WHERE place = 1`.execute(db);
-  for (const r of result.rows) cover.set(Number(r.taxon_id), { entry: r.entry, depth: Number(r.depth) });
+  for (const r of result.rows) cover.set(Number(r.taxon_id), { entry: r.entry, rank: r.rank ?? "", depth: Number(r.depth) });
   return cover;
 }
 
