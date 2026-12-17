@@ -17,8 +17,9 @@ export interface PageEnv {
   admin: boolean;
   /**
    * Whether a job has something wrong (src/app/job-trouble.ts): an alert
-   * beside "Jobs" in the menu and a mark on the menu's button, for admins,
-   * who are the only ones with a Jobs link (beeline-222u).
+   * beside "Admin" in the menu and a mark on the menu's button, for admins,
+   * who are the only ones with an Admin link (beeline-222u). The admin page
+   * carries the same alert beside its link to Jobs (beeline-dha8.3).
    */
   jobsFailing: boolean;
   /** Whether the account menu links to /keys: staff, and anyone who has made a key (src/app/server.tsx). */
@@ -91,29 +92,25 @@ function MoreLinks({ m, admin, jobsFailing }: { m: Messages; admin: boolean; job
       {[
         { href: "/calendar", label: m.layout.nav.calendar, shown: true },
         { href: "/glossary", label: m.layout.nav.glossary, shown: true },
-        { href: "/taxonomy", label: m.layout.nav.taxonomy, shown: true },
+        { href: "/nomenclature", label: m.layout.nav.nomenclature, shown: true },
         { href: "/programs", label: m.layout.nav.programs, shown: true },
-        // /people and /jobs are gated; /design is only unlisted — it reads no
-        // records, so keeping a volunteer out of it protects nothing, and the
-        // reason not to offer it to them is that it is not their tool.
         // Staff's, because its counts are of every sample (src/app/areas.ts).
         { href: "/areas", label: m.layout.nav.areas, shown: admin },
+        // Registrations and Unknown collectors are tabs of People (beeline-dha8.2).
         { href: "/people", label: m.layout.nav.people, shown: admin },
-        { href: "/unclaimed", label: m.layout.nav.unclaimed, shown: admin },
-        { href: "/registrations", label: m.layout.nav.registrations, shown: admin },
-        { href: "/jobs", label: m.layout.nav.jobs, shown: admin },
         { href: "/print-runs", label: m.layout.nav.printRuns, shown: admin },
         { href: "/exports", label: m.layout.nav.exports, shown: admin },
         // Edited copies of the specimens download, compared before they are applied; staff's, like the link on /specimens.
         { href: "/specimens/upload", label: m.layout.nav.uploads, shown: admin },
-        { href: "/design", label: m.layout.nav.design, shown: admin },
+        // Jobs and Design are linked from the admin page rather than the menu (beeline-dha8.3).
+        { href: "/beeline-admin", label: m.layout.nav.admin, shown: admin },
       ]
         .filter((link) => link.shown)
         // Alphabetical by the words on screen, so a renamed or translated
         // label keeps its place rather than the order this list is typed in.
         .sort((a, b) => a.label.localeCompare(b.label, m.locale))
         .map((link) =>
-          link.href === "/jobs" && jobsFailing ? (
+          link.href === "/beeline-admin" && jobsFailing ? (
             <a href={link.href} class="menu-alert">
               {link.label} <AlertIcon />
               <span class="visually-hidden">{m.layout.jobsFailing}</span>
@@ -261,7 +258,7 @@ export function Layout(props: {
         {/* The dropdowns are <details> so they work with no JavaScript at all;
             the islands bundle adds outside-click/Escape dismissal on top. */}
         <header>
-          {/* The alert beside "Jobs" is inside a closed menu, so the button
+          {/* The alert beside "Admin" is inside a closed menu, so the button
               that opens it carries a mark too, and says why. */}
           <details class={env.admin && env.jobsFailing ? "menu nav-menu has-alert" : "menu nav-menu"}>
             <summary

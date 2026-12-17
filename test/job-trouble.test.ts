@@ -185,13 +185,17 @@ describe("the pages", () => {
     expect(page).toContain("a step is failing");
   });
 
-  it("the menu marks Jobs, and its own button, on every page while something is wrong", async () => {
+  it("the menu marks Admin, and its own button, on every page while something is wrong, and the admin page marks Jobs", async () => {
     const deps = await jobDeps();
     await runJob(deps, areasFail);
-    const home = await (await (await appFor(deps, [areasFail])).request("/glossary")).text();
-    expect(home).toMatch(/<a href="\/jobs" class="menu-alert">Jobs /);
+    const app = await appFor(deps, [areasFail]);
+    const home = await (await app.request("/glossary")).text();
+    expect(home).toMatch(/<a href="\/beeline-admin" class="menu-alert">Admin /);
     expect(home).toContain("a job is failing");
     expect(home).toContain("nav-menu has-alert");
+    const admin = await (await app.request("/beeline-admin")).text();
+    const jobsLink = admin.slice(admin.indexOf('<a href="/jobs">'), admin.indexOf("</h2>", admin.indexOf('<a href="/jobs">')));
+    expect(jobsLink).toContain("a job is failing");
   });
 
   it("neither page says anything when every job's last run and its steps worked", async () => {
@@ -206,7 +210,8 @@ describe("the pages", () => {
     expect(jobs).not.toContain("needs attention");
     expect(jobs).not.toContain("menu-alert");
     const home = await (await app.request("/glossary")).text();
-    expect(home).toContain('<a href="/jobs">Jobs</a>');
+    expect(home).toContain('<a href="/beeline-admin">Admin</a>');
     expect(home).not.toContain("has-alert");
+    expect(await (await app.request("/beeline-admin")).text()).not.toContain("a job is failing");
   });
 });
