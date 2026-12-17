@@ -13,6 +13,7 @@ import { ensureProgramContactsFile } from "../program-contacts.js";
 import { startScheduler } from "./jobs/framework.js";
 import { buildJobs, DEM_DIR, GAZETTEER_PATH, storeFiles } from "./jobs/registry.js";
 import { serverUploadArchive } from "./upload-archive.js";
+import { createDecisionQueue } from "./decision-queue.js";
 import { createApp } from "./server.js";
 import { flushErrorReporting, initErrorReporting, jobCheckIns, reportError } from "./error-reporting.js";
 import { checkRegistryMark, currentCatalog } from "../registry-mark.js";
@@ -220,7 +221,8 @@ if (config.devLogin) {
 // jobs, since the job that applies an uploaded samples file writes trap
 // samples on it (beeline-kgyd.4.10).
 const printConn = await instance.connect();
-const jobs = buildJobs(config, { printConn });
+const decisionQueue = createDecisionQueue();
+const jobs = buildJobs(config, { printConn, decisionQueue });
 const jobConn = await instance.connect();
 const scheduler = startScheduler({ db, conn: jobConn, jobs, observe: reporting ? jobCheckIns : undefined });
 // The unclaimed screen's, for the same reason: connecting a collector runs a
@@ -240,6 +242,7 @@ const appConn = await instance.connect();
 
 const inat = inatClient(await loadInatCredentials());
 const app = createApp({
+  decisionQueue,
   db,
   config,
   inat,

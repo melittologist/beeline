@@ -54,6 +54,18 @@ export interface RegistrantAddress {
   country: "USA" | "CAN" | null;
 }
 
+/**
+ * Where a registrant lives, as far as the atlas lookup needs: a country and a
+ * state or province, and nothing of the street. Unlike `address`, it exists
+ * where the registration has no street. Never stored.
+ */
+export interface RegistrantRegion {
+  country: "USA" | "CAN" | null;
+  stateProvince: string | null;
+  /** A US state together with a Canadian postal code: one of them is wrong, so neither says which atlas. */
+  contradicted: boolean;
+}
+
 export interface Registrant {
   /** Ideal Logic's id for the registration, such as `QNN6-MX8`. */
   id: string;
@@ -67,6 +79,8 @@ export interface Registrant {
   email: string;
   /** Never stored: see the head of this file. Null where the registration has no street. */
   address: RegistrantAddress | null;
+  /** Never stored. Built whether or not the registration has a street; null where it names no state and no Canadian postal code. Absent in a fixture that builds a registrant by hand, where the region is read from `address`. */
+  region?: RegistrantRegion | null;
 }
 
 /** An error whose message is safe to store and log: it never quotes the response. */
@@ -187,7 +201,19 @@ export function parseRegistrant(raw: unknown): Registrant | null {
     };
   }
 
-  return { id, givenName, familyName, atlases, inatHandle: handle, email, address };
+  const postal = text(r.home_address_postal_code);
+  const usState = text(r.home_address_us_state);
+  const provinceOf = usState === null ? provinceFromPostalCode(postal) : null;
+  const region: RegistrantRegion | null =
+    usState === null && provinceOf === null
+      ? null
+      : {
+          country: usState !== null ? "USA" : "CAN",
+          stateProvince: usState ?? provinceOf,
+          contradicted: usState !== null && isCanadianPostalCode(postal),
+        };
+
+  return { id, givenName, familyName, atlases, inatHandle: handle, email, address, region };
 }
 
 type FetchResponse = {

@@ -12,6 +12,7 @@ import {
   parseAnnouncementsMode,
   type AnnouncementsSettings,
 } from "../announcements.js";
+import { parseMembershipFromRegistrationMode, type MembershipFromRegistrationMode } from "../membership-from-registration.js";
 import { OLD_BEELINE_ORIGIN } from "./old-beeline.js";
 import { CHANGE_LOG } from "../person-change.js";
 import { SAMPLE_CHANGE_LOG, SAMPLE_JOURNAL, SAMPLE_STATE_SNAPSHOT } from "../sample-change.js";
@@ -164,6 +165,12 @@ export interface AppConfig {
    * may add (25 otherwise).
    */
   announcements: AnnouncementsSettings | null;
+  /**
+   * Whether the nightly Ideal Logic job sets a membership for a person linked
+   * to a registration who has none (beeline-w8ab.11), from `MEMBERSHIP_FROM_REGISTRATION`:
+   * off (the default), dry-run (counts only, writes nothing) or on.
+   */
+  membershipFromRegistration: MembershipFromRegistrationMode;
   /** Where the Ecdysis archive and its change-probe baseline are kept between runs. */
   ecdysisDir: string;
   /**
@@ -401,6 +408,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ecdysis: ecdysisUser !== null && ecdysisPassword !== null ? { username: ecdysisUser, password: ecdysisPassword } : null,
     registrationEmailKey: parseEmailKey(env.REGISTRATION_EMAIL_KEY),
     announcements,
+    membershipFromRegistration: parseMembershipFromRegistrationMode(env.MEMBERSHIP_FROM_REGISTRATION),
     idealLogic: env.IDEAL_LOGIC_KEY?.trim() ? createIdealLogicClient({ key: env.IDEAL_LOGIC_KEY.trim() }) : null,
     ecdysisDir: env.BEELINE_ECDYSIS ?? "data/ecdysis",
     driveBackup,

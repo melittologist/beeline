@@ -237,8 +237,8 @@ CREATE TABLE person_membership (
   person_id  INTEGER PRIMARY KEY REFERENCES person(entity_id),
   program_id INTEGER NOT NULL REFERENCES program(entity_id)
 );
-COMMENT ON TABLE person_membership IS 'Where a person belongs: a member atlas, or Master Melittology itself (program MM) with no atlas. A row is an answer somebody gave; absent = never asked, which is the honest default — no row is not the same as OBA, and it is not the same as "no atlas applies" either.';
-COMMENT ON COLUMN person_membership.program_id IS 'The program: an atlas, or MM. Set by staff, never inferred from where their samples landed — a Washington volunteer collecting in Oregon is still WaBA. Taking part in a program that is neither (the BLM surveys) is beeline-85m.4''s to shape, and this column is where it would land.';
+COMMENT ON TABLE person_membership IS 'Where a person belongs: a member atlas, or Master Melittology itself (program MM) with no atlas. A row is an answer somebody gave: staff, or the nightly Ideal Logic job from a registration''s home address and atlas answer where staff had given none; absent = never asked, which is the honest default — no row is not the same as OBA, and it is not the same as "no atlas applies" either.';
+COMMENT ON COLUMN person_membership.program_id IS 'The program: an atlas, or MM. Set by staff, or by the nightly Ideal Logic job from the registration''s home address and atlas answer where staff have not answered (never over staff''s answer); never inferred from where their samples landed — a Washington volunteer collecting in Oregon is still WaBA. Taking part in a program that is neither (the BLM surveys) is beeline-85m.4''s to shape, and this column is where it would land.';
 
 -- Who may use the admin surface. A table rather than a config array so the
 -- roster is editable by the people who own it (beeline-eft added five names

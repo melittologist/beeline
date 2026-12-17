@@ -201,6 +201,7 @@ import { withPromotionLock } from "./promotion-lock.js";
 import { deriveElevations } from "../derive-elevation.js";
 import { checkObserver, deriveForObserver, lastChecked, nextCheckAt, SyncJobRunning } from "./inat-check.js";
 import { forgetPipelineJwt } from "../inat-jwt.js";
+import { createDecisionQueue, type DecisionQueue } from "./decision-queue.js";
 import { recordPersonChanges } from "../person-change.js";
 import type { CheckNotice } from "./views/qc.js";
 import { DESIGN_STYLESHEETS } from "./views/design/shell.js";
@@ -374,6 +375,8 @@ export interface AppDeps {
    * to `conn` where a test passes one connection for everything.
    */
   printConn?: DuckDBConnection;
+  /** The queue of decisions about people, shared with the jobs that make some (src/app/main.ts). A fresh one where absent. */
+  decisionQueue?: DecisionQueue;
   /**
    * The connection the unclaimed screen promotes on once staff connect a
    * collector (beeline-e85): promotion is one raw BEGIN/COMMIT transaction,
@@ -490,6 +493,7 @@ export function createApp({
   printConn,
   mintConn,
   legacyConn,
+  decisionQueue = createDecisionQueue(),
   inatCheck,
   derivePaths,
   printRunsDir,
@@ -4647,12 +4651,7 @@ export function createApp({
   // checks and leave the loser's overlay row failing on every rebuild after.
   // In process is enough, since one process owns the store (ADR 0005); what
   // matters is that the checks are read inside the turn, not before it.
-  let decisionQueue: Promise<unknown> = Promise.resolve();
-  const oneDecisionAtATime = <T,>(work: () => Promise<T>): Promise<T> => {
-    const run = decisionQueue.then(work);
-    decisionQueue = run.catch(() => {});
-    return run;
-  };
+  const oneDecisionAtATime = decisionQueue;
 
   /**
    * Link a person to the registration with their confirmed iNaturalist email
