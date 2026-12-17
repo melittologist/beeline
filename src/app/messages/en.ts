@@ -2476,7 +2476,7 @@ export const en = {
       empty: "No sample names a host plant yet.",
       /** Said under the table when some samples have a host that no row counts. */
       leftOut: (count: number) =>
-        `${n(count)} ${count === 1 ? "sample has" : "samples have"} a host plant that is not counted here, because iNaturalist no longer uses its name for one plant or Beeline has not read it yet.`,
+        `${n(count)} ${count === 1 ? "sample has" : "samples have"} a host plant that is not counted here, because it is not a plant, iNaturalist no longer uses its name for one plant, or Beeline has not read it yet.`,
     },
     intro:
       "The taxonomic names applied to specimens, organized under the program's taxonomy, and their status in the Ecdysis museum database.",

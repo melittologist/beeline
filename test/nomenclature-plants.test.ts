@@ -23,6 +23,7 @@ const t = en.taxonomy;
 
 let instance: DuckDBInstance;
 let conn: DuckDBConnection;
+let ids: Record<string, number>;
 let app: Awaited<ReturnType<typeof makeApp>>;
 
 async function makeApp() {
@@ -46,7 +47,7 @@ const rowFor = (body: string, name: string) => body.split("<tr>").find((row) => 
 
 beforeEach(async () => {
   ({ instance, conn } = await createMemoryDb());
-  await seedPlants(conn);
+  ids = await seedPlants(conn);
   app = await makeApp();
 });
 
@@ -124,6 +125,25 @@ describe("the rows", () => {
 
   it("leave a sample out when its host has no current taxon", async () => {
     await conn.run("UPDATE inat_taxon SET is_active = false WHERE inat_taxon_id = 3");
+    const body = await get("/nomenclature/plants");
+    expect(body).not.toContain("Eriogonum umbellatum");
+    expect(body).toContain(t.plants.leftOut(2));
+  });
+
+  it("count no trap sample, since its plant is near the trap and not a floral host (beeline-vjqy)", async () => {
+    const before = rowFor(await get("/nomenclature/plants"), "Eriogonum umbellatum");
+    expect(before).toContain(">1<");
+    await conn.run(`DELETE FROM sample_method WHERE sample_id = ${ids.UNLISTED}`);
+    await conn.run(`INSERT INTO sample_method (sample_id, method_code, trap_count) VALUES (${ids.UNLISTED}, 'vane trap', 1)`);
+    const body = await get("/nomenclature/plants");
+    expect(body).not.toContain("Eriogonum umbellatum");
+    // Not a floral host at all, so not one left out either.
+    expect(body).toContain(t.plants.leftOut(1));
+  });
+
+  it("leave a sample out when its host is not a plant", async () => {
+    // Eriogonum umbellatum's lineage, made to miss Plantae.
+    await conn.run("DELETE FROM inat_taxon_ancestor WHERE inat_taxon_id = 3 AND ancestor_id = 47126");
     const body = await get("/nomenclature/plants");
     expect(body).not.toContain("Eriogonum umbellatum");
     expect(body).toContain(t.plants.leftOut(2));

@@ -1,5 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import type { Database } from "../model.js";
+import { nearTrapSql } from "../trap-method.js";
 import { likeContains } from "./like-pattern.js";
 import { NOMENCLATURE, PAGE_SIZE } from "./taxonomy.js";
 
@@ -60,9 +61,17 @@ export interface PlantList {
   total: number;
   page: number;
   pages: number;
-  /** Samples with a host that no row counts: the host has no current taxon, or the cache does not hold it. */
+  /** Samples with a floral host that no row counts: the host has no current taxon, the cache does not hold it, or it is not a plant. */
   leftOut: number;
 }
+
+/**
+ * Whether a `sample_host` row is counted: its host has a current taxon that
+ * is a plant, and the sample was not collected with a trap, whose plant is a
+ * plant near the trap and never a floral host (src/trap-method.ts,
+ * beeline-vjqy).
+ */
+const countedHost = sql<boolean>`h.current_taxon_id IS NOT NULL AND n.is_plant AND NOT ${sql.raw(nearTrapSql("h.sample_id"))}`;
 
 /** The samples of each current host taxon, with the name the page shows it by. */
 function hosted(db: Kysely<Database>, search: string) {
@@ -71,7 +80,7 @@ function hosted(db: Kysely<Database>, search: string) {
     .innerJoin("inat_taxon_current_named as n", "n.inat_taxon_id", "h.current_taxon_id")
     .select(["n.inat_taxon_id", "n.name", "n.rank", "n.family_name", "n.common_name"])
     .select(sql<number | bigint>`count(*)`.as("samples"))
-    .where("h.current_taxon_id", "is not", null)
+    .where(countedHost)
     .groupBy(["n.inat_taxon_id", "n.name", "n.rank", "n.family_name", "n.common_name"]);
   if (search !== "") {
     q = q.where(
@@ -131,10 +140,16 @@ export async function listPlants(db: Kysely<Database>, query: PlantsQuery): Prom
   const cover = await listCover(db, found.map((r) => Number(r.inat_taxon_id)));
 
   const withHost = await sql<{ n: number | bigint }>`
-    SELECT count(*) AS n FROM sample
-    WHERE host_inat_taxon_id IS NOT NULL OR trim(coalesce(host_name_as_observed, '')) <> ''`.execute(db);
-  const read = await sql<{ n: number | bigint }>`SELECT count(*) AS n FROM sample_host WHERE current_taxon_id IS NOT NULL`.execute(db);
-  const leftOut = Number(withHost.rows[0]?.n ?? 0) - Number(read.rows[0]?.n ?? 0);
+    SELECT count(*) AS n FROM sample s
+    WHERE (s.host_inat_taxon_id IS NOT NULL OR trim(coalesce(s.host_name_as_observed, '')) <> '')
+      AND NOT ${sql.raw(nearTrapSql("s.entity_id"))}`.execute(db);
+  const read = await db
+    .selectFrom("sample_host as h")
+    .innerJoin("inat_taxon_current_named as n", "n.inat_taxon_id", "h.current_taxon_id")
+    .select((eb) => eb.fn.countAll<number | bigint>().as("n"))
+    .where(countedHost)
+    .executeTakeFirst();
+  const leftOut = Number(withHost.rows[0]?.n ?? 0) - Number(read?.n ?? 0);
 
   return {
     rows: found.map((r) => ({

@@ -49,8 +49,11 @@ export function PlantsIndex({ m, query, list }: { m: Messages; query: PlantsQuer
               label: t.colSamples,
               align: "number",
               cell: (row) => (
-                // The host filter matches part of a name, so a genus's link
-                // also finds the samples hosted on its species.
+                // The listing's host filter matches part of a name, so a
+                // genus's link also finds the samples hosted on its species;
+                // and it has no filter that leaves out trap samples, so the
+                // link also finds samples whose trap was near this plant,
+                // which the count leaves out.
                 <a href={listingHref("/samples", EMPTY_QUERY, { scope: ALL, host: row.scientificName })} aria-label={t.samplesOf(row.scientificName)}>
                   {m.format.number(row.samples)}
                 </a>

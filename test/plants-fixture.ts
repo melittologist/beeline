@@ -10,6 +10,8 @@ import { insertCleanSample } from "./helpers.js";
  * - Symphyotrichum chilense (species, 2), Symphyotrichum (11), Asteraceae (21)
  * - Eriogonum umbellatum (species, 3), Eriogonum (12), Polygonaceae (22)
  * - Aster chilensis (5), an old name iNaturalist retired in favour of taxon 2
+ * - Plantae (47126, iNaturalist's own id), at the top of every lineage, which
+ *   is how the store tells that a taxon is a plant (inat_taxon_current.is_plant)
  *
  * The old plant list holds entries for Salix (a genus, so it covers Salix
  * scouleri from above) and for Symphyotrichum chilense itself, and none for
@@ -18,16 +20,17 @@ import { insertCleanSample } from "./helpers.js";
 export async function seedPlants(conn: DuckDBConnection) {
   await conn.run("INSERT INTO person (display_name) VALUES ('Collector')");
   const taxa: Array<[number, string, string, number, boolean, string | null, number[]]> = [
-    [1, "Salix scouleri", "species", 10, true, "Scouler's willow", [1, 10, 20]],
-    [10, "Salix", "genus", 20, true, null, [10, 20]],
-    [20, "Salicaceae", "family", 30, true, null, [20]],
-    [2, "Symphyotrichum chilense", "species", 10, true, "Pacific aster", [2, 11, 21]],
-    [11, "Symphyotrichum", "genus", 20, true, null, [11, 21]],
-    [21, "Asteraceae", "family", 30, true, null, [21]],
-    [3, "Eriogonum umbellatum", "species", 10, true, "Sulphur-flower buckwheat", [3, 12, 22]],
-    [12, "Eriogonum", "genus", 20, true, null, [12, 22]],
-    [22, "Polygonaceae", "family", 30, true, null, [22]],
-    [5, "Aster chilensis", "species", 10, false, null, [5, 11, 21]],
+    [1, "Salix scouleri", "species", 10, true, "Scouler's willow", [1, 10, 20, 47126]],
+    [10, "Salix", "genus", 20, true, null, [10, 20, 47126]],
+    [20, "Salicaceae", "family", 30, true, null, [20, 47126]],
+    [2, "Symphyotrichum chilense", "species", 10, true, "Pacific aster", [2, 11, 21, 47126]],
+    [11, "Symphyotrichum", "genus", 20, true, null, [11, 21, 47126]],
+    [21, "Asteraceae", "family", 30, true, null, [21, 47126]],
+    [3, "Eriogonum umbellatum", "species", 10, true, "Sulphur-flower buckwheat", [3, 12, 22, 47126]],
+    [12, "Eriogonum", "genus", 20, true, null, [12, 22, 47126]],
+    [22, "Polygonaceae", "family", 30, true, null, [22, 47126]],
+    [5, "Aster chilensis", "species", 10, false, null, [5, 11, 21, 47126]],
+    [47126, "Plantae", "kingdom", 70, true, null, [47126]],
   ];
   for (const [id, name, rank, level, active, common, lineage] of taxa) {
     await conn.run("INSERT INTO inat_taxon (inat_taxon_id, name, rank, rank_level, is_active, preferred_common_name) VALUES ($1, $2, $3, $4, $5, $6)", [
