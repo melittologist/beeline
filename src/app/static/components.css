@@ -1164,8 +1164,12 @@ code.secret { user-select: all; overflow-wrap: anywhere; }
 /* The specimen page's picture of its label: the real label is 0.666 in
    wide, shown large, white with a thin border like a label on a desk. */
 /* Floats right of the intro; the run table starts below it, at full width. */
-.label-figure { float: right; max-width: 100%; margin: 0 0 var(--space-3) var(--space-4); }
-.label-figure ~ .table-scroll { clear: both; }
+.label-figures { float: right; max-width: 100%; margin: 0 0 var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.label-figures ~ .table-scroll { clear: both; }
+.label-figure { margin: 0; max-width: 100%; }
+/* With several labels the newest is marked by a stronger border and a caption chip. */
+.label-figure.current .label-image { border: 2px solid var(--md-sys-color-primary); }
+.label-figure figcaption { margin-top: var(--space-1); }
 .label-figure .label-image {
   display: block;
   width: 400px;
