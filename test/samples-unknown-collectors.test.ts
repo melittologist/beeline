@@ -1,7 +1,7 @@
 import { describe as describeInOrder, expect, it } from "vitest";
 import { en } from "../src/app/messages/en.js";
 import { applyPending } from "../src/app/samples-upload-apply.js";
-import { readLinks, splitName } from "../src/app/samples-upload-collectors.js";
+import { nameResolver, readLinks, splitName } from "../src/app/samples-upload-collectors.js";
 import { planSamples, type SamplesPlan } from "../src/app/samples-upload-plan.js";
 import { SAMPLES_LAYOUT, parseUpload } from "../src/app/upload-plan.js";
 import { findName, readPeople } from "../src/collector-match.js";
@@ -58,15 +58,28 @@ const upload = async (f: UploadFixture, added: Array<Record<string, TestCell>>) 
 const pageOf = async (f: UploadFixture, location: string) => (await f.app.request(location)).text();
 const digestOf = (html: string) => /name="digest" value="([0-9a-f]+)"/.exec(html)![1]!;
 
-type Choices = { add?: Array<[key: string, given: string, family: string]>; existing?: Array<[key: string, id: string]> };
+type Choices = {
+  add?: Array<[key: string, given: string, family: string]>;
+  /** A person picked from the candidates: the radio value carries the id. */
+  existing?: Array<[key: string, id: string]>;
+  /** A name typed under Someone else. */
+  other?: Array<[key: string, name: string]>;
+  /** A name left as it is, as the page's default does. */
+  leave?: string[];
+};
 const addPeople = (f: UploadFixture, location: string, choices: Choices) => {
   const body = new FormData();
   for (const [key, given, family] of choices.add ?? []) {
-    body.append("add", key);
+    body.set(`choice:${key}`, "add");
     body.set(`given:${key}`, given);
     body.set(`family:${key}`, family);
   }
-  for (const [key, id] of choices.existing ?? []) body.set(`existing:${key}`, id);
+  for (const [key, id] of choices.existing ?? []) body.set(`choice:${key}`, `person:${id}`);
+  for (const [key, name] of choices.other ?? []) {
+    body.set(`choice:${key}`, "other");
+    body.set(`other:${key}`, name);
+  }
+  for (const key of choices.leave ?? []) body.set(`choice:${key}`, "leave");
   return f.app.request(`${location}/add-collectors`, { method: "POST", headers: { origin: ORIGIN }, body });
 };
 const apply = async (f: UploadFixture, location: string, digest: string) => {
@@ -80,11 +93,14 @@ const personNamed = (f: UploadFixture, name: string) => rows(f.conn, `SELECT ent
 const countPeople = async (f: UploadFixture) => Number((await rows(f.conn, `SELECT count(*) FROM person`))[0]![0]);
 const links = async (f: UploadFixture) => (await rows(f.conn, `SELECT name_key, person_id, created FROM upload_collector l WHERE seq = (SELECT max(seq) FROM upload_collector m WHERE m.upload_id = l.upload_id AND m.name_key = l.name_key) AND person_id IS NOT NULL ORDER BY name_key`));
 const history = (f: UploadFixture) => rows(f.conn, `SELECT name_key, seq, person_id, created FROM upload_collector ORDER BY name_key, seq`);
-const changeLink = (f: UploadFixture, location: string, key: string, action: "change" | "remove", existing = "") => {
+const changeLink = (f: UploadFixture, location: string, key: string, action: "change" | "remove", existing = "", other = "") => {
   const body = new FormData();
   body.set("key", key);
   body.set("action", action);
-  body.set("existing", existing);
+  if (other !== "") {
+    body.set(`choice:${key}`, "other");
+    body.set(`other:${key}`, other);
+  } else if (existing !== "") body.set(`choice:${key}`, `person:${existing}`);
   return f.app.request(`${location}/collector-link`, { method: "POST", headers: { origin: ORIGIN }, body });
 };
 const legacyTable = (f: UploadFixture, names: Array<[string, number]>) =>
@@ -113,7 +129,7 @@ describe("why a name is nobody's", () => {
 });
 
 describe("the collectors the preview cannot place", () => {
-  it("shows each name once for every spelling that folds to it, with the people of that family name and their ids", async () => {
+  it("shows each name once for every spelling that folds to it, with the people of that family name, each with a note", async () => {
     const f = await uploadFixture();
     await f.conn.run(`INSERT INTO person (display_name, family_name) VALUES ('Zora Zebra', 'Zebra')`);
     const zora = (await rows(f.conn, `SELECT entity_id FROM person WHERE display_name = 'Zora Zebra'`))[0]![0];
@@ -126,7 +142,7 @@ describe("the collectors the preview cannot place", () => {
       addable: true,
       given: "Zed",
       family: "Zebra",
-      sameFamily: [{ person_id: Number(zora), display_name: "Zora Zebra" }],
+      candidates: [{ person_id: Number(zora), display_name: "Zora Zebra", note: en.uploads.page.collectorPersonNote(null, null) }],
     });
     expect(newRows(p).every((r) => r.create === null)).toBe(true);
     // The row says to add them only because they can be added.
@@ -178,15 +194,18 @@ describe("the collectors the preview cannot place", () => {
     expect(await personNamed(f, "Zed Zebra")).toEqual([]);
   });
 
-  it("offers the form to the staff member who uploaded it, with the names filled in and an id box", async () => {
+  it("offers the form to the staff member who uploaded it: the choices for each name, the names filled in, and no box for an id", async () => {
     const f = await uploadFixture();
     const { location } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" })]);
     const html = await pageOf(f, location);
     expect(html).toContain(`action="${location}/add-collectors"`);
-    expect(html).toContain('name="add" value="zedzebra"');
+    expect(html).toContain('name="choice:zedzebra" value="add"');
+    expect(html).toContain('name="choice:zedzebra" value="other"');
+    expect(html).toMatch(/name="choice:zedzebra" value="leave" checked/);
+    expect(html).toContain('name="other:zedzebra"');
     expect(html).toContain('name="given:zedzebra" type="text" value="Zed"');
     expect(html).toContain('name="family:zedzebra" type="text" value="Zebra"');
-    expect(html).toContain('name="existing:zedzebra"');
+    expect(html).not.toContain('name="existing');
     expect(html).toContain(esc(en.uploads.page.collectorsAddButton));
   });
 });
@@ -226,7 +245,6 @@ describe("adding the people", () => {
     expect(newRows(p)[0]!.create!.form.collectors).toEqual([String(f.volunteer)]);
     const html = await pageOf(f, location);
     expect(html).toContain(esc(en.uploads.page.collectorLinkedExisting));
-    expect(html).toContain(esc(en.uploads.page.collectorLinkedId(f.volunteer)));
   });
 
   it("is safe to submit twice, and to retry after a refusal: each person is added once", async () => {
@@ -258,7 +276,6 @@ describe("adding the people", () => {
       newRow(5, { recordedBy: "M Mosby" }),
       newRow(6, { recordedBy: "Old Spelling" }),
       newRow(7, { recordedBy: "Bad Id" }),
-      newRow(8, { recordedBy: "Both Ways" }),
     ]);
     await f.conn.run(`INSERT INTO person (display_name) VALUES ('Mary Jo Mosby')`);
     const before = await countPeople(f);
@@ -270,9 +287,8 @@ describe("adding the people", () => {
         ["twintwo", "Tim", "Twin"],
         ["mmosby", "MaryJo", "Mosby"],
         ["oldspelling", "Verra", "Volunteerr"],
-        ["bothways", "Both", "Ways"],
       ],
-      existing: [["badid", "999999"], ["bothways", String(f.volunteer)]],
+      existing: [["badid", "999999"]],
     });
     expect(res.status).toBe(409);
     const html = await res.text();
@@ -283,17 +299,15 @@ describe("adding the people", () => {
       p.collectorRefusedTaken("M Mosby", "MaryJo Mosby"),
       p.collectorRefusedTaken("Old Spelling", "Verra Volunteerr"),
       p.collectorRefusedNotPerson("Bad Id", "999999"),
-      p.collectorRefusedBoth("Both Ways"),
     ]) {
       expect(html).toContain(esc(line));
     }
     // The name that was fine is not blamed.
     expect(html).not.toContain(esc(p.collectorRefusedTaken("Zed Zebra", "Zed Zebra")));
     // The choices stay: ticked boxes and what was typed.
-    expect(html).toMatch(/name="add" value="zedzebra" checked/);
+    expect(html).toMatch(/name="choice:zedzebra" value="add" checked/);
     expect(html).toContain('name="family:blankpart" type="text" value=""');
     expect(html).toContain('name="given:twintwo" type="text" value="Tim"');
-    expect(html).toContain('name="existing:badid" type="text" value="999999"');
     expect(await countPeople(f)).toBe(before + 0);
     expect(await links(f)).toEqual([]);
   });
@@ -536,18 +550,22 @@ describe("a link outranks a loose match (bug 3)", () => {
     await f.conn.run(`INSERT INTO person (display_name) VALUES ('Zed Zebra'), ('Zed-Zebra')`);
     const { location, id } = await upload(f, [newRow(1, { recordedBy: "ZED zebra" })]);
     const html = await pageOf(f, location);
-    expect(html).toContain('name="existing:zedzebra"');
-    expect(html).not.toContain('name="add" value="zedzebra"');
+    // Both people it could be are offered, by name and linked to their pages; a new person is not.
+    expect(html).toContain(">Zed Zebra</a>");
+    expect(html).toContain(">Zed-Zebra</a>");
+    expect(html).not.toContain('name="choice:zedzebra" value="add"');
     expect((await addPeople(f, location, { existing: [["zedzebra", String(f.volunteer)]] })).status).toBe(303);
     const p = await plan(f, [newRow(1, { recordedBy: "ZED zebra" })], { uploadId: id });
     expect(newRows(p)[0]!.create!.form.collectors).toEqual([String(f.volunteer)]);
   });
 
-  it("gives an old spelling recorded for two people an id box, and a link settles it", async () => {
+  it("offers the two people an old spelling was recorded for, and a link settles it", async () => {
     const f = await uploadFixture();
     await legacyTable(f, [["V. Volunteer", f.volunteer], ["V. Volunteer", f.staffer]]);
     const { location, id } = await upload(f, [newRow(1, { recordedBy: "v volunteer" })]);
-    expect(await pageOf(f, location)).toContain('name="existing:vvolunteer"');
+    const offered = await pageOf(f, location);
+    expect(offered).toContain(`name="choice:vvolunteer" value="person:${f.volunteer}"`);
+    expect(offered).toContain(`name="choice:vvolunteer" value="person:${f.staffer}"`);
     expect((await addPeople(f, location, { existing: [["vvolunteer", String(f.staffer)]] })).status).toBe(303);
     const p = await plan(f, [newRow(1, { recordedBy: "v volunteer" })], { uploadId: id });
     expect(newRows(p)[0]!.create!.form.collectors).toEqual([String(f.staffer)]);
@@ -565,11 +583,11 @@ describe("what is offered for each spelling (bug 4)", () => {
     }
   });
 
-  it("offers no box for an id nobody has, an inat: entry or something that is not a name", async () => {
+  it("offers no choices for an id nobody has, an inat: entry or something that is not a name", async () => {
     const f = await uploadFixture();
     const { location } = await upload(f, [newRow(1, { recordedBy: "999999" }), newRow(2, { recordedBy: "?!" }), newRow(3, { recordedBy: "inat:nobodyhere" })]);
     const html = await pageOf(f, location);
-    expect(html).not.toContain('name="existing:');
+    expect(html).not.toContain('name="choice:');
     expect(html).not.toContain('name="add"');
     expect(html).toContain(esc(en.uploads.page.collectorCannotPlace));
   });
@@ -611,13 +629,13 @@ describe("the file's spelling, suggestions and what the page shows", () => {
     await changeLink(f, first.location, "jzebra", "change", String(f.volunteer));
     const second = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
     const html = await pageOf(f, second.location);
-    expect(html).toContain(`name="existing:jzebra" type="text" value="${f.volunteer}"`);
-    expect(html).toContain(esc(en.uploads.page.collectorSuggested("Vera Volunteer", first.id, "samples.xlsx")));
+    expect(html).toMatch(new RegExp(`name="choice:jzebra" value="person:${f.volunteer}" checked`));
+    expect(html).toContain(esc(en.uploads.page.collectorSuggested(first.id, "samples.xlsx")));
     // Only a suggestion: nothing is linked until it is submitted.
     expect(await readLinks(f.conn, second.id)).toEqual(new Map());
     // A link taken back is not suggested.
     await changeLink(f, first.location, "jzebra", "remove");
-    expect(await pageOf(f, second.location)).not.toContain(`name="existing:jzebra" type="text" value="${f.volunteer}"`);
+    expect(await pageOf(f, second.location)).not.toContain(`value="person:${f.volunteer}" checked`);
   });
 
   it("lists a name added exactly as the file wrote it, which now resolves as known", async () => {
@@ -707,5 +725,114 @@ describe("names that are not real names, and spaces (item 10)", () => {
     expect(await links(f)).toEqual([]);
     expect((await addPeople(f, location, { add: [["xiaxu", "Xia  Q", "Xu"]] })).status).toBe(303);
     expect(await personNamed(f, "Xia Q Xu")).toHaveLength(1);
+  });
+});
+
+describe("choosing who a name is, without typing an id (Peter, 2026-12-17)", () => {
+  const twins = async (f: UploadFixture) => {
+    await f.conn.run(`INSERT INTO person (display_name, family_name) VALUES ('Pat Twin', 'Twin'), ('Pat Twin', 'Twin')`);
+    return (await rows(f.conn, `SELECT entity_id FROM person WHERE display_name = 'Pat Twin' ORDER BY entity_id`)).map((r) => Number(r[0]));
+  };
+
+  it("links the candidate that is picked, and offers each candidate with a note, not a box for an id", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`INSERT INTO person (display_name, family_name) VALUES ('Zora Zebra', 'Zebra')`);
+    const zora = Number((await rows(f.conn, `SELECT entity_id FROM person WHERE display_name = 'Zora Zebra'`))[0]![0]);
+    const { location, id } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" })]);
+    const html = await pageOf(f, location);
+    expect(html).toContain(`name="choice:zedzebra" value="person:${zora}"`);
+    expect(html).toContain(esc(en.uploads.page.collectorPersonNote(null, null)));
+    expect(html).not.toContain('type="text" name="existing');
+    expect((await addPeople(f, location, { existing: [["zedzebra", String(zora)]] })).status).toBe(303);
+    expect(await links(f)).toEqual([["zedzebra", zora, false]]);
+    const p = await plan(f, [newRow(1, { recordedBy: "Zed Zebra" })], { uploadId: id });
+    expect(newRows(p)[0]!.create!.form.collectors).toEqual([String(zora)]);
+  });
+
+  it("tells look-alikes apart by iNaturalist login and program, in the note", async () => {
+    const f = await uploadFixture();
+    const [first] = await twins(f);
+    await f.conn.run(`INSERT INTO inat_account (person_id, inat_user_id, login) VALUES (${first}, 424242, 'pat_one')`);
+    const { location } = await upload(f, [newRow(1, { recordedBy: "pat twin" })]);
+    const html = await pageOf(f, location);
+    expect(html).toContain(esc(en.uploads.page.collectorPersonNote("pat_one", null)));
+    expect(html).toContain(esc(en.uploads.page.collectorPersonNote(null, null)));
+  });
+
+  it("links the person whose name is typed under Someone else, by the rule the collectors page uses", async () => {
+    const f = await uploadFixture();
+    const { location } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" })]);
+    expect((await addPeople(f, location, { other: [["zedzebra", "Vera Volunteer"]] })).status).toBe(303);
+    expect(await links(f)).toEqual([["zedzebra", f.volunteer, false]]);
+  });
+
+  it("refuses a name under Someone else that fits nobody, and one that fits two people, writing nothing and offering the two", async () => {
+    const f = await uploadFixture();
+    const [one, two] = await twins(f);
+    const { location } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" }), newRow(2, { recordedBy: "Yan Yak" }), newRow(3, { recordedBy: "Xia Xu" })]);
+    const before = await countPeople(f);
+    const res = await addPeople(f, location, { other: [["zedzebra", "Nobody At All"], ["yanyak", "Pat Twin"], ["xiaxu", ""]] });
+    expect(res.status).toBe(409);
+    const html = await res.text();
+    const p = en.uploads.page;
+    expect(html).toContain(esc(p.collectorRefusedOtherNobody("Zed Zebra", "Nobody At All")));
+    expect(html).toContain(esc(p.collectorRefusedOtherMany("Yan Yak", "Pat Twin")));
+    expect(html).toContain(esc(p.collectorRefusedOtherEmpty("Xia Xu")));
+    // The two people it could be are choices under that name, and what was typed stays.
+    expect(html).toContain(`name="choice:yanyak" value="person:${one}"`);
+    expect(html).toContain(`name="choice:yanyak" value="person:${two}"`);
+    expect(html).toMatch(/name="choice:yanyak" value="other" checked/);
+    expect(html).toContain('name="other:yanyak" type="text" value="Pat Twin"');
+    expect(await links(f)).toEqual([]);
+    expect(await history(f)).toEqual([]);
+    expect(await countPeople(f)).toBe(before);
+    // Picking one of the two now links them.
+    expect((await addPeople(f, location, { existing: [["yanyak", String(two)]] })).status).toBe(303);
+    expect(await links(f)).toEqual([["yanyak", two, false]]);
+  });
+
+  it("does nothing for a name left for now, whether chosen or not sent, and still adds a name beside it", async () => {
+    const f = await uploadFixture();
+    const { location } = await upload(f, [newRow(1, { recordedBy: "Zed Zebra" }), newRow(2, { recordedBy: "Yan Yak" }), newRow(3, { recordedBy: "Xia Xu" })]);
+    const before = await countPeople(f);
+    const res = await addPeople(f, location, { leave: ["zedzebra"], existing: [["xiaxu", String(f.volunteer)]] });
+    expect(res.status).toBe(303);
+    expect(await links(f)).toEqual([["xiaxu", f.volunteer, false]]);
+    expect(await countPeople(f)).toBe(before);
+    expect((await addPeople(f, location, { leave: ["zedzebra", "yanyak"] })).status).toBe(303);
+    expect(await history(f)).toHaveLength(1);
+  });
+
+  it("changes a link through the same choices, a candidate or a name, and refuses a name that fits nobody", async () => {
+    const f = await uploadFixture();
+    const { location } = await upload(f, [newRow(1, { recordedBy: "J Zebra" })]);
+    await addPeople(f, location, { existing: [["jzebra", String(f.volunteer)]] });
+    const html = await pageOf(f, location);
+    expect(html).toContain('<details class="collector-change"');
+    expect(html).toContain('name="choice:jzebra" value="other"');
+    expect(html).not.toContain('name="choice:jzebra" value="leave"');
+    expect(html).not.toContain('name="choice:jzebra" value="add"');
+    const refused = await changeLink(f, location, "jzebra", "change", "", "Nobody At All");
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain(esc(en.uploads.page.collectorRefusedOtherNobody("J Zebra", "Nobody At All")));
+    expect(await history(f)).toHaveLength(1);
+    expect((await changeLink(f, location, "jzebra", "change", "", "Sam Staff")).status).toBe(303);
+    expect(await links(f)).toEqual([["jzebra", f.staffer, false]]);
+    expect((await changeLink(f, location, "jzebra", "change", String(f.volunteer))).status).toBe(303);
+    expect(await links(f)).toEqual([["jzebra", f.volunteer, false]]);
+    // Nothing chosen is nothing asked.
+    expect((await changeLink(f, location, "jzebra", "change")).status).toBe(303);
+    expect(await history(f)).toHaveLength(3);
+  });
+});
+
+describe("a spelling no link can place is never added (item 11)", () => {
+  it("is not addable, whatever the matcher said of it", async () => {
+    const f = await uploadFixture();
+    const resolver = await nameResolver(f.conn, await readPeople(f.conn), null);
+    for (const name of ["1234", "?!", "inat:nobodyhere", "999999"]) {
+      const r = await resolver.resolve(name);
+      expect(r).toMatchObject({ kind: "unknown", addable: false, linkable: false });
+    }
   });
 });

@@ -4,6 +4,7 @@ import { resolver } from "../apply-person-overlay.js";
 import { findName, foldName, type MatchedCollector } from "../collector-match.js";
 import type { Database } from "../model.js";
 import type { PersonOverlayRow } from "../person-overlay.js";
+import { en } from "./messages/en.js";
 import type { LinkedCollector } from "./samples-upload-plan.js";
 
 /**
@@ -29,6 +30,57 @@ import type { LinkedCollector } from "./samples-upload-plan.js";
  *
  * Nobody is made here. Staff add people from the preview as an action of its own, which writes the links.
  */
+
+/** A person a name might mean, as the preview offers them: their name, linked to their page, and a note that tells people of one name apart. */
+export interface PersonChoice {
+  person_id: number;
+  display_name: string;
+  note: string;
+}
+
+/**
+ * The people with these ids as the preview offers them, in the order given, each with a note made of what tells
+ * look-alikes apart where the app already shows it: the iNaturalist login and the program the person belongs to.
+ * An id that is nobody is left out.
+ */
+export async function describePeople(conn: DuckDBConnection, ids: readonly number[]): Promise<PersonChoice[]> {
+  const wanted = [...new Set(ids)].filter((id) => Number.isSafeInteger(id));
+  if (wanted.length === 0) return [];
+  const reader = await conn.runAndReadAll(
+    `SELECT p.entity_id, p.display_name, a.login, g.code
+       FROM person p
+       LEFT JOIN inat_account a ON a.person_id = p.entity_id
+       LEFT JOIN person_membership m ON m.person_id = p.entity_id
+       LEFT JOIN program g ON g.entity_id = m.program_id
+      WHERE p.entity_id IN (${wanted.join(", ")})`,
+  );
+  const found = new Map(
+    (reader.getRowObjectsJS() as Array<{ entity_id: number | bigint; display_name: string; login: string | null; code: string | null }>).map((r) => [
+      Number(r.entity_id),
+      { person_id: Number(r.entity_id), display_name: r.display_name, note: en.uploads.page.collectorPersonNote(r.login, r.code) },
+    ]),
+  );
+  return wanted.flatMap((id) => found.get(id) ?? []);
+}
+
+/**
+ * Who a name typed under Someone else means, by the rule the collectors page uses (`findName` without links): an id,
+ * an `inat:` entry, an exact display name, the folded name. `many` carries the people it could be, for the page to
+ * offer as choices.
+ */
+export async function resolveOther(
+  conn: DuckDBConnection,
+  people: readonly MatchedCollector[],
+  typed: string,
+): Promise<{ personId: number } | { reason: "empty" } | { reason: "nobody" } | { reason: "many"; more: number[] }> {
+  const name = typed.trim();
+  if (name === "") return { reason: "empty" };
+  const found = await findName(conn, name, people, true);
+  if ("person" in found) return { personId: found.person.person_id };
+  const exact = people.filter((p) => p.display_name === name);
+  const alike = exact.length > 1 ? exact : people.filter((p) => foldName(p.display_name) === foldName(name));
+  return !found.nobody && alike.length > 1 ? { reason: "many", more: alike.map((p) => p.person_id) } : { reason: "nobody" };
+}
 
 /** What staff decided for one name in the add action. */
 export interface CollectorChoice {
@@ -177,7 +229,7 @@ export type NameResolution =
    * the name (everything addable, a name two people answer to, a spelling recorded for two people); false for a name
    * that is not a name, an id that is nobody's and an `inat:` entry, which are corrected in the file.
    */
-  | { kind: "unknown"; problem: string; addable: boolean; linkable: boolean; key: string };
+  | { kind: "unknown"; problem: string; addable: boolean; linkable: boolean; key: string; /** The people the name might mean, where two or more answer to it: those called it exactly or folded, or those old Beeline recorded it for. */ people: number[] };
 
 export interface NameResolver {
   resolve(name: string): Promise<NameResolution>;
@@ -214,12 +266,17 @@ export async function nameResolver(conn: DuckDBConnection, people: readonly Matc
         return link === undefined ? { kind: "known", person: found.person } : { kind: "linked", person: found.person, created: link.created, key };
       }
       // Anything but a name nobody answers to cannot be placed better by looking further.
-      if (!found.nobody) return { kind: "unknown", problem: found.problem, addable: false, linkable, key };
+      if (!found.nobody) {
+        const exact = people.filter((p) => p.display_name === name);
+        const alike = exact.length > 1 ? exact : people.filter((p) => foldName(p.display_name) === key);
+        return { kind: "unknown", problem: found.problem, addable: false, linkable, key, people: linkable && alike.length > 1 ? alike.map((p) => p.person_id) : [] };
+      }
       legacy ??= await readLegacySpellings(conn);
       const ids = [...(legacy.get(key) ?? [])].filter((id) => people.some((p) => p.person_id === id));
       if (ids.length === 1) return { kind: "old_spelling", person: people.find((p) => p.person_id === ids[0])! };
-      if (ids.length > 1) return { kind: "unknown", problem: `${name} was recorded for more than one person in old Beeline`, addable: false, linkable, key };
-      return { kind: "unknown", problem: found.problem, addable: true, linkable, key };
+      if (ids.length > 1) return { kind: "unknown", problem: `${name} was recorded for more than one person in old Beeline`, addable: false, linkable, key, people: ids.filter((id) => people.some((p) => p.person_id === id)) };
+      // A spelling no link can place is never offered for adding, whatever the matcher said of it.
+      return { kind: "unknown", problem: found.problem, addable: linkable, linkable, key, people: [] };
     };
     const result = await done();
     cache.set(name, result);
@@ -296,8 +353,10 @@ export async function findUnlinked(
 
 /** Why one name's choice cannot be made. `reason` picks the sentence. */
 export type CollectorRefusal =
-  | { key: string; reason: "both" }
   | { key: string; reason: "name_part" }
+  | { key: string; reason: "other_empty" }
+  | { key: string; reason: "other_nobody"; typed: string }
+  | { key: string; reason: "other_many"; typed: string }
   | { key: string; reason: "not_a_name"; name: string }
   | { key: string; reason: "not_a_person"; id: string }
   | { key: string; reason: "twice"; name: string }
@@ -327,10 +386,6 @@ export async function checkChoices(
   const overlay = await resolver(conn, overlayRows);
   const hasRows = new Set(overlayRows.map((r) => r.person_ref));
   for (const c of choices) {
-    if (c.add !== undefined && c.existing !== undefined) {
-      refusals.push({ key: c.key, reason: "both" });
-      continue;
-    }
     if (c.existing !== undefined) {
       if (!people.some((p) => p.person_id === c.existing)) refusals.push({ key: c.key, reason: "not_a_person", id: String(c.existing) });
       continue;
@@ -368,6 +423,6 @@ export async function readLinkedCollectors(conn: DuckDBConnection, uploadId: num
   const names = new Map((reader.getRowObjectsJS() as Array<{ entity_id: number | bigint; display_name: string }>).map((r) => [Number(r.entity_id), r.display_name]));
   return [...links.values()]
     .filter((l) => names.has(l.person_id))
-    .map((l) => ({ key: l.key, name: l.name, spellings: [], rows: 0, person_id: l.person_id, display_name: names.get(l.person_id)!, created: l.created }))
+    .map((l) => ({ key: l.key, name: l.name, spellings: [], rows: 0, person_id: l.person_id, display_name: names.get(l.person_id)!, created: l.created, note: "", candidates: [] }))
     .sort((a, b) => (a.display_name < b.display_name ? -1 : a.display_name > b.display_name ? 1 : 0));
 }

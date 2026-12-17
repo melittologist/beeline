@@ -1,7 +1,7 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { sql, type Kysely } from "kysely";
 import { foldName, matchCollectors, readPeople } from "../collector-match.js";
-import { nameResolver, peopleOfFamily, readSuggestions, splitName, type LinkSuggestion, type NameResolution } from "./samples-upload-collectors.js";
+import { describePeople, nameResolver, peopleOfFamily, readLegacySpellings, readSuggestions, splitName, type LinkSuggestion, type NameResolution, type PersonChoice } from "./samples-upload-collectors.js";
 import type { Database } from "../model.js";
 import { oregonToday } from "../oregon-today.js";
 import { en } from "./messages/en.js";
@@ -251,8 +251,8 @@ export interface UnknownCollector {
   /** The given and family names to add them with, read from the name. */
   given: string;
   family: string;
-  /** People with the same family name, whom this may be. At most ten. */
-  sameFamily: Array<{ person_id: number; display_name: string }>;
+  /** The people this may be, each with a note to tell them apart: those a name two people answer to or an old spelling recorded for two, those the suggestion names, and those with the same family name (at most ten). */
+  candidates: PersonChoice[];
 }
 
 /** A name that Beeline's own matcher could not place but old Beeline's spellings did: the person it is taken to be. */
@@ -277,6 +277,10 @@ export interface LinkedCollector {
   display_name: string;
   /** The preview added the person; false for one already in Beeline. */
   created: boolean;
+  /** What tells this person from a look-alike. */
+  note: string;
+  /** Other people the name may mean, for changing the link: the same candidates an unknown name has. */
+  candidates: PersonChoice[];
 }
 
 export interface SamplesPlan {
@@ -535,7 +539,7 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
 
   // What each name in a list of collectors comes to, once for the file: the names that come to nobody, grouped by their
   // folded form; those found through an old spelling; and those staff linked to a person; each with their rows.
-  const unknown = new Map<string, { spellings: Set<string>; rows: Set<number>; problem: string; addable: boolean; linkable: boolean }>();
+  const unknown = new Map<string, { spellings: Set<string>; rows: Set<number>; problem: string; addable: boolean; linkable: boolean; people: number[] }>();
   const found = new Map<string, { rows: Set<number>; person_id: number; display_name: string }>();
   // Every link of this upload, however the name now resolves: the file's spellings and rows are added as they are met.
   const linked = new Map<string, { spellings: Set<string>; rows: Set<number> }>();
@@ -561,7 +565,7 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
       if (r.kind === "old_spelling") {
         (found.get(name) ?? found.set(name, { rows: new Set(), person_id: r.person.person_id, display_name: r.person.display_name }).get(name)!).rows.add(row);
       } else if (r.kind === "unknown") {
-        const kept = unknown.get(r.key) ?? unknown.set(r.key, { spellings: new Set(), rows: new Set(), problem: `${r.problem}.`, addable: r.addable, linkable: r.linkable }).get(r.key)!;
+        const kept = unknown.get(r.key) ?? unknown.set(r.key, { spellings: new Set(), rows: new Set(), problem: `${r.problem}.`, addable: r.addable, linkable: r.linkable, people: r.people }).get(r.key)!;
         // Spellings of one group fold alike and so are answered alike; a group is addable only if each spelling is.
         kept.addable &&= r.addable;
         kept.spellings.add(name);
@@ -859,12 +863,31 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
 
   const counts = countRows(results);
   const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  const sameFamily = await peopleOfFamily(conn, [...unknown.values()].filter((g) => g.addable).map((g) => splitName([...g.spellings][0]!).family));
+  const linkedList = [...resolver.links.values()].filter((l) => people.some((p) => p.person_id === l.person_id));
+  // Family names of the names to place and of the linked names, for the people with the same family name.
+  const sameFamily = await peopleOfFamily(
+    conn,
+    [...unknown.values()].filter((g) => g.addable).map((g) => splitName([...g.spellings][0]!).family).concat(linkedList.map((l) => splitName(l.name).family)),
+  );
   const suggestions = options.uploadId === undefined ? new Map<string, LinkSuggestion>() : await readSuggestions(conn, options.uploadId, [...unknown].filter(([, g]) => g.linkable).map(([key]) => key));
+  const legacy = linkedList.length > 0 ? await readLegacySpellings(conn) : new Map<string, Set<number>>();
+  const nameAlike = (key: string) => people.filter((p) => foldName(p.display_name) === key).map((p) => p.person_id);
+  const unknownIds = (key: string, g: { people: number[]; addable: boolean; spellings: Set<string> }, suggestion: LinkSuggestion | null): number[] => [
+    ...g.people,
+    ...(suggestion === null ? [] : [suggestion.person_id]),
+    ...(g.addable ? (sameFamily.get(foldName(splitName([...g.spellings][0]!).family)) ?? []).map((x) => x.person_id) : []),
+  ];
+  const described = await describePeople(conn, [
+    ...[...unknown].flatMap(([key, g]) => (g.linkable ? unknownIds(key, g, suggestions.get(key) ?? null) : [])),
+    ...linkedList.flatMap((l) => [l.person_id, ...nameAlike(l.key), ...(legacy.get(l.key) ?? []), ...(sameFamily.get(foldName(splitName(l.name).family)) ?? []).map((x) => x.person_id)]),
+  ]);
+  const choiceOf = new Map(described.map((c) => [c.person_id, c]));
+  const choicesOf = (ids: readonly number[], except?: number): PersonChoice[] => [...new Set(ids)].filter((id) => id !== except).flatMap((id) => choiceOf.get(id) ?? []);
   const unknownCollectors: UnknownCollector[] = [...unknown]
     .map(([key, g]): UnknownCollector => {
       const name = [...g.spellings][0]!;
       const parts = splitName(name);
+      const suggestion = suggestions.get(key) ?? null;
       return {
         key,
         name,
@@ -873,20 +896,29 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
         problem: g.problem,
         addable: g.addable,
         linkable: g.linkable,
-        suggestion: suggestions.get(key) ?? null,
+        suggestion,
         given: parts.given,
         family: parts.family,
-        sameFamily: g.addable ? (sameFamily.get(foldName(parts.family)) ?? []) : [],
+        candidates: g.linkable ? choicesOf(unknownIds(key, g, suggestion)) : [],
       };
     })
     .sort(byName);
   const foundCollectors: FoundCollector[] = [...found].map(([name, f]) => ({ name, rows: f.rows.size, person_id: f.person_id, display_name: f.display_name })).sort(byName);
-  const linkedCollectors: LinkedCollector[] = [...resolver.links.values()]
-    .flatMap((l) => {
-      const person = people.find((p) => p.person_id === l.person_id);
-      if (person === undefined) return [];
+  const linkedCollectors: LinkedCollector[] = linkedList
+    .map((l): LinkedCollector => {
+      const person = people.find((p) => p.person_id === l.person_id)!;
       const seen = linked.get(l.key);
-      return [{ key: l.key, name: l.name, spellings: [...(seen?.spellings ?? [])], rows: seen?.rows.size ?? 0, person_id: person.person_id, display_name: person.display_name, created: l.created }];
+      return {
+        key: l.key,
+        name: l.name,
+        spellings: [...(seen?.spellings ?? [])],
+        rows: seen?.rows.size ?? 0,
+        person_id: person.person_id,
+        display_name: person.display_name,
+        created: l.created,
+        note: choiceOf.get(person.person_id)?.note ?? "",
+        candidates: choicesOf([...nameAlike(l.key), ...(legacy.get(l.key) ?? []), ...(sameFamily.get(foldName(splitName(l.name).family)) ?? []).map((x) => x.person_id)], person.person_id),
+      };
     })
     .sort((a, b) => (a.display_name < b.display_name ? -1 : a.display_name > b.display_name ? 1 : 0));
   const split = () => emptySplit();

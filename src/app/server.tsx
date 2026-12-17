@@ -93,12 +93,12 @@ import { PrintRun, PrintRuns } from "./views/print-runs.js";
 import { ReprintDecide, ReprintDone } from "./views/reprint.js";
 import { addressRows, needsLookup, runCollectors, runHasRegistration, type RunCollectors } from "./print-run-addresses.js";
 import { IdealLogicError, type Registrant } from "../ideal-logic.js";
-import { UploadPreview, UploadProblem, UploadUndo, Uploads, uploadHref, uploadPageHref, type UploadDetail, type UploadKind, type UploadListRow, type UploadRefusal } from "./views/uploads.js";
+import { UploadPreview, UploadProblem, UploadUndo, Uploads, uploadHref, uploadPageHref, type CollectorFormState, type UploadDetail, type UploadKind, type UploadListRow, type UploadRefusal } from "./views/uploads.js";
 import { specimenWorkbook } from "./specimen-workbook.js";
 import { samplesFileRow, samplesWorkbook } from "./sample-workbook.js";
 import { SAMPLES_UNITS, planSamples, type SamplesUnit } from "./samples-upload-plan.js";
 import { readPeople } from "../collector-match.js";
-import { checkChoices, displayNameOf, findUnlinked, newPersonRows, readLinkedCollectors, readLinks, writeLink, type CollectorChoice, type CollectorRefusal } from "./samples-upload-collectors.js";
+import { checkChoices, describePeople, displayNameOf, findUnlinked, newPersonRows, readLinkedCollectors, readLinks, resolveOther, writeLink, type CollectorChoice, type CollectorRefusal, type PersonChoice } from "./samples-upload-collectors.js";
 import { APPLY_JOB, claimUpload, clearStopped, digestOf, readOutcomes, rowsToApply, settleUndone, unitsToApply } from "./samples-upload-apply.js";
 import {
   MAX_FILE_BYTES,
@@ -3342,7 +3342,7 @@ export function createApp({
     changedSince = false,
     samplesNotice: "changed" | "nothing_ticked" | "confirm_elsewhere" | "conflict" | null = null,
     /** What the add action was given and why it refused, so that the form shows it again. */
-    addedPeople: { form: Map<string, { add: boolean; given: string; family: string; existing: string }>; refusals: { lead: string | null; lines: string[] } } | null = null,
+    addedPeople: { form: Map<string, CollectorFormState>; refusals: { lead: string | null; lines: string[] }; more?: Map<string, PersonChoice[]> } | null = null,
   ) => {
     const m = c.get("m");
     const { sha256: _kept, uploaded_by: _by, applied_at, draft_count, stopped_row, ...shown } = row;
@@ -3389,6 +3389,7 @@ export function createApp({
             stoppedRow: stopped_row,
             canAddPeople: c.get("admin") && row.uploaded_by === c.get("session").personId && applied_at === null,
             collectorForm: addedPeople?.form ?? new Map(),
+            collectorMore: addedPeople?.more ?? new Map(),
             collectorRefusals: addedPeople?.refusals ?? null,
             canRetry: c.get("admin") && stopped_row !== null,
             stoppedNote: stopped_row === null ? null : (outcome.outcomes.find((o) => o.outcome === "pending" && o.detail !== null)?.detail ?? null),
@@ -3615,26 +3616,34 @@ export function createApp({
       if ((await marker()) !== before) return { changed: true as const };
       // A name the file has and a link by id can place; one the page cannot place is not offered, and a request for it is not read.
       const offered = new Map(plan.unknownCollectors.filter((g) => g.linkable).map((g) => [g.key, g]));
-      const ticked = new Set(body.getAll("add").map(String));
-      const form = new Map<string, { add: boolean; given: string; family: string; existing: string }>();
+      // The names whose request chose to add a new person, offered or not: one a stale page still asks for is read below.
+      const ticked = new Set([...body.entries()].flatMap(([name, value]) => (name.startsWith("choice:") && value === "add" ? [name.slice("choice:".length)] : [])));
+      const form = new Map<string, CollectorFormState>();
       const choices: CollectorChoice[] = [];
       const refusals: CollectorRefusal[] = [];
-      for (const [key, group] of offered) {
-        const add = group.addable && ticked.has(key);
-        const existing = field(`existing:${key}`);
-        form.set(key, { add, given: field(`given:${key}`), family: field(`family:${key}`), existing });
-        if (!add && existing === "") continue;
-        if (existing !== "" && !/^\d{1,10}$/.test(existing)) {
-          refusals.push({ key, reason: "not_a_person", id: existing });
-          continue;
-        }
-        choices.push({
-          key,
-          ...(add ? { add: { given: field(`given:${key}`), family: field(`family:${key}`) } } : {}),
-          ...(existing !== "" ? { existing: Number(existing) } : {}),
-        });
-      }
+      const more = new Map<string, number[]>();
       const people = await readPeople(conn);
+      for (const [key, group] of offered) {
+        const choice = field(`choice:${key}`);
+        const asked: CollectorFormState = { choice: choice === "" ? "leave" : choice, other: field(`other:${key}`), given: field(`given:${key}`), family: field(`family:${key}`) };
+        form.set(key, asked);
+        if (asked.choice === "add") {
+          if (group.addable) choices.push({ key, add: { given: asked.given, family: asked.family } });
+        } else if (asked.choice === "other") {
+          const found = await resolveOther(conn, people, asked.other);
+          if ("personId" in found) choices.push({ key, existing: found.personId });
+          else if (found.reason === "empty") refusals.push({ key, reason: "other_empty" });
+          else if (found.reason === "nobody") refusals.push({ key, reason: "other_nobody", typed: asked.other });
+          else {
+            refusals.push({ key, reason: "other_many", typed: asked.other });
+            more.set(key, found.more);
+          }
+        } else if (asked.choice !== "leave") {
+          const id = /^person:(\d{1,10})$/.exec(asked.choice)?.[1];
+          if (id === undefined) refusals.push({ key, reason: "not_a_person", id: asked.choice.replace(/^person:/, "") });
+          else choices.push({ key, existing: Number(id) });
+        }
+      }
       const author = c.get("session").login;
       const by = c.get("session").personId;
       const reasonFor = (key: string) => p.collectorAddedReason(row.entity_id, row.file_name, key);
@@ -3660,8 +3669,12 @@ export function createApp({
       const say = (r: CollectorRefusal): string => {
         const name = offered.get(r.key)!.name;
         switch (r.reason) {
-          case "both":
-            return p.collectorRefusedBoth(name);
+          case "other_empty":
+            return p.collectorRefusedOtherEmpty(name);
+          case "other_nobody":
+            return p.collectorRefusedOtherNobody(name, r.typed);
+          case "other_many":
+            return p.collectorRefusedOtherMany(name, r.typed);
           case "name_part":
             return p.collectorRefusedPart(name);
           case "not_a_name":
@@ -3674,7 +3687,7 @@ export function createApp({
             return p.collectorRefusedTaken(name, r.name);
         }
       };
-      if (refusals.length > 0) return { shown: { form, refusals: { lead: p.collectorsRefused, lines: refusals.map(say) } } };
+      if (refusals.length > 0) return { shown: { form, refusals: { lead: p.collectorsRefused, lines: refusals.map(say) }, more: new Map(await Promise.all([...more].map(async ([k, ids]) => [k, await describePeople(conn, ids)] as const))) } };
       const link = (key: string, personId: number, created: boolean) => writeLink(db, { uploadId: row.entity_id, key, name: offered.get(key)!.name, personId, created, by });
       const link2 = (key: string, name: string, personId: number) => writeLink(db, { uploadId: row.entity_id, key, name, personId, created: true, by });
       for (const choice of choices.filter((x) => x.existing !== undefined)) await link(choice.key, choice.existing!, false);
@@ -3731,16 +3744,30 @@ export function createApp({
     const p = m.uploads.page;
     const key = String(body.get("key") ?? "");
     const remove = body.get("action") === "remove";
-    const asked = String(body.get("existing") ?? "").trim();
+    const choice = String(body.get(`choice:${key}`) ?? "").trim();
+    const typed = String(body.get(`other:${key}`) ?? "").trim();
     const turn = await oneDecisionAtATime(async () => {
       if (await isApplied(row.entity_id)) return { applied: true as const };
       const current = (await readLinks(conn, row.entity_id)).get(key);
       // Only a link that counts now can be changed; a stale form is as if nothing was asked.
       if (current === undefined) return { done: true as const };
       if (!remove) {
-        if (!/^\d{1,10}$/.test(asked)) return { lines: [p.collectorRefusedNotPerson(current.name, asked)] };
-        const person = Number(asked);
-        if (!(await readPeople(conn)).some((x) => x.person_id === person)) return { lines: [p.collectorRefusedNotPerson(current.name, asked)] };
+        const people = await readPeople(conn);
+        let person: number;
+        if (choice === "other") {
+          const found = await resolveOther(conn, people, typed);
+          if ("personId" in found) person = found.personId;
+          else {
+            const reason = found.reason === "empty" ? p.collectorRefusedOtherEmpty(current.name) : found.reason === "nobody" ? p.collectorRefusedOtherNobody(current.name, typed) : p.collectorRefusedOtherMany(current.name, typed);
+            return { lines: [reason], state: { choice, other: typed, given: "", family: "" }, more: found.reason === "many" ? found.more : [] };
+          }
+        } else {
+          const id = /^person:(\d{1,10})$/.exec(choice)?.[1];
+          // Nothing chosen is nothing asked: the form was sent with the radio buttons untouched.
+          if (choice === "") return { done: true as const };
+          if (id === undefined || !people.some((x) => x.person_id === Number(id))) return { lines: [p.collectorRefusedNotPerson(current.name, choice.replace(/^person:/, ""))], state: { choice, other: typed, given: "", family: "" }, more: [] };
+          person = Number(id);
+        }
         if (person === current.person_id) return { done: true as const };
         await writeLink(db, { uploadId: row.entity_id, key, name: current.name, personId: person, created: false, by: c.get("session").personId });
         return { done: true as const };
@@ -3749,7 +3776,8 @@ export function createApp({
       return { done: true as const };
     });
     if ("applied" in turn || "done" in turn) return c.redirect(uploadHref(row.entity_id), 303);
-    return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, { form: new Map(), refusals: { lead: p.collectorLinkRefused, lines: turn.lines } })).text(), 409);
+    const more = new Map([[key, await describePeople(conn, turn.more)]]);
+    return c.html(await (await previewPage(c, row, kept, await uploadOutcome(c, row, kept), false, null, { form: new Map([[key, turn.state]]), refusals: { lead: p.collectorLinkRefused, lines: turn.lines }, more })).text(), 409);
   });
 
   // Applying a staff member's samples file (beeline-kgyd.4.10): its new rows become trap samples. The plan is worked
