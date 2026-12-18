@@ -167,7 +167,12 @@ describe("naming a sheet", () => {
     expect(kind("labels_2026-03-13T10.00.00.pdf")).toBe("regenerated");
     expect(kind("labels_2026-03-14T10.00.00.pdf")).toBe("labels");
     expect(kind("labels_warnings_2026-03-14T10.00.00.pdf")).toBe("warnings");
+    expect(kind("labels_warnings_2026-03-13T10.00.00.pdf")).toBe("warnings");
     expect(kind("labels_2025-8-25T22.27.44.pdf")).toBe("labels");
+    // Made after tasks were recorded and not among them: not silently labels
+    expect(kind("labels_2026-03-15T10.00.00.pdf")).toBe("unknown");
+    expect(kindFor(parseSheetName("labels_2026-03-15T10.00.00.pdf"), new Map())).toBe("unknown");
+    expect(kindFor(parseSheetName("labels_2026-02-04T10.00.00.pdf"), new Map())).toBe("labels");
     expect(kind("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf")).toBe("unknown");
   });
 });
@@ -203,6 +208,10 @@ describe("deciding a sheet from every name it was seen under", () => {
     expect(r.sheets).toContain("labels_2025-5-5T2.31.0.pdf,,aaa,d1,2025-05-05T02:31:00,labels,");
     expect(r.sheets).toContain("labels_2025-5-5T2.31.0.pdf; FINAL_labels_2025-5-5T2.31.0.pdf");
     expect(r.sheets).toContain("labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf,z.zip,bbb,,2025-09-23T02:49:48,unknown,");
+    // An extraction from before the id was written gets one, the same in both files
+    const idOf = (csv: string) => new Set(csv.trim().split("\n").slice(1).map((l) => l.split(",").at(-1)));
+    expect(r.sheets.split("\n")[0]).toMatch(/,extraction_id$/);
+    expect([...idOf(r.sheets), ...idOf(r.labels)].filter((id, i, all) => all.indexOf(id) === i)).toHaveLength(1);
     expect(r.labels).toContain('labels_2025-5-5T2.31.0.pdf,,aaa,d1,2025-05-05T02:31:00,labels,location_with_coordinates,1,0,"Place, Invented"');
   });
 });

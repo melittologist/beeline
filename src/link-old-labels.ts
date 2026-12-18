@@ -24,12 +24,21 @@ import { collectorLine, dateLine, formatOf, normalized, type LabelFields } from 
  * them carries the number printed, it links to that one (matched_by
  * `rule:date-collector-number:1`), since several records with one date line and
  * collector are usually a collector who used one sample number twice in a day.
- * A label matching none, or several with no or several carrying its number, gets no link row. Labels on
- * unknown sheets are not linked: what they were is not known.
+ * A label matching none, or several with no or several carrying its number, gets no link row.
+ *
+ * A label linked under a number other than its record's must also agree on the
+ * coordinates, since the number no longer vouches for the pair: the printed
+ * coordinates start with the record's latitude and longitude at three decimals,
+ * as old Beeline wrote them (LabelsSubtaskHandler.js, `parseFloat(x).toFixed(3)`).
+ * One that does not stays unlinked and is counted.
+ *
+ * Labels on unknown sheets are not linked: what they were is not known.
  *
  * The link table is append-only. A row is written only where the label has no
  * current link, or the rule's answer differs from the current one; never over
- * a person's row; and a second run on unchanged data writes nothing.
+ * a person's row; and a second run on unchanged data writes nothing. Where the
+ * rule linked a label earlier and no longer finds a record, it writes a row
+ * with no record, which withdraws its earlier answer.
  */
 
 export const RULE = "rule:date-collector:1";
@@ -45,7 +54,13 @@ type Value = "raw" | "correction_base" | "correction_new";
 interface StagedRecord extends LabelFields {
   id: string;
   firstName: string;
+  fieldNumber: string;
+  latitude: string;
+  longitude: string;
 }
+
+/** The store's own line (schema/102): a sample's season is active until it settles. A label with no specimen has no sample to judge by. */
+export type SeasonBucket = "active" | "settled" | "noSpecimen";
 
 export interface Season {
   linked: number;
@@ -59,24 +74,36 @@ export interface Season {
   linkedByCorrection: number;
   /** Of those linked, how many matched several records and were told apart by the number printed. */
   linkedByNumber: number;
+  /** Labels that would have been linked under another number, left unlinked because their coordinates disagree with the record's. */
+  coordinatesDisagree: number;
 }
 
 export interface LinkResult {
-  bySeason: Record<"25" | "26" | "other", Season>;
+  bySeason: Record<SeasonBucket, Season>;
   labelsConsidered: number;
   /** Labels on sheets the rule does not link (unknown kind). */
   notLinked: number;
   rowsWritten: number;
+  /** Of those, rows that withdraw an earlier rule link the rule no longer finds. */
+  withdrawn: number;
   /** Labels whose current link is already this answer. */
   unchanged: number;
   /** Labels whose current link is a person's, left as it is. */
   heldByPerson: number;
-  /** Labels with a rule's link from an earlier run that the rule no longer finds (the row stays: the table is append-only). */
-  noLongerSupported: number;
+  /** Date and collector lines that two records with different sample ids compose alike, because old Beeline removed only the first hyphen. */
+  sampleIdCollisions: number;
 }
 
-const emptySeason = (): Season => ({ linked: 0, linkedUnderOtherNumber: 0, matchingSeveral: 0, severalForOneSpecimen: 0, matchingNone: 0, linkedByCorrection: 0, linkedByNumber: 0 });
-const seasonOf = (number: string): "25" | "26" | "other" => (number.startsWith("25") ? "25" : number.startsWith("26") ? "26" : "other");
+const emptySeason = (): Season => ({
+  linked: 0,
+  linkedUnderOtherNumber: 0,
+  matchingSeveral: 0,
+  severalForOneSpecimen: 0,
+  matchingNone: 0,
+  linkedByCorrection: 0,
+  linkedByNumber: 0,
+  coordinatesDisagree: 0,
+});
 
 const labelKey = (sha: string, page: number, cell: number) => `${sha}|${page}|${cell}`;
 const contentKey = (date: string, collector: string) => `${normalized(date)}\u0001${normalized(collector)}`;
@@ -88,6 +115,9 @@ const add = (index: Index, key: string, id: string) => {
   else if (!list.includes(id)) list.push(id);
 };
 
+/** A coordinate as old Beeline printed it. */
+const printed = (value: string) => parseFloat(value).toFixed(3);
+
 export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult> {
   const all = async (sql: string) => (await conn.runAndReadAll(sql)).getRowObjects() as Record<string, unknown>[];
   const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -95,10 +125,12 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
   // The staged records, and for each the fields as staff corrected them from or to
   const records = new Map<string, StagedRecord>();
   for (const r of await all(
-    `SELECT _id, fieldNumber, day, month, year, day2, month2, sampleId, specimenId, firstName, firstNameInitial, lastName FROM legacy_occurrence`,
+    `SELECT _id, fieldNumber, day, month, year, day2, month2, sampleId, specimenId, firstName, firstNameInitial, lastName, decimalLatitude, decimalLongitude
+     FROM legacy_occurrence`,
   )) {
     records.set(text(r._id), {
       id: text(r._id),
+      fieldNumber: text(r.fieldNumber),
       day: text(r.day),
       month: text(r.month),
       year: text(r.year),
@@ -109,13 +141,14 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
       firstName: text(r.firstName),
       firstNameInitial: text(r.firstNameInitial),
       lastName: text(r.lastName),
+      latitude: text(r.decimalLatitude),
+      longitude: text(r.decimalLongitude),
     });
   }
-  const numbers = new Map<string, string>();
-  for (const r of await all(`SELECT _id, fieldNumber FROM legacy_occurrence`)) numbers.set(text(r._id), text(r.fieldNumber));
   const corrections = new Map<string, { field: string; base: string; next: string }[]>();
   for (const c of await all(
-    `SELECT _id, field, base_value, new_value FROM legacy_correction WHERE field IN (${[...CORRECTABLE, "firstName"].map((f) => `'${f}'`).join(", ")})`,
+    `SELECT _id, field, base_value, new_value FROM legacy_correction WHERE field IN (${[...CORRECTABLE, "firstName"].map((f) => `'${f}'`).join(", ")})
+     ORDER BY _id, field`,
   )) {
     const list = corrections.get(text(c._id)) ?? [];
     list.push({ field: text(c.field), base: text(c.base_value), next: text(c.new_value) });
@@ -138,10 +171,18 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
     before: { raw: new Map(), correction_base: new Map(), correction_new: new Map() },
     after: { raw: new Map(), correction_base: new Map(), correction_new: new Map() },
   };
+  const firstSampleId = new Map<string, string>();
+  const collided = new Set<string>();
   for (const r of records.values()) {
     for (const format of ["before", "after"] as const) {
       const madeAt = format === "before" ? "0000" : "9999";
-      add(indexes[format].raw, contentKey(dateLine(r, madeAt), collectorLine(r)), r.id);
+      const key = contentKey(dateLine(r, madeAt), collectorLine(r));
+      add(indexes[format].raw, key, r.id);
+      if (format === "after") {
+        const first = firstSampleId.get(key);
+        if (first === undefined) firstSampleId.set(key, r.sampleId);
+        else if (first !== r.sampleId) collided.add(key);
+      }
       if (corrections.has(r.id)) {
         const b = withCorrections(r, "base");
         const n = withCorrections(r, "next");
@@ -151,13 +192,26 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
     }
   }
 
-  // Which specimen each record is tied to, so that several matches that are all one bee can be told apart from several bees
+  // Which specimen each record is tied to, so that several matches that are all one bee can be told apart from several bees,
+  // and whether that bee's sample is in an active season or a settled one, by the store's own line
   const specimenOf = new Map<string, string>();
+  const bucketOf = new Map<string, SeasonBucket>();
   for (const r of await all(
-    `SELECT n._id, s.entity_id AS specimen_id FROM legacy_specimen_number n
-     JOIN specimen s ON s.sample_id = n.sample_id AND s.specimen_number = n.specimen_number`,
-  )) specimenOf.set(text(r._id), text(r.specimen_id));
-  for (const r of await all(`SELECT _id, specimen_id FROM legacy_duplicate_record`)) specimenOf.set(text(r._id), text(r.specimen_id));
+    `SELECT n._id, sp.entity_id AS specimen_id, (s.date_start < season.active_since) AS settled
+     FROM legacy_specimen_number n
+     JOIN specimen sp ON sp.sample_id = n.sample_id AND sp.specimen_number = n.specimen_number
+     JOIN sample s ON s.entity_id = sp.sample_id, season`,
+  )) {
+    specimenOf.set(text(r._id), text(r.specimen_id));
+    bucketOf.set(text(r._id), r.settled ? "settled" : "active");
+  }
+  for (const r of await all(
+    `SELECT d._id, d.specimen_id, (s.date_start < season.active_since) AS settled
+     FROM legacy_duplicate_record d JOIN specimen sp ON sp.entity_id = d.specimen_id JOIN sample s ON s.entity_id = sp.sample_id, season`,
+  )) {
+    specimenOf.set(text(r._id), text(r.specimen_id));
+    bucketOf.set(text(r._id), r.settled ? "settled" : "active");
+  }
 
   // What each label is now linked to
   const current = new Map<string, { legacy_id: string | null; matched_by: string; matched_value: string | null }>();
@@ -170,18 +224,20 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
   }
 
   const result: LinkResult = {
-    bySeason: { "25": emptySeason(), "26": emptySeason(), other: emptySeason() },
+    bySeason: { active: emptySeason(), settled: emptySeason(), noSpecimen: emptySeason() },
     labelsConsidered: 0,
     notLinked: 0,
     rowsWritten: 0,
+    withdrawn: 0,
     unchanged: 0,
     heldByPerson: 0,
-    noLongerSupported: 0,
+    sampleIdCollisions: collided.size,
   };
-  const pending: { sha: string; page: number; cell: number; legacyId: string; value: Value; by: string }[] = [];
+  const pending: { sha: string; page: number; cell: number; legacyId: string | null; value: Value | null; by: string }[] = [];
 
   const labels = await conn.runAndReadAll(
-    `SELECT l.sheet_sha256, l.page, l."cell", l.date_text, l.collector_text, l.number_text, s.kind, strftime(s.made_at, '%Y-%m-%dT%H:%M:%S') AS made_at
+    `SELECT l.sheet_sha256, l.page, l."cell", l.location_text, l.coordinates_text, l.date_text, l.collector_text, l.number_text, s.kind, s.layout,
+            strftime(s.made_at, '%Y-%m-%dT%H:%M:%S') AS made_at
      FROM old_printed_label l JOIN old_label_sheet s ON s.sha256 = l.sheet_sha256`,
   );
   for (const row of labels.getRowObjects() as Record<string, unknown>[]) {
@@ -190,58 +246,76 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
       result.notLinked++;
       continue;
     }
-    const season = result.bySeason[seasonOf(text(row.number_text))];
     const key = contentKey(text(row.date_text), text(row.collector_text));
     const index = indexes[formatOf(text(row.made_at))];
-    let value: Value = "raw";
     let matches = index.raw.get(key) ?? [];
     if (matches.length === 0) {
-      const byBase = index.correction_base.get(key) ?? [];
-      const byNew = index.correction_new.get(key) ?? [];
-      const union = [...new Set([...byBase, ...byNew])];
-      matches = union;
-      value = byBase.length > 0 ? "correction_base" : "correction_new";
+      matches = [...new Set([...(index.correction_base.get(key) ?? []), ...(index.correction_new.get(key) ?? [])])];
     }
     const sha = text(row.sheet_sha256);
     const at = labelKey(sha, Number(row.page), Number(row.cell));
     const was = current.get(at);
-    if (was?.matched_by === "person") {
-      result.heldByPerson++;
-      // Counted for the report all the same, as far as the rule's answer goes
-    }
-    if (matches.length === 0) {
-      season.matchingNone++;
-      if (was !== undefined && was.matched_by !== "person" && was.legacy_id !== null) result.noLongerSupported++;
-      continue;
-    }
+    if (was?.matched_by === "person") result.heldByPerson++;
+    const number = text(row.number_text);
+
     let by = RULE;
+    let answer: string | null = null;
+    let value: Value = "raw";
+    let bucket: SeasonBucket = "noSpecimen";
+    let season = result.bySeason.noSpecimen;
     if (matches.length > 1) {
       // Several records with one date line and collector are usually a collector who used one sample number twice in a day,
       // so the number printed tells them apart, if exactly one of them carries it
-      const carrying = matches.filter((m) => numbers.get(m) === text(row.number_text));
+      const carrying = matches.filter((m) => records.get(m)!.fieldNumber === number);
       if (carrying.length === 1) {
         matches = carrying;
         by = RULE_TIE;
       }
     }
-    if (matches.length > 1) {
+    if (matches.length === 0) {
+      season.matchingNone++;
+    } else if (matches.length > 1) {
       season.matchingSeveral++;
-      const specimens = new Set(matches.map((id) => specimenOf.get(id) ?? `record ${id}`));
-      if (specimens.size === 1) season.severalForOneSpecimen++;
-      if (was !== undefined && was.matched_by !== "person" && was.legacy_id !== null) result.noLongerSupported++;
+      if (new Set(matches.map((id) => specimenOf.get(id) ?? `record ${id}`)).size === 1) season.severalForOneSpecimen++;
+    } else {
+      const id = matches[0]!;
+      const record = records.get(id)!;
+      bucket = bucketOf.get(id) ?? "noSpecimen";
+      season = result.bySeason[bucket];
+      // Which value of the record the label matched is known only now the record is chosen
+      const rawMatch = (index.raw.get(key) ?? []).includes(id);
+      value = rawMatch ? "raw" : (index.correction_base.get(key) ?? []).includes(id) ? "correction_base" : "correction_new";
+      // The number vouches for a link made under it; a link under another number is checked against the coordinates instead
+      let supported = true;
+      if (record.fieldNumber !== number) {
+        const pair = `${printed(record.latitude)} ${printed(record.longitude)}`;
+        supported = text(row.layout) === "six_fields" ? text(row.coordinates_text).startsWith(pair) : text(row.location_text).includes(pair);
+      }
+      if (!supported) {
+        season.coordinatesDisagree++;
+      } else {
+        answer = id;
+        season.linked++;
+        if (by === RULE_TIE) season.linkedByNumber++;
+        if (value !== "raw") season.linkedByCorrection++;
+        if (record.fieldNumber !== number) season.linkedUnderOtherNumber++;
+      }
+    }
+
+    if (was?.matched_by === "person") continue;
+    if (answer === null) {
+      // The rule finds nothing now: withdraw what it found before, so that the current link follows the rule
+      if (was !== undefined && was.legacy_id !== null) {
+        pending.push({ sha, page: Number(row.page), cell: Number(row.cell), legacyId: null, value: null, by: RULE });
+        result.withdrawn++;
+      }
       continue;
     }
-    const id = matches[0]!;
-    season.linked++;
-    if (by === RULE_TIE) season.linkedByNumber++;
-    if (value !== "raw") season.linkedByCorrection++;
-    if (numbers.get(id) !== text(row.number_text)) season.linkedUnderOtherNumber++;
-    if (was?.matched_by === "person") continue;
-    if (was !== undefined && was.legacy_id === id && was.matched_by === by && was.matched_value === value) {
+    if (was !== undefined && was.legacy_id === answer && was.matched_by === by && was.matched_value === value) {
       result.unchanged++;
       continue;
     }
-    pending.push({ sha, page: Number(row.page), cell: Number(row.cell), legacyId: id, value, by });
+    pending.push({ sha, page: Number(row.page), cell: Number(row.cell), legacyId: answer, value, by });
   }
 
   if (pending.length > 0) {
@@ -256,8 +330,10 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
         appender.appendVarchar(p.sha);
         appender.appendInteger(p.page);
         appender.appendInteger(p.cell);
-        appender.appendVarchar(p.legacyId);
-        appender.appendVarchar(p.value);
+        if (p.legacyId === null) appender.appendNull();
+        else appender.appendVarchar(p.legacyId);
+        if (p.value === null) appender.appendNull();
+        else appender.appendVarchar(p.value);
         appender.appendVarchar(p.by);
         appender.endRow();
       }
@@ -281,12 +357,12 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
 export function describeLink(r: LinkResult): string {
   const part = (name: string, s: Season) =>
     `${name}: ${s.linked} linked (${s.linkedUnderOtherNumber} under a number other than the record's, ${s.linkedByCorrection} by a correction's value, ${s.linkedByNumber} by the number among several), ` +
-    `${s.matchingSeveral} matching several records (${s.severalForOneSpecimen} of them all one specimen), ${s.matchingNone} matching none`;
+    `${s.matchingSeveral} matching several records (${s.severalForOneSpecimen} of them all one specimen), ${s.matchingNone} matching none, ${s.coordinatesDisagree} left unlinked because the coordinates disagree`;
   return (
     `${r.labelsConsidered} labels, ${r.notLinked} on sheets the rule does not link. ` +
-    `Season 25 ${part("", r.bySeason["25"])}; season 26 ${part("", r.bySeason["26"])}; other numbers ${part("", r.bySeason.other)}. ` +
-    `${r.rowsWritten} link rows written, ${r.unchanged} labels already linked as this, ${r.heldByPerson} labels held by a person's row` +
-    (r.noLongerSupported > 0 ? `, ${r.noLongerSupported} earlier rule links the rule no longer finds (left as they are)` : "")
+    `${part("Active seasons", r.bySeason.active)}; ${part("settled seasons", r.bySeason.settled)}; ${part("no specimen (so no season)", r.bySeason.noSpecimen)}. ` +
+    `${r.rowsWritten} link rows written (${r.withdrawn} withdrawing an earlier link), ${r.unchanged} labels already linked as this, ${r.heldByPerson} labels held by a person's row; ` +
+    `${r.sampleIdCollisions} date and collector lines are shared by records with different sample ids (old Beeline removed only the first hyphen)`
   );
 }
 
@@ -300,7 +376,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const result = await linkOldLabels(conn);
     await conn.run("CHECKPOINT");
     console.log(describeLink(result));
-    console.error(`${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    console.error(`${((Date.now() - t0) / 1000).toFixed(1)} s, peak resident memory ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
   } finally {
     conn.closeSync();
   }

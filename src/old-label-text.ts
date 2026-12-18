@@ -22,18 +22,21 @@ export interface LabelFields {
 const NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
 
 /**
- * From this day a label shows the specimen id only where the record has one;
+ * From this moment a label shows the specimen id only where the record has one;
  * before it, the id was always appended, with nothing after the full stop when
- * the record had none (OBP-Server, as measured on the sheets). Compared with
- * the sheet's made_at, so a sheet is read by the format in force when it was made.
+ * the record had none. OBP-Server 78da069, "Labels subtask I/O adjustments",
+ * committed 2025-08-14 11:51:26 -0700, which is 18:51:26 UTC. Compared with the
+ * sheet's made_at (UTC), so a sheet is read by the format in force when it was made.
  */
-export const SPECIMEN_ID_OPTIONAL_FROM = "2025-08-14";
+export const SPECIMEN_ID_OPTIONAL_FROM = "2025-08-14T18:51:26";
 
 /** day.month[-day2.month2]year-sampleId[.specimenId], as old Beeline wrote it. */
 export function dateLine(r: LabelFields, madeAt: string): string {
   const month1 = NUMERALS[Number(r.month) - 1] ?? "";
   const month2 = NUMERALS[Number(r.month2) - 1];
   const duration = `-${r.day2}.${month2}`;
+  // Only the first hyphen goes, exactly as OBP-Server's `.replace('-', '')` did, so a sample id of 1-2 and one of 12 made the
+  // same line on old Beeline's own labels; the linker counts the lines that two records share for this reason
   const sampleId = r.sampleId.replace("-", "");
   const specimen = madeAt >= SPECIMEN_ID_OPTIONAL_FROM ? (r.specimenId ? `.${r.specimenId}` : "") : `.${r.specimenId}`;
   return `${r.day}.${month1}${r.day2 && month2 ? duration : ""}${r.year}-${sampleId}${specimen}`;

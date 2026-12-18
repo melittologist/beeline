@@ -141,8 +141,9 @@ beforeAll(async () => {
   await seed.run(
     `INSERT INTO old_printed_label_link (sheet_sha256, page, cell, legacy_id, matched_by, matched_value) VALUES (repeat('d', 64), 1, 0, 'aaaa1111', 'rule:date-collector:1', 'raw')`,
   );
+  await seed.run(`INSERT INTO old_label_batch (labels_file_id, extraction_id, sheets_in_file, sheets_loaded) VALUES ('drive-id', 'ex-1', 1, 1)`);
   await seed.run(
-    `INSERT INTO old_printed_label_link (sheet_sha256, page, cell, legacy_id, matched_by, person_id) VALUES (repeat('d', 64), 1, 1, NULL, 'person', 7)`,
+    `INSERT INTO old_printed_label_link (sheet_sha256, page, cell, legacy_id, matched_by, inat_user_id) VALUES (repeat('d', 64), 1, 1, NULL, 'person', 7)`,
   );
   // Model rows, of the kind promotion derives and this tool must not carry.
   await seed.run(`INSERT INTO person (entity_id, display_name) VALUES (nextval('entity_id_seq'), 'Stale Person')`);
@@ -205,8 +206,9 @@ describe("reseeding a store that cannot be blown away", () => {
       old_label_sheet: 1,
       old_printed_label: 2,
       old_printed_label_link: 1,
+      old_label_batch: 1,
     });
-    expect(await rows(conn, `SELECT cell, legacy_id, matched_by, person_id FROM old_printed_label_link`)).toEqual([[1, null, "person", 7]]);
+    expect(await rows(conn, `SELECT cell, legacy_id, matched_by, inat_user_id FROM old_printed_label_link`)).toEqual([[1, null, "person", 7n]]);
     expect(await rows(conn, `SELECT inat_user_id, name, revoked_by, revoked_reason, account_changed_at FROM api_key`)).toEqual([
       [501n, "script", null, null, null],
     ]);
@@ -435,6 +437,7 @@ describe("reseeding a store that cannot be blown away", () => {
       old_label_sheet: 0,
       old_printed_label: 0,
       old_printed_label_link: 0,
+      old_label_batch: 0,
     });
     const bareInstance = await DuckDBInstance.create(out);
     const bareConn = await bareInstance.connect();

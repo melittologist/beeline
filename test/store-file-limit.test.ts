@@ -15,6 +15,7 @@ import { createKysely } from "../src/db.js";
 import { strToU8, zipSync } from "fflate";
 import { md5Of } from "../src/fetch-discoverlife.js";
 import { loadDiscoverLife } from "../src/load-discoverlife.js";
+import { loadOldLabels } from "../src/load-old-labels.js";
 import { loadEcdysisTaxonomy } from "../src/load-ecdysis-taxonomy.js";
 import { snapshotCatalog, verifySnapshot } from "../src/store-snapshot.js";
 import { buildTestGazetteer, insertCleanSample, rows } from "./helpers.js";
@@ -153,6 +154,22 @@ describe("the app's store still reaches", () => {
     await writeFile(join(dir, "manifest.json"), JSON.stringify({ fetchedAt: "2026-12-08T10:00:00.000Z" }));
     const result = await loadDiscoverLife(conn, dir, { expectedMd5: md5Of(await readFile(join(dir, "discoverlife-Anthophila.tsv"))) });
     expect(result.rows).toBe(15);
+  });
+
+  test("old Beeline's label sheets, fetched into the folder the old-label-sheets job uses", async () => {
+    const dir = join(config.ecdysisDir, "old-label-sheets", "test-batch");
+    await mkdir(dir, { recursive: true });
+    const sha = "e".repeat(64);
+    await writeFile(
+      join(dir, "sheets.csv"),
+      `source_file,source_sha256,drive_file_id,made_at,kind,layout,status,labels,problems,extraction_id\nlabels_2026-3-30T12.42.44.pdf,${sha},,2026-03-30T12:42:44,labels,six_fields,ok,1,,ex\n`,
+    );
+    await writeFile(
+      join(dir, "labels.csv"),
+      `source_sha256,page,cell,location_text,coordinates_text,date_text,collector_text,method_text,number_text,extraction_id\n${sha},1,0,Place,1.000 2.000,5.IV2026-1.1,A.Test,net,26000001,ex\n`,
+    );
+    const result = await loadOldLabels(conn, { labelsFile: join(dir, "labels.csv"), sheetsFile: join(dir, "sheets.csv"), sourceFileId: "limit-test" });
+    expect(result.labels.stored).toBe(1);
   });
 
   test("the gazetteer, for areas and for localities", async () => {

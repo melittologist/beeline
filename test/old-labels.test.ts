@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -17,8 +17,8 @@ import { promotedStore } from "./promoted-store.js";
  * Every person is invented, and so is every place.
  */
 
-const SHEETS_HEADER = "source_file,source_container,source_sha256,drive_file_id,made_at,kind,layout,status,pages,labels,problems,also_seen_as,found_in";
-const LABELS_HEADER = "source_file,source_container,source_sha256,drive_file_id,made_at,kind,layout,page,cell,location_text,coordinates_text,date_text,collector_text,method_text,number_text";
+const SHEETS_HEADER = "source_file,source_container,source_sha256,drive_file_id,made_at,kind,layout,status,pages,labels,problems,also_seen_as,found_in,extraction_id";
+const LABELS_HEADER = "source_file,source_container,source_sha256,drive_file_id,made_at,kind,layout,page,cell,location_text,coordinates_text,date_text,collector_text,method_text,number_text,extraction_id";
 
 const sha = (c: string) => c.repeat(64);
 
@@ -29,19 +29,22 @@ interface SheetFixture {
   kind: string;
   status?: string;
   layout?: string;
+  /** What the sheets file says the sheet holds, where that is not the count of labels. */
+  claims?: number;
+  problems?: string;
   labels?: { page?: number; cell: number; date: string; collector: string; number: string; location?: string; coordinates?: string }[];
 }
 
-async function writeExtraction(sheets: SheetFixture[]): Promise<{ labelsFile: string; sheetsFile: string }> {
+async function writeExtraction(sheets: SheetFixture[], ids: { sheets?: string; labels?: string } = {}): Promise<{ labelsFile: string; sheetsFile: string }> {
   const dir = await mkdtemp(join(tmpdir(), "old-labels-"));
   const sheetLines = [SHEETS_HEADER];
   const labelLines = [LABELS_HEADER];
   for (const s of sheets) {
     const name = s.name ?? `labels_${s.madeAt.replace(/T.*/, "")}.pdf`;
     const layout = s.layout ?? "six_fields";
-    sheetLines.push([name, "", sha(s.hash), s.kind === "labels" ? `drive-${s.hash}` : "", s.madeAt, s.kind, layout, s.status ?? "ok", "1", String(s.labels?.length ?? 0), "", "", "x"].join(","));
+    sheetLines.push([name, "", sha(s.hash), s.kind === "labels" ? `drive-${s.hash}` : "", s.madeAt, s.kind, layout, s.status ?? "ok", "1", String(s.claims ?? s.labels?.length ?? 0), s.problems ?? "", "", "x", ids.sheets ?? "ex-1"].join(","));
     for (const l of s.labels ?? []) {
-      labelLines.push([name, "", sha(s.hash), "", s.madeAt, s.kind, layout, String(l.page ?? 1), String(l.cell), l.location ?? "USA:OR:BentonCo Testville", l.coordinates ?? "44.100 -123.100 50m", l.date, l.collector, "net", l.number].join(","));
+      labelLines.push([name, "", sha(s.hash), "", s.madeAt, s.kind, layout, String(l.page ?? 1), String(l.cell), l.location ?? "USA:OR:BentonCo Testville", l.coordinates ?? "44.100 -123.100 50m", l.date, l.collector, "net", l.number, ids.labels ?? "ex-1"].join(","));
     }
   }
   const labelsFile = join(dir, "labels.csv");
@@ -62,16 +65,24 @@ describe("loading the sheets", () => {
       { hash: "b", madeAt: "2026-03-30T12:42:44", kind: "warnings", labels: [{ cell: 0, date: "5.IV2026-1.1", collector: "A.Quillfeather", number: "26000001" }] },
       { hash: "c", madeAt: "2026-03-13T08:00:00", kind: "uploaded", labels: [{ cell: 0, date: "1.I2026-9", collector: "B.Reedwhistle", number: "UP-1" }] },
       { hash: "d", madeAt: "2025-05-01T08:00:00", kind: "unknown", layout: "location_with_coordinates", labels: [{ cell: 4, date: "1.V2025-2.1", collector: "C.Thistledown", number: "25000100", coordinates: "" }] },
-      { hash: "e", madeAt: "2025-05-02T08:00:00", kind: "labels", status: "empty" },
+      { hash: "e", madeAt: "2025-05-02T08:00:00", kind: "labels", status: "blank" },
+      { hash: "g", madeAt: "2025-05-04T08:00:00", kind: "labels", status: "empty" },
+      { hash: "h", madeAt: "2025-05-05T08:00:00", kind: "labels", problems: "3 labels have a date line that is not a date", labels: [{ cell: 0, date: "x", collector: "A.Quillfeather", number: "25000300" }] },
       { hash: "f", madeAt: "2025-05-03T08:00:00", kind: "labels", status: "failed" },
     ]);
 
     const first = await load(conn, files);
-    expect(first.sheets).toEqual({ inFile: 6, loaded: 5, alreadyHeld: 0, failed: 1 });
+    expect(first.sheets).toEqual({ inFile: 8, loaded: 5, alreadyHeld: 0, refused: 3 });
+    // Left out so that a later extraction can load them, each with its reason
+    expect(first.refused.map((r) => [r.file.replace(/^labels_/, ""), r.why.split(":")[0]])).toEqual([
+      ["2025-05-03.pdf", "failed in extraction"],
+      ["2025-05-04.pdf", "no labels were read from a file that is not provably blank"],
+      ["2025-05-05.pdf", "problems reading it"],
+    ]);
     expect(first.loadedByKind).toEqual({ labels: 2, unknown: 1, uploaded: 1, warnings: 1 });
     expect(first.labels.stored).toBe(3);
     expect(first.labels.leftOutByKind).toEqual({ uploaded: 1, warnings: 1 });
-    expect(first.storedBySeason).toEqual({ "25": 1, "26": 2 });
+    expect(first.storedByYear).toEqual({ "2025": 1, "2026": 2 });
     expect(first.storedByKind).toEqual({ labels: 2, unknown: 1 });
 
     // The sheet rows are all there, with where they came from; the labels only of the loaded kinds
@@ -86,9 +97,33 @@ describe("loading the sheets", () => {
 
     // Loading the same extraction again skips every sheet and changes nothing
     const again = await load(conn, files);
-    expect(again.sheets).toEqual({ inFile: 6, loaded: 0, alreadyHeld: 5, failed: 1 });
+    expect(again.sheets).toEqual({ inFile: 8, loaded: 0, alreadyHeld: 5, refused: 3 });
     expect(again.labels.stored).toBe(0);
     expect(await rows(conn, `SELECT (SELECT count(*) FROM old_label_sheet), (SELECT count(*) FROM old_printed_label)`)).toEqual([[5n, 3n]]);
+    // The blank page is a sheet with no labels
+    expect(await rows(conn, `SELECT file_name FROM old_label_sheet WHERE sha256 = '${sha("e")}'`)).toEqual([["labels_2025-05-02.pdf"]]);
+    expect(await rows(conn, `SELECT labels_file_id, sheets_in_file, sheets_loaded, extraction_id FROM old_label_batch`)).toEqual([["stored-csv-id", 8, 5, "ex-1"]]);
+  });
+
+  test("refuses the whole batch when the files are two extractions, or the sheets claim labels the file lacks", async () => {
+    const { conn } = await createMemoryDb();
+    const sheet = { hash: "a", madeAt: "2026-03-30T12:42:44", kind: "labels", labels: [label(0, "5.IV2026-1.1", "A.Quillfeather", "26000001")] };
+    await expect(load(conn, await writeExtraction([sheet], { sheets: "ex-2", labels: "ex-1" }))).rejects.toThrow(/not one extraction/);
+    await expect(load(conn, await writeExtraction([{ ...sheet, claims: 2 }]))).rejects.toThrow(/claims labels the labels file does not hold/);
+    // Labels on a sheet the sheets file does not list: build it by hand
+    const files = await writeExtraction([sheet]);
+    const other = await writeExtraction([{ ...sheet, hash: "b" }]);
+    await expect(load(conn, { labelsFile: other.labelsFile, sheetsFile: files.sheetsFile })).rejects.toThrow(/does not list/);
+    expect(await rows(conn, `SELECT (SELECT count(*) FROM old_label_sheet), (SELECT count(*) FROM old_printed_label), (SELECT count(*) FROM old_label_batch)`)).toEqual([[0n, 0n, 0n]]);
+  });
+
+  test("reports a held sheet whose kind, name or time differ from the batch's", async () => {
+    const { conn } = await createMemoryDb();
+    const labels = [label(0, "5.IV2026-1.1", "A.Quillfeather", "26000001")];
+    await load(conn, await writeExtraction([{ hash: "a", madeAt: "2026-03-30T12:42:44", kind: "unknown", name: "labels_OBA_MM_WaBA_2026-3-30T12.42.44.pdf", labels }]));
+    const second = await loadOldLabels(conn, { ...(await writeExtraction([{ hash: "a", madeAt: "2026-03-30T12:42:44", kind: "labels", labels }])), sourceFileId: "second-csv" });
+    expect(second.sheets.alreadyHeld).toBe(1);
+    expect(second.heldDiffer).toEqual(["labels_2026-03-30.pdf"]);
   });
 
   test("a later extraction adds only the sheets the store lacks", async () => {
@@ -96,7 +131,7 @@ describe("loading the sheets", () => {
     const one = { hash: "a", madeAt: "2026-03-30T12:42:44", kind: "labels", labels: [{ cell: 0, date: "5.IV2026-1.1", collector: "A.Quillfeather", number: "26000001" }] };
     await load(conn, await writeExtraction([one]));
     const second = await load(conn, await writeExtraction([one, { hash: "b", madeAt: "2026-04-01T08:00:00", kind: "regenerated", labels: [{ cell: 0, date: "5.IV2026-1.1", collector: "A.Quillfeather", number: "26000001" }] }]));
-    expect(second.sheets).toEqual({ inFile: 2, loaded: 1, alreadyHeld: 1, failed: 0 });
+    expect(second.sheets).toEqual({ inFile: 2, loaded: 1, alreadyHeld: 1, refused: 0 });
     expect(await rows(conn, `SELECT count(*) FROM old_printed_label`)).toEqual([[2n]]);
   });
 });
@@ -119,7 +154,7 @@ async function setup() {
   let n = 0;
   const record = async (id: string, fields: Record<string, string>, fieldNumber: string, opts: { specimen?: boolean } = {}) => {
     n++;
-    const f = { day: "5", month: "4", year: "2031", day2: "", month2: "", sampleId: "Q1", specimenId: String(n), firstName: "Ada", firstNameInitial: "A.", lastName: "Quillfeather", ...fields };
+    const f = { day: "5", month: "4", year: "2031", day2: "", month2: "", sampleId: "Q1", specimenId: String(n), firstName: "Ada", firstNameInitial: "A.", lastName: "Quillfeather", decimalLatitude: "44.1", decimalLongitude: "-123.1", ...fields };
     const keys = Object.keys(f);
     await conn.run(
       `INSERT INTO legacy_occurrence (_id, "fieldNumber", ${keys.map((k) => `"${k}"`).join(", ")}) VALUES ('${id}', '${fieldNumber}', ${keys.map((k) => `'${f[k as keyof typeof f]}'`).join(", ")})`,
@@ -146,7 +181,7 @@ describe("linking labels to old records", () => {
     await loadLabels(conn, [{ hash: "a", madeAt: "2026-03-30T12:42:44", kind: "labels", labels: [label(0, "25.III2026-Q1.1", "A.Quillfeather", "26000035")] }]);
 
     const result = await linkOldLabels(conn);
-    expect(result.bySeason["26"]).toMatchObject({ linked: 1, linkedUnderOtherNumber: 1, matchingSeveral: 0, matchingNone: 0 });
+    expect(result.bySeason.active).toMatchObject({ linked: 1, linkedUnderOtherNumber: 1, matchingSeveral: 0, matchingNone: 0 });
     expect(result.rowsWritten).toBe(1);
     expect(await links(conn)).toEqual([["26000035", "rec-moved", "rule:date-collector:1", "raw"]]);
 
@@ -159,7 +194,7 @@ describe("linking labels to old records", () => {
     await record("rec-same", { day: "7", month: "4", sampleId: "Q2", specimenId: "1" }, "26000077");
     await loadLabels(conn, [{ hash: "a", madeAt: "2026-04-08T08:00:00", kind: "labels", labels: [label(3, "7.IV2031-Q2.1", "A.Quillfeather", "26000077")] }]);
     const result = await linkOldLabels(conn);
-    expect(result.bySeason["26"]).toMatchObject({ linked: 1, linkedUnderOtherNumber: 0 });
+    expect(result.bySeason.active).toMatchObject({ linked: 1, linkedUnderOtherNumber: 0 });
     expect(await rows(conn, `SELECT number_differs FROM old_label_specimen`)).toEqual([[false]]);
   });
 
@@ -181,7 +216,9 @@ describe("linking labels to old records", () => {
       },
     ]);
     const result = await linkOldLabels(conn);
-    expect(result.bySeason["25"]).toMatchObject({ linked: 1, linkedByNumber: 1, linkedUnderOtherNumber: 0, matchingSeveral: 1, matchingNone: 1 });
+    expect(result.bySeason.active).toMatchObject({ linked: 1, linkedByNumber: 1, linkedUnderOtherNumber: 0 });
+    // The labels that link to no record have no sample to say which season they belong to
+    expect(result.bySeason.noSpecimen).toMatchObject({ matchingSeveral: 1, matchingNone: 1 });
     expect(result.rowsWritten).toBe(1);
     expect(await rows(conn, `SELECT l.number_text, c.legacy_id, c.matched_by FROM old_label_link_current c JOIN old_printed_label l USING (sheet_sha256, page, "cell")`)).toEqual([
       ["25000010", "twin-1", "rule:date-collector-number:1"],
@@ -196,7 +233,7 @@ describe("linking labels to old records", () => {
     await record("dup-2", { day: "10", sampleId: "Q3", specimenId: "1" }, "25000020", { specimen: false });
     await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "10.IV2031-Q3.1", "A.Quillfeather", "25000020")] }]);
     const result = await linkOldLabels(conn);
-    expect(result.bySeason["25"]).toMatchObject({ linked: 0, matchingSeveral: 1 });
+    expect(result.bySeason.noSpecimen).toMatchObject({ matchingSeveral: 1 });
     expect(await rows(conn, `SELECT count(*) FROM old_printed_label_link`)).toEqual([[0n]]);
   });
 
@@ -232,7 +269,7 @@ describe("linking labels to old records", () => {
       },
     ]);
     const result = await linkOldLabels(conn);
-    expect(result.bySeason["25"]).toMatchObject({ linked: 2, linkedByCorrection: 2 });
+    expect(result.bySeason.active).toMatchObject({ linked: 2, linkedByCorrection: 2 });
     expect(await links(conn)).toEqual([
       ["25000030", "rec-corrected", "rule:date-collector:1", "correction_base"],
       ["25000031", "rec-original", "rule:date-collector:1", "correction_new"],
@@ -253,7 +290,7 @@ describe("linking labels to old records", () => {
       },
     ]);
     // A person's answers, written before the first run: cell 0 is another record's, cell 1 is nobody's
-    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", linked_at, legacy_id, matched_by, person_id) VALUES
+    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", linked_at, legacy_id, matched_by, inat_user_id) VALUES
       ('${sha("a")}', 1, 0, TIMESTAMP '2026-01-01 00:00:00', 'rec-c', 'person', 7),
       ('${sha("a")}', 1, 1, TIMESTAMP '2026-01-01 00:00:00', NULL, 'person', 7)`);
 
@@ -267,7 +304,7 @@ describe("linking labels to old records", () => {
     ]);
 
     // A person's row written after the rule's still wins, and one with a time before the rule's does too
-    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", linked_at, legacy_id, matched_by, person_id) VALUES
+    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", linked_at, legacy_id, matched_by, inat_user_id) VALUES
       ('${sha("a")}', 1, 2, TIMESTAMP '2020-01-01 00:00:00', 'rec-a', 'person', 8)`);
     expect(await rows(conn, `SELECT legacy_id, matched_by FROM old_label_link_current WHERE "cell" = 2`)).toEqual([["rec-a", "person"]]);
 
@@ -291,6 +328,83 @@ describe("linking labels to old records", () => {
     expect(await rows(conn, `SELECT matched_value FROM old_label_link_current`)).toEqual([["correction_base"]]);
     expect(await rows(conn, `SELECT count(*) FROM old_printed_label_link`)).toEqual([[2n]]);
   });
+  test("a link under another number must agree on the coordinates, or it is counted and left unlinked", async () => {
+    const { conn, record } = await setup();
+    // Printed 25000070, now numbered 25000071; the label's coordinates are the record's
+    await record("moved-ok", { day: "22", sampleId: "Q10", specimenId: "1" }, "25000071");
+    // The same lines, but the label shows other coordinates than the record's
+    await record("moved-bad", { day: "23", sampleId: "Q10", specimenId: "2", decimalLatitude: "45.5", decimalLongitude: "-122.5" }, "25000073");
+    await loadLabels(conn, [
+      {
+        hash: "a",
+        madeAt: "2025-09-01T08:00:00",
+        kind: "labels",
+        labels: [label(0, "22.IV2031-Q10.1", "A.Quillfeather", "25000070"), label(1, "23.IV2031-Q10.2", "A.Quillfeather", "25000072")],
+      },
+      // The old layout holds the coordinates in the location text
+      {
+        hash: "b",
+        madeAt: "2025-05-21T08:00:00",
+        kind: "labels",
+        layout: "location_with_coordinates",
+        labels: [{ cell: 0, date: "22.IV2031-Q10.1", collector: "A.Quillfeather", number: "25000074", location: "USA:OR:BentonCo Testville 44.100 -123.100 50m", coordinates: "" }],
+      },
+    ]);
+    const result = await linkOldLabels(conn);
+    expect(result.bySeason.active).toMatchObject({ linked: 2, linkedUnderOtherNumber: 2, coordinatesDisagree: 1 });
+    expect(await links(conn)).toEqual([
+      ["25000070", "moved-ok", "rule:date-collector:1", "raw"],
+      ["25000074", "moved-ok", "rule:date-collector:1", "raw"],
+    ]);
+  });
+
+  test("a rule withdraws a link it can no longer support, and a person's row still wins", async () => {
+    const { conn, record } = await setup();
+    await record("rec-w", { day: "24", sampleId: "Q11", specimenId: "1" }, "25000080");
+    await record("rec-p", { day: "25", sampleId: "Q11", specimenId: "2" }, "25000081");
+    await loadLabels(conn, [
+      { hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "24.IV2031-Q11.1", "A.Quillfeather", "25000080"), label(1, "25.IV2031-Q11.2", "A.Quillfeather", "25000081")] },
+    ]);
+    await linkOldLabels(conn);
+    // The person says cell 1 is rec-w's; the staged records then change so that neither label matches
+    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", linked_at, legacy_id, matched_by, inat_user_id) VALUES ('${sha("a")}', 1, 1, now() + INTERVAL 1 HOUR, 'rec-w', 'person', 7)`);
+    await conn.run(`UPDATE legacy_occurrence SET lastName = 'Changed' WHERE _id IN ('rec-w', 'rec-p')`);
+    const result = await linkOldLabels(conn);
+    expect(result.withdrawn).toBe(1);
+    expect(result.heldByPerson).toBe(1);
+    expect(await rows(conn, `SELECT "cell", legacy_id, matched_by FROM old_label_link_current ORDER BY "cell"`)).toEqual([
+      [0, null, "rule:date-collector:1"],
+      [1, "rec-w", "person"],
+    ]);
+    expect(await rows(conn, `SELECT count(*) FROM old_label_specimen`)).toEqual([[1n]]);
+    // And it stays withdrawn, with nothing more written
+    expect((await linkOldLabels(conn)).rowsWritten).toBe(0);
+  });
+
+  test("says which of two candidates by a correction matched, when the number picks the one by the new value", async () => {
+    const { conn, record } = await setup();
+    // Staged 99, corrected from 5: its base value gives the label's date line
+    await record("cand-base", { day: "99", month: "4", sampleId: "Q12", specimenId: "1" }, "25000090");
+    // Staged 7, corrected to 5: its new value gives the same line
+    await record("cand-new", { day: "7", month: "4", sampleId: "Q12", specimenId: "1" }, "25000091");
+    await conn.run(`CREATE TABLE IF NOT EXISTS legacy_correction (_id VARCHAR, field VARCHAR, base_value VARCHAR, new_value VARCHAR, author VARCHAR, reason VARCHAR)`);
+    await conn.run(`INSERT INTO legacy_correction VALUES ('cand-base', 'day', '5', '99', 's', 'x'), ('cand-new', 'day', '7', '5', 's', 'x')`);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "5.IV2031-Q12.1", "A.Quillfeather", "25000091")] }]);
+    const result = await linkOldLabels(conn);
+    expect(result.bySeason.active).toMatchObject({ linked: 1, linkedByNumber: 1, linkedByCorrection: 1 });
+    expect(await links(conn)).toEqual([["25000091", "cand-new", "rule:date-collector-number:1", "correction_new"]]);
+  });
+
+  test("counts the lines that two records share because old Beeline removed only the first hyphen of a sample id", async () => {
+    const { conn, record } = await setup();
+    await record("sid-a", { day: "26", sampleId: "1-2", specimenId: "1" }, "25000100");
+    await record("sid-b", { day: "26", sampleId: "12", specimenId: "1" }, "25000101");
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "26.IV2031-12.1", "A.Quillfeather", "25000100")] }]);
+    const result = await linkOldLabels(conn);
+    expect(result.sampleIdCollisions).toBeGreaterThanOrEqual(1);
+    // The number tells them apart
+    expect(await links(conn)).toEqual([["25000100", "sid-a", "rule:date-collector-number:1", "raw"]]);
+  });
 });
 
 describe("the specimen of a label", () => {
@@ -303,7 +417,7 @@ describe("the specimen of a label", () => {
     await conn.run(`INSERT INTO legacy_duplicate_record (_id, specimen_id) VALUES ('rec-second', ${specimenId})`);
     await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "20.IV2031-Q8.1", "A.Quillfeather", "25000050"), label(1, "20.IV2031-Q8.1", "A.Quillfeather", "25000051")] }]);
     // Both records compose the same lines, so the number printed tells them apart
-    expect((await linkOldLabels(conn)).bySeason["25"]).toMatchObject({ linked: 2, linkedByNumber: 2, matchingSeveral: 0 });
+    expect((await linkOldLabels(conn)).bySeason.active).toMatchObject({ linked: 2, linkedByNumber: 2, matchingSeveral: 0 });
     expect(await rows(conn, `SELECT "cell", printed_number, current_number, number_differs, second_print, specimen_id = ${specimenId} FROM old_label_specimen ORDER BY "cell"`)).toEqual([
       [0, "25000050", "25000050", false, false, true],
       [1, "25000051", "25000050", true, true, true],
@@ -317,16 +431,17 @@ describe("the specimen of a label", () => {
     await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "21.IV2031-Q9.1", "A.Quillfeather", "25000060")] }]);
     await linkOldLabels(conn);
     expect(await rows(conn, `SELECT count(*) FROM old_label_specimen`)).toEqual([[1n]]);
-    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", linked_at, legacy_id, matched_by, person_id) VALUES ('${sha("a")}', 1, 0, now() + INTERVAL 1 HOUR, NULL, 'person', 7)`);
+    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", linked_at, legacy_id, matched_by, inat_user_id) VALUES ('${sha("a")}', 1, 0, now() + INTERVAL 1 HOUR, NULL, 'person', 7)`);
     expect(await rows(conn, `SELECT count(*) FROM old_label_specimen`)).toEqual([[0n]]);
   });
 
-  test("the link table refuses a rule's row with no record, a person's row with no person, and a label that is not on a sheet", async () => {
+  test("the link table refuses a person's row with no person, a rule's row with one, and a label that is not on a sheet", async () => {
     const { conn, record } = await setup();
     await record("rec-a", { day: "21", sampleId: "Q9", specimenId: "1" }, "25000060");
     await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "21.IV2031-Q9.1", "A.Quillfeather", "25000060")] }]);
-    const insert = (cols: string) => conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", legacy_id, matched_by, person_id, matched_value) VALUES ${cols}`);
-    await expect(insert(`('${sha("a")}', 1, 0, NULL, 'rule:date-collector:1', NULL, 'raw')`)).rejects.toThrow();
+    const insert = (cols: string) => conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", legacy_id, matched_by, inat_user_id, matched_value) VALUES ${cols}`);
+    // A rule's row with no record is its withdrawal, and is allowed
+    await insert(`('${sha("a")}', 1, 0, NULL, 'rule:date-collector:1', NULL, NULL)`);
     await expect(insert(`('${sha("a")}', 1, 0, 'rec-a', 'person', NULL, NULL)`)).rejects.toThrow();
     await expect(insert(`('${sha("a")}', 1, 0, 'rec-a', 'rule:date-collector:1', 7, 'raw')`)).rejects.toThrow();
     await expect(insert(`('${sha("a")}', 1, 99, 'rec-a', 'rule:date-collector:1', NULL, 'raw')`)).rejects.toThrow();
@@ -334,7 +449,7 @@ describe("the specimen of a label", () => {
 });
 
 describe("migrations 0156 and 0157", () => {
-  const OBJECTS = ["old_label_sheet", "old_printed_label", "old_printed_label_link"];
+  const OBJECTS = ["old_label_sheet", "old_printed_label", "old_printed_label_link", "old_label_batch"];
   const columns = (conn: DuckDBConnection) =>
     rows(
       conn,
@@ -353,7 +468,7 @@ describe("migrations 0156 and 0157", () => {
     expect(built.specimen[0]![0]).toBeTruthy();
     await conn.run("DROP VIEW old_label_specimen");
     await conn.run("DROP VIEW old_label_link_current");
-    for (const t of ["old_printed_label_link", "old_printed_label", "old_label_sheet"]) await conn.run(`DROP TABLE ${t}`);
+    for (const t of ["old_printed_label_link", "old_printed_label", "old_label_sheet", "old_label_batch"]) await conn.run(`DROP TABLE ${t}`);
 
     const dir = await mkdtemp(join(tmpdir(), "migration-0156-"));
     await copyFile(join(MIGRATIONS_DIR, "0156-old-labels.sql"), join(dir, "9998-under-test.sql"));
@@ -366,15 +481,20 @@ describe("migrations 0156 and 0157", () => {
     expect(await viewComment(conn, "old_label_specimen")).toEqual(built.specimen);
     expect(await schemaDrift(conn)).toEqual([]);
     // And the view reads: a label, its link, its record
+    const sample = await insertCleanSample(conn, { sample_number: "'M-1'" });
+    await conn.run(`INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${sample}, 1, '26000009')`);
+    await conn.run(`INSERT INTO legacy_specimen_number (_id, sample_id, specimen_number) VALUES ('rec-m', ${sample}, 1)`);
     await conn.run(`INSERT INTO old_label_sheet (sha256, file_name, made_at, kind, layout, source_file_id) VALUES ('x', 'f.pdf', TIMESTAMP '2026-01-01 00:00:00', 'labels', 'six_fields', 'id')`);
-    expect(await rows(conn, `SELECT count(*) FROM old_label_specimen`)).toEqual([[0n]]);
+    await conn.run(`INSERT INTO old_printed_label VALUES ('x', 1, 3, 'loc', '1.000 2.000', '1.I2026-M1.1', 'A.Test', 'net', '26000001')`);
+    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", legacy_id, matched_by, matched_value) VALUES ('x', 1, 3, 'rec-m', 'rule:date-collector:1', 'raw')`);
+    expect(await rows(conn, `SELECT "cell", legacy_id, printed_number, current_number, number_differs, second_print FROM old_label_specimen`)).toEqual([[3, "rec-m", "26000001", "26000009", true, false]]);
   });
 
   test("0157 is recorded without running on a store that has no legacy_specimen_number, and 0156 still makes the tables", async () => {
     const { conn } = await createMemoryDb();
     await conn.run("DROP VIEW IF EXISTS old_label_specimen");
     await conn.run("DROP VIEW old_label_link_current");
-    for (const t of ["old_printed_label_link", "old_printed_label", "old_label_sheet"]) await conn.run(`DROP TABLE ${t}`);
+    for (const t of ["old_printed_label_link", "old_printed_label", "old_label_sheet", "old_label_batch"]) await conn.run(`DROP TABLE ${t}`);
     const dir = await mkdtemp(join(tmpdir(), "migration-0157-"));
     await copyFile(join(MIGRATIONS_DIR, "0156-old-labels.sql"), join(dir, "9998-under-test.sql"));
     await copyFile(join(MIGRATIONS_DIR, "0157-old-label-specimen.sql"), join(dir, "9999-under-test.sql"));
@@ -433,5 +553,20 @@ describe("the batches in the received-files folder", () => {
     expect(second.loaded).toEqual([]);
     expect(second.alreadyLoaded).toEqual(["2026-12-17"]);
     expect(fetched).toEqual(["L", "S"]);
+    // The fetched files hold names and coordinates: none is left on the machine
+    await expect(access(join(dir, "L"))).rejects.toThrow();
+    await expect(access(join(dir, "S"))).rejects.toThrow();
+
+    // A later pair whose sheets are all held is recorded as seen, so it is not fetched again
+    const list2 = async () => [...(await list()), file("L2", "old-label-sheets-2026-12-18.csv"), file("S2", "old-label-sheets-2026-12-18.sheets.csv")];
+    const fetch2 = async (id: string, to: string) => fetch(id.endsWith("2") ? id.slice(0, 1) : id, to).then(async () => {
+      const json = JSON.parse(await readFile(join(to, "file.json"), "utf8"));
+      await writeFile(join(to, "file.json"), JSON.stringify({ ...json, id }));
+    });
+    const third = await loadPendingBatches(conn, { dir, list: list2, fetch: fetch2 });
+    expect(third.loaded.map((l) => [l.date, l.result.sheets.loaded, l.result.sheets.alreadyHeld])).toEqual([["2026-12-18", 0, 1]]);
+    const before = fetched.length;
+    expect((await loadPendingBatches(conn, { dir, list: list2, fetch: fetch2 })).loaded).toEqual([]);
+    expect(fetched.length).toBe(before);
   });
 });

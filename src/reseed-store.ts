@@ -115,6 +115,7 @@ export const CARRIED_TABLES = [
   "old_label_sheet",
   "old_printed_label",
   "old_printed_label_link",
+  "old_label_batch",
 ] as const;
 
 export interface ReseedCounts {
@@ -324,12 +325,14 @@ export async function carryStaging(
     // what they say are facts read off files that cannot be read again from
     // the store, so they come across whole. Of the links, only a person's rows
     // do: they are judgements nothing can recompute, and name an old record by
-    // its _id, which a reseed keeps. A rule's rows are written again by
+    // its _id and their author by iNaturalist user id, neither of which a
+    // reseed redraws (a person's entity_id it does). So is the list of loads. A rule's rows are written again by
     // `pnpm old-labels:link` once the staging is back.
     for (const [table, where] of [
       ["old_label_sheet", ""],
       ["old_printed_label", ""],
       ["old_printed_label_link", " WHERE matched_by = 'person'"],
+      ["old_label_batch", ""],
     ] as const) {
       if (await has(table)) {
         await conn.run(`INSERT INTO ${table} BY NAME SELECT * FROM old.${table}${where}`);

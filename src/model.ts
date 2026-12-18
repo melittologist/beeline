@@ -144,8 +144,19 @@ export interface OldPrintedLabelLinkTable {
   linked_at: Generated<Date>;
   legacy_id: string | null;
   matched_by: string;
-  person_id: number | null;
+  inat_user_id: BigIntCol | null;
   matched_value: "raw" | "correction_base" | "correction_new" | "printed_file" | null;
+}
+
+/** schema/184: one extraction loaded. */
+export interface OldLabelBatchTable {
+  labels_file_id: string;
+  sheets_file_id: string | null;
+  extraction_id: string;
+  sheets_in_file: number;
+  sheets_loaded: number;
+  loaded_at: Generated<Date>;
+  reference: string | null;
 }
 
 /** schema/184: the row each label is read by. */
@@ -155,7 +166,7 @@ export interface OldLabelLinkCurrentView {
   cell: number;
   legacy_id: string | null;
   matched_by: string;
-  person_id: number | null;
+  inat_user_id: BigIntCol | null;
   matched_value: "raw" | "correction_base" | "correction_new" | "printed_file" | null;
   linked_at: Date;
 }
@@ -2939,6 +2950,7 @@ export interface Database {
   old_label_sheet: OldLabelSheetTable;
   old_printed_label: OldPrintedLabelTable;
   old_printed_label_link: OldPrintedLabelLinkTable;
+  old_label_batch: OldLabelBatchTable;
   old_label_link_current: OldLabelLinkCurrentView;
   old_label_specimen: OldLabelSpecimenView;
   person_registration_event: PersonRegistrationEventTable;

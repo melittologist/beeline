@@ -21,7 +21,7 @@
  * and coordinates: keep it under data/, never in the repository.
  */
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -256,11 +256,22 @@ export function classifySheet(
   };
 }
 
+/** The tasks collection starts on this day (OBP-Server f5364a0, 2026-02-05): a sheet made from then on has a task, or something is missing. */
+export const TASKS_FROM = "2026-02-05T00:15:00";
+
+/** A sheet made when tasks were recorded, whose task is not in the tasks we were given (or none were). */
+export function taskMissing(name: SheetName, tasks: Map<string, TaskOptions>): boolean {
+  return name.prefix !== "other" && name.madeAt !== null && name.madeAt >= TASKS_FROM && !(name.tag !== null && tasks.has(name.tag));
+}
+
 export function kindFor(name: SheetName, tasks: Map<string, TaskOptions>): SheetKind {
   const options = name.tag ? tasks.get(name.tag) : undefined;
   if (options?.excludeOutput) return "uploaded";
-  if (options?.ignoreDateLabelPrint) return "regenerated";
+  // A warnings sheet repeats labels, whatever its task regenerates, so the name is looked at before ignoreDateLabelPrint
   if (name.prefix === "warnings") return "warnings";
+  if (options?.ignoreDateLabelPrint) return "regenerated";
+  // Not silently `labels`: the task that would say what it was is missing (the extraction reports these)
+  if (taskMissing(name, tasks)) return "unknown";
   if (name.prefix === "labels") return "labels";
   return "unknown";
 }
@@ -339,12 +350,15 @@ export interface SheetResult {
   layout: Layout;
   pages: number;
   labels: PlacedLabel[];
-  status: "ok" | "empty" | "failed";
+  /** blank: a page known to be empty (a tiny file with no text at all); empty: no labels read from a file that is not provably blank. */
+  status: "ok" | "blank" | "empty" | "failed";
   problems: string[];
   /** Other names the same bytes were found under. */
   alsoSeenAs: string[];
   /** Every PDF name the bytes were found under, the first being the one read. */
   names: string[];
+  /** What the labels were read as: the layout and time come from the name, so a better name can mean reading again. */
+  readAs: { fileName: string; madeAt: string; layout: Layout };
   /** Every command-line argument the same bytes were found under (the server's copy and the drive's, say). */
   foundIn: string[];
 }
@@ -392,6 +406,11 @@ async function bboxOf(pdf: Buffer): Promise<string> {
   }
 }
 
+/** The empty A4 pages old Beeline saved are 582 and 583 bytes. */
+export const BLANK_PDF_BYTES = 1024;
+
+const DATE_LINE = /^\d{1,2}\.[IVX]*(-\d{1,2}\.[IVX]*)?\d{4}-\S*$/;
+
 export interface Context {
   tasks: Map<string, TaskOptions>;
   driveIds: Map<string, string>;
@@ -399,6 +418,7 @@ export interface Context {
 
 export async function readSheet(source: SheetSource, context: Context): Promise<SheetResult> {
   const bytes = await source.load();
+  const name = parseSheetName(source.fileName);
   const first = classifySheet([source.fileName], context.tasks);
   const madeAt = first.madeAt;
   const layout = first.layout;
@@ -416,8 +436,14 @@ export async function readSheet(source: SheetSource, context: Context): Promise<
     problems: [],
     alsoSeenAs: [],
     names: [source.fileName],
+    readAs: { fileName: source.fileName, madeAt, layout },
     foundIn: [source.input],
   };
+  if (name.tag === null || madeAt === "") {
+    result.status = "failed";
+    result.problems.push("no time in its name, so its layout and kind cannot be told");
+    return result;
+  }
   let pages: Word[][];
   try {
     pages = parseBboxPages(await bboxOf(bytes));
@@ -429,7 +455,9 @@ export async function readSheet(source: SheetSource, context: Context): Promise<
   result.pages = pages.length;
   pages.forEach((words, i) => result.labels.push(...readPage(words, layout, i)));
   if (result.labels.length === 0) {
-    result.status = "empty";
+    // A page with no text at all in a file of a few hundred bytes is an empty A4 page (old Beeline made one when a run had
+    // no labels); an empty read of anything else may be a failed one, and is not loaded
+    result.status = pages.every((words) => words.length === 0) && bytes.length <= BLANK_PDF_BYTES ? "blank" : "empty";
     return result;
   }
   result.problems.push(
@@ -438,13 +466,18 @@ export async function readSheet(source: SheetSource, context: Context): Promise<
       checkNumbers: madeAt >= SORTED_FROM && result.kind !== "uploaded",
     }).problems,
   );
-  // A sheet in the six-field layout should show coordinates on its labels, and an older one should not
+  // A location that wraps past its box spills into the coordinates or the date band: the coordinates are then not found
+  // where they belong, or the date line holds more than a date. Judged per label, not by how many of the sheet's are wrong
   const withCoordinates = result.labels.filter((l) => l.coordinates_text !== "").length;
-  if (layout === "six_fields" && withCoordinates < result.labels.length * 0.9) {
-    result.problems.push(`six-field layout, but ${result.labels.length - withCoordinates} of ${result.labels.length} labels have no coordinates box`);
+  if (layout === "six_fields" && withCoordinates < result.labels.length) {
+    result.problems.push(`${result.labels.length - withCoordinates} of ${result.labels.length} labels have no coordinates box (a location that wrapped past its box?)`);
   }
   if (layout === "location_with_coordinates" && withCoordinates > 0) {
     result.problems.push(`old layout, but ${withCoordinates} labels have a coordinates box`);
+  }
+  if (result.kind !== "uploaded") {
+    const badDate = result.labels.filter((l) => !DATE_LINE.test(l.date_text)).length;
+    if (badDate > 0) result.problems.push(`${badDate} labels have a date line that is not a date (a location that wrapped into it?)`);
   }
   const noDate = result.labels.filter((l) => l.date_text === "" || l.number_text === "").length;
   if (noDate > 0) result.problems.push(`${noDate} labels lack a date line or a number`);
@@ -474,9 +507,10 @@ export const LABEL_COLUMNS = [
   "collector_text",
   "method_text",
   "number_text",
+  "extraction_id",
 ] as const;
 
-export function labelRow(sheet: SheetResult, l: PlacedLabel): string {
+export function labelRow(sheet: SheetResult, l: PlacedLabel, extractionId: string): string {
   return [
     sheet.fileName,
     sheet.container ?? "",
@@ -493,6 +527,7 @@ export function labelRow(sheet: SheetResult, l: PlacedLabel): string {
     l.collector_text,
     l.method_text,
     l.number_text,
+    extractionId,
   ]
     .map(csvField)
     .join(",");
@@ -512,9 +547,10 @@ export const SHEET_COLUMNS = [
   "problems",
   "also_seen_as",
   "found_in",
+  "extraction_id",
 ] as const;
 
-export function sheetRow(s: SheetResult): string {
+export function sheetRow(s: SheetResult, extractionId: string): string {
   return [
     s.fileName,
     s.container ?? "",
@@ -529,6 +565,7 @@ export function sheetRow(s: SheetResult): string {
     s.problems.slice(0, 5).join("; ") + (s.problems.length > 5 ? `; … ${s.problems.length} in all` : ""),
     s.alsoSeenAs.join("; "),
     s.foundIn.join("; "),
+    extractionId,
   ]
     .map(csvField)
     .join(",");
@@ -582,6 +619,15 @@ export function reclassifyExtraction(
 ): { sheets: string; labels: string; changed: { from: string; to: string; kind: string }[] } {
   const sheetRows = parseCsvRows(sheetsCsv).filter((r) => r.length > 1);
   const head = sheetRows[0]!;
+  const labelRowsIn = parseCsvRows(labelsCsv).filter((r) => r.length > 1);
+  // An extraction made before the id was written gets one now, the same in both files
+  if (!head.includes("extraction_id")) {
+    const id = `reclassified-${new Date().toISOString().slice(0, 19)}Z-${randomBytes(4).toString("hex")}`;
+    head.push("extraction_id");
+    for (const r of sheetRows.slice(1)) r.push(id);
+    labelRowsIn[0]!.push("extraction_id");
+    for (const r of labelRowsIn.slice(1)) r.push(id);
+  }
   const col = (name: string) => head.indexOf(name);
   const [cFile, cSha, cMade, cKind, cLayout, cAlso] = ["source_file", "source_sha256", "made_at", "kind", "layout", "also_seen_as"].map(col) as [number, number, number, number, number, number];
   const bySha = new Map<string, { fileName: string; madeAt: string; kind: string; layout: string }>();
@@ -599,7 +645,7 @@ export function reclassifyExtraction(
     }
     bySha.set(r[cSha]!, { fileName: r[cFile]!, madeAt: r[cMade]!, kind: r[cKind]!, layout: r[cLayout]! });
   }
-  const labelRows = parseCsvRows(labelsCsv).filter((r) => r.length > 1);
+  const labelRows = labelRowsIn;
   const lh = labelRows[0]!;
   const [lFile, lSha, lMade, lKind] = ["source_file", "source_sha256", "made_at", "kind"].map((n) => lh.indexOf(n)) as [number, number, number, number];
   for (const r of labelRows.slice(1)) {
@@ -673,6 +719,7 @@ async function main(): Promise<void> {
 
   const sources = await openSources(inputs);
   const seen = new Map<string, SheetResult>();
+  const sourcesByName = new Map<string, Map<string, SheetSource>>();
   const sheets: SheetResult[] = [];
   // pdftotext takes the time (seconds a sheet), so read a few at once; the results are used in the order given
   const workers = Number(flags.get("workers") ?? 3);
@@ -692,10 +739,13 @@ async function main(): Promise<void> {
     item.result = null;
     const source = item.source;
     start();
+    const named = sourcesByName.get(sheet.sha256) ?? new Map<string, SheetSource>();
+    if (!named.has(source.fileName)) named.set(source.fileName, source);
+    sourcesByName.set(sheet.sha256, named);
     const earlier = seen.get(sheet.sha256);
     if (earlier) {
       // The same file found again (in the drive and on the server, or copied): it loads once
-      earlier.alsoSeenAs.push(source.container ?? source.fileName);
+      earlier.alsoSeenAs.push(source.fileName);
       if (!earlier.names.includes(source.fileName)) earlier.names.push(source.fileName);
       Object.assign(earlier, classifySheet(earlier.names, tasks));
       if (!earlier.foundIn.includes(source.input)) earlier.foundIn.push(source.input);
@@ -705,19 +755,42 @@ async function main(): Promise<void> {
     seen.set(sheet.sha256, sheet);
     sheets.push(sheet);
   }
+  // A better name found for the same bytes can change the layout or the time the sheet is read by: read it again under that name
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i]!;
+    if (sheet.madeAt === sheet.readAs.madeAt && sheet.layout === sheet.readAs.layout) continue;
+    const better = sourcesByName.get(sheet.sha256)?.get(sheet.fileName);
+    if (!better) throw new Error(`${sheet.fileName}: no source to read again`);
+    const again = await readSheet(better, { tasks, driveIds });
+    again.names = sheet.names;
+    again.alsoSeenAs = sheet.alsoSeenAs;
+    again.foundIn = sheet.foundIn;
+    if (!again.driveFileId) again.driveFileId = sheet.driveFileId;
+    Object.assign(again, classifySheet(again.names, tasks));
+    sheets[i] = again;
+  }
   sheets.sort((a, b) => a.madeAt.localeCompare(b.madeAt) || a.fileName.localeCompare(b.fileName));
+  // One id for both files, so that a labels file is never loaded with a sheets file from another extraction
+  const extractionId = `${new Date().toISOString().slice(0, 19)}Z-${randomBytes(4).toString("hex")}`;
   const rows = function* () {
     yield LABEL_COLUMNS.join(",");
-    for (const s of sheets) for (const l of s.labels) yield labelRow(s, l);
+    for (const s of sheets) for (const l of s.labels) yield labelRow(s, l, extractionId);
   };
   await writeLines(out, rows());
   const sheetsPath = flags.get("sheets") ?? out.replace(/\.csv$/, "") + ".sheets.csv";
-  await writeLines(sheetsPath, [SHEET_COLUMNS.join(","), ...sheets.map(sheetRow)]);
+  await writeLines(sheetsPath, [SHEET_COLUMNS.join(","), ...sheets.map((s) => sheetRow(s, extractionId))]);
 
   const count = (f: (s: SheetResult) => boolean) => sheets.filter(f).length;
+  const noTask = sheets.filter((s) => s.names.some((n) => taskMissing(parseSheetName(n), tasks)));
+  if (noTask.length > 0) {
+    console.error(
+      `${noTask.length} sheets were made after the tasks collection began (${TASKS_FROM}) and have no task in the tasks file (${flags.has("tasks") ? "not in it" : "no --tasks given"}); they are kind unknown:\n` +
+        noTask.map((s) => `  ${s.fileName}`).join("\n"),
+    );
+  }
   console.error(
     `${sources.length} PDFs read, ${sheets.length} distinct sheets, ${sheets.reduce((n, s) => n + s.labels.length, 0)} labels → ${out}\n` +
-      `  empty ${count((s) => s.status === "empty")}, failed ${count((s) => s.status === "failed")}, ` +
+      `  blank ${count((s) => s.status === "blank")}, empty ${count((s) => s.status === "empty")}, failed ${count((s) => s.status === "failed")}, ` +
       `with order or shape problems ${count((s) => s.problems.length > 0 && s.status === "ok")} (see ${sheetsPath})`,
   );
 }
