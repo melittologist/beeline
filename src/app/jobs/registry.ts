@@ -45,6 +45,8 @@ import { describeRefresh, refreshEcdysisTaxonomy } from "../../load-ecdysis-taxo
 import { basename, join } from "node:path";
 import { GBIF_ACCEPT_LOSS_JOB, describeGbif, gbifTrouble, readGbif, type ReadGbifOptions } from "../../load-gbif.js";
 import { describeDiscoverLife, refreshDiscoverLife } from "../../load-discoverlife.js";
+import { describeBatches, loadPendingBatches } from "../../old-label-batches.js";
+import { describeLink, linkOldLabels } from "../../link-old-labels.js";
 import { fetchEcdysisTaxonomyInChild } from "../../fetch-ecdysis-taxonomy-child.js";
 import { JobInterrupted, type Job, type JobContext } from "./framework.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
@@ -976,6 +978,34 @@ export function buildJobs(
         return tolerantStep(ctx, "read GBIF, accepting a loss", (onFailure) =>
           refreshGbif(ctx.conn, { signal: ctx.signal, onFailure, acceptLoss: true }),
         );
+      },
+    },
+    {
+      // Old Beeline's saved label sheets (beeline-pmze.3): the batches a workstation extracted
+      // (`pnpm old-labels:extract`) and stored in the received-files folder as old-label-sheets-<date>.csv and
+      // old-label-sheets-<date>.sheets.csv, loaded into old_label_sheet and old_printed_label. Never by the clock:
+      // started by hand, POST /api/v1/jobs/old-label-sheets, after a batch is stored. A pair already loaded is skipped.
+      // It does not link: old-label-links does, so that the link can also be run alone after a promotion.
+      name: "old-label-sheets",
+      schedule: { kind: "onDemand" },
+      window: "night",
+      async run(ctx) {
+        const result = await loadPendingBatches(ctx.conn, {
+          dir: join(config.ecdysisDir ?? deploymentPath("data/ecdysis"), "old-label-sheets"),
+          step: ctx.step,
+        });
+        return describeBatches(result);
+      },
+    },
+    {
+      // Which old record each loaded old label was printed for (src/link-old-labels.ts). Started by hand,
+      // POST /api/v1/jobs/old-label-links, after old-label-sheets, and again after a promotion or carry-over from old
+      // Beeline. Writes only what is new or changed, and never over a person's row.
+      name: "old-label-links",
+      schedule: { kind: "onDemand" },
+      window: "night",
+      async run(ctx) {
+        return describeLink(await ctx.step("link the labels", () => linkOldLabels(ctx.conn)));
       },
     },
     {

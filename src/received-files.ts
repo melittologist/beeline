@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseServiceAccountKey, serviceAccountToken, uploadFile } from "./drive-service-account.js";
+import { listFolder, parseServiceAccountKey, serviceAccountToken, uploadFile, type DriveFile } from "./drive-service-account.js";
 
 /**
  * Files people send Beeline — a taxonomist's determinations, a staff
@@ -114,6 +114,12 @@ export async function storeReceived(opts: StoreOptions): Promise<{ id: string; n
     metadata: { modifiedTime: sent.toISOString(), description, appProperties: { from: opts.from.trim(), sent: sent.toISOString() } },
   });
   return { id: stored.id, name: stored.name };
+}
+
+/** The files in the received-files folder that the service account stored, newest first. */
+export async function listReceived(): Promise<DriveFile[]> {
+  if (RECEIVED_FOLDER === null) throw new Error("the received-files folder does not exist yet (RECEIVED_FOLDER in src/received-files.ts)");
+  return listFolder(await token(), RECEIVED_FOLDER);
 }
 
 export async function fetchReceived(id: string, dir = join(RECEIVED_DIR, id)): Promise<ReceivedFile & { dir: string }> {

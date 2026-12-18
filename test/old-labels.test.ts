@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -6,6 +6,8 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { dateLine, collectorLine } from "../src/old-label-text.js";
 import { loadOldLabels } from "../src/load-old-labels.js";
 import { linkOldLabels } from "../src/link-old-labels.js";
+import { loadPendingBatches, pairBatches } from "../src/old-label-batches.js";
+import type { DriveFile } from "../src/drive-service-account.js";
 import { migrate, MIGRATIONS_DIR, schemaDrift } from "../src/migrate.js";
 import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
 import { promotedStore } from "./promoted-store.js";
@@ -379,5 +381,57 @@ describe("migrations 0156 and 0157", () => {
     expect(await migrate(conn, { dir })).toEqual(["9998-under-test.sql", "9999-under-test.sql"]);
     expect(await rows(conn, `SELECT count(*) FROM duckdb_tables() WHERE table_name = 'old_label_sheet'`)).toEqual([[1n]]);
     expect(await rows(conn, `SELECT count(*) FROM duckdb_views() WHERE view_name = 'old_label_specimen'`)).toEqual([[0n]]);
+  });
+});
+
+describe("the batches in the received-files folder", () => {
+  const file = (id: string, name: string, createdTime = "2026-12-17T10:00:00Z"): DriveFile => ({ id, name, size: 1, md5Checksum: null, createdTime });
+
+  test("pairs the two files of a date, leaves a lone file out, and takes the newest of a name stored twice", () => {
+    const { batches, unpaired } = pairBatches([
+      file("l2", "old-label-sheets-2026-12-18.csv"),
+      file("s2", "old-label-sheets-2026-12-18.sheets.csv"),
+      file("s1", "old-label-sheets-2026-12-17.sheets.csv", "2026-12-17T09:00:00Z"),
+      file("s1b", "old-label-sheets-2026-12-17.sheets.csv", "2026-12-17T11:00:00Z"),
+      file("l1", "old-label-sheets-2026-12-17.csv"),
+      file("l3", "old-label-sheets-2026-12-19.csv"),
+      file("x", "old-label-sheets-2026-12-17.csv.bak"),
+      file("y", "determinations.xlsx"),
+    ]);
+    expect(batches.map((b) => [b.date, b.labels.id, b.sheets.id])).toEqual([
+      ["2026-12-17", "l1", "s1b"],
+      ["2026-12-18", "l2", "s2"],
+    ]);
+    expect(unpaired).toEqual(["2026-12-19"]);
+  });
+
+  test("loads a pair not yet loaded, with the Drive id as its source, and skips it the next time", async () => {
+    const { conn } = await createMemoryDb();
+    const files = await writeExtraction([
+      { hash: "a", madeAt: "2026-03-30T12:42:44", kind: "labels", labels: [{ cell: 0, date: "5.IV2026-1.1", collector: "A.Quillfeather", number: "26000001" }] },
+    ]);
+    const dir = await mkdtemp(join(tmpdir(), "old-label-batches-"));
+    const fetched: string[] = [];
+    // The stubbed Drive: each id's directory gets the file under its own name, as fetchReceived writes it
+    const fetch = async (id: string, to: string) => {
+      fetched.push(id);
+      const name = id === "L" ? "old-label-sheets-2026-12-17.csv" : "old-label-sheets-2026-12-17.sheets.csv";
+      await mkdir(to, { recursive: true });
+      await copyFile(id === "L" ? files.labelsFile : files.sheetsFile, join(to, name));
+      await writeFile(join(to, "file.json"), JSON.stringify({ id, name, mimeType: "text/csv", modifiedTime: "2026-12-17T00:00:00Z", from: null, description: null }));
+    };
+    const list = async () => [file("L", "old-label-sheets-2026-12-17.csv"), file("S", "old-label-sheets-2026-12-17.sheets.csv"), file("Z", "other.csv")];
+
+    const first = await loadPendingBatches(conn, { dir, list, fetch });
+    expect(first.loaded.map((l) => l.date)).toEqual(["2026-12-17"]);
+    expect(first.alreadyLoaded).toEqual([]);
+    expect(fetched).toEqual(["L", "S"]);
+    expect(await rows(conn, `SELECT source_file_id, reference FROM old_label_sheet`)).toEqual([["L", "loaded by the old-label-sheets job from the files of 2026-12-17"]]);
+    expect(await rows(conn, `SELECT count(*) FROM old_printed_label`)).toEqual([[1n]]);
+
+    const second = await loadPendingBatches(conn, { dir, list, fetch });
+    expect(second.loaded).toEqual([]);
+    expect(second.alreadyLoaded).toEqual(["2026-12-17"]);
+    expect(fetched).toEqual(["L", "S"]);
   });
 });

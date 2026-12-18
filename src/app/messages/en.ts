@@ -3910,6 +3910,10 @@ export const en = {
         "Reads who has registered for Master Melittology from Ideal Logic, OSU Extension's registration system. It keeps each registrant's name, the atlases they named and the iNaturalist handle they typed, and never their email or home address. A person is linked to their registration when the handle they typed is their iNaturalist login and the name is theirs; the rest are left for staff.",
       discoverlife:
         "Loads Discover Life's bee checklist (Ascher and Pickering, draft of February 2024) and reports where it would file each species among the subgenera. Moves nothing in the tree. Started by hand, never by the clock.",
+      "old-label-sheets":
+        "Loads the labels old Beeline printed, as read off its saved label sheets: each batch of two files stored in the received-files folder as old-label-sheets-<date>.csv and old-label-sheets-<date>.sheets.csv that has not been loaded yet. It stores what the sheets say and does not link a label to a record; old-label-links does. Started by hand, never by the clock.",
+      "old-label-links":
+        "Says which old record each loaded old label was printed for, by the date line and the collector, and by the number where several records match. Writes only what is new or changed, and never over a person's answer. Run it after old-label-sheets, and again after the records are loaded again. Started by hand, never by the clock.",
       "ecdysis-taxonomy":
         "Fetches Ecdysis's whole list of insect names again, so a name added there can be picked on Identify specimens and used by the Ecdysis import. Lists the names in Beeline whose standing in Ecdysis changed, curation decisions Ecdysis has moved from under, and volunteers' entries whose name Ecdysis no longer offers. A fetch much smaller than the last is not loaded.",
       "store-backup":

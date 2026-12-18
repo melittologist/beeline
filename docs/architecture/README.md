@@ -11,7 +11,7 @@ How each part of Beeline works, one file per area. Read the file for the area yo
 - [Your bees](your-bees.md) — `schema/111_view_expert_identification.sql`, `src/app/your-bees.ts`, `src/app/views/your-bees.tsx`
 - [One record](one-record.md) — `src/app/record.ts`, `src/app/views/record.tsx`
 - [Printing](printing.md) — `schema/035`, `schema/117_views_additional_specimens.sql`, `schema/155`, `schema/156`, `src/print-run.ts`, `src/additional-specimens.ts`, `src/registry-mark.ts`
-- [Old Beeline's printed labels](old-beeline-labels.md) — `schema/184`, `src/old-label-sheets.ts`, `src/old-label-text.ts`, `src/load-old-labels.ts`, `src/link-old-labels.ts`
+- [Old Beeline's printed labels](old-beeline-labels.md) — `schema/184`, `src/old-label-sheets.ts`, `src/old-label-text.ts`, `src/load-old-labels.ts`, `src/link-old-labels.ts`, `src/old-label-batches.ts`
 - [Determinations from Ecdysis](determinations-from-ecdysis.md) — `src/load-ecdysis.ts`, `src/adopt-ecdysis.ts`
 - [Where specimens are published](where-specimens-are-published.md) — `schema/179`, `src/fetch-gbif.ts`, `src/load-gbif.ts`, `src/read-gbif.ts`, `src/app/ecdysis-link.ts`
 - [The upload to Ecdysis](the-upload-to-ecdysis.md) — `src/app/ecdysis-upload.ts`, `src/app/dwc-archive.ts`, `src/app/views/program-data.tsx`, `src/app/views/exports.tsx`
