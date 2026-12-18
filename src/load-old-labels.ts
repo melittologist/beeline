@@ -63,6 +63,25 @@ const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 const SHEET_SOURCE = (file: string) => `read_csv(${quote(file)}, header = true, all_varchar = true)`;
 
+/**
+ * The extraction ids a file carries (none, for a labels file with a header and no rows) and, for a sheets file, how many
+ * labels its sheets claim in all. Used to pair the two files of a batch before loading. A file that cannot be read this way has no ids.
+ */
+export async function extractionIdsOf(conn: DuckDBConnection, file: string): Promise<{ ids: string[]; claimed: number | null }> {
+  try {
+    const ids = (await conn.runAndReadAll(`SELECT DISTINCT extraction_id FROM ${SHEET_SOURCE(file)}`)).getRows().map((r) => String(r[0] ?? ""));
+    let claimed: number | null = null;
+    try {
+      claimed = Number((await conn.runAndReadAll(`SELECT coalesce(sum(CAST(labels AS INTEGER)), 0) FROM ${SHEET_SOURCE(file)}`)).getRows()[0]?.[0] ?? 0);
+    } catch {
+      // a labels file has no such column
+    }
+    return { ids, claimed };
+  } catch {
+    return { ids: [], claimed: null };
+  }
+}
+
 export async function loadOldLabels(conn: DuckDBConnection, opts: LoadOptions): Promise<LoadResult> {
   const rows = async (sql: string) => (await conn.runAndReadAll(sql)).getRows();
   const count = async (sql: string) => Number((await rows(sql))[0]?.[0] ?? 0);
@@ -76,7 +95,11 @@ export async function loadOldLabels(conn: DuckDBConnection, opts: LoadOptions): 
     const ids = async (file: string) => (await rows(`SELECT DISTINCT extraction_id FROM ${SHEET_SOURCE(file)}`)).map((r) => String(r[0] ?? ""));
     const sheetIds = await ids(opts.sheetsFile);
     const labelIds = await ids(opts.labelsFile);
-    if (sheetIds.length !== 1 || sheetIds[0] === "" || labelIds.length !== 1 || labelIds[0] !== sheetIds[0]) {
+    // A batch of only blank sheets has a labels file with a header and no rows, so no row can carry the id; the sheets
+    // file's claims then stand in, and none claims a label, so nothing can be stored without labels it should have
+    const claimedInFile = Number((await rows(`SELECT coalesce(sum(CAST(labels AS INTEGER)), 0) FROM ${SHEET_SOURCE(opts.sheetsFile)}`))[0]?.[0] ?? 0);
+    const noLabelRows = labelIds.length === 0 && claimedInFile === 0;
+    if (sheetIds.length !== 1 || sheetIds[0] === "" || !(noLabelRows || (labelIds.length === 1 && labelIds[0] === sheetIds[0]))) {
       throw new Error(
         `the two files are not one extraction: the sheets file has the extraction id ${JSON.stringify(sheetIds)} and the labels file ${JSON.stringify(labelIds)}; nothing was loaded`,
       );
@@ -85,7 +108,7 @@ export async function loadOldLabels(conn: DuckDBConnection, opts: LoadOptions): 
 
     await conn.run(`CREATE OR REPLACE TEMP TABLE old_label_sheet_in AS
       SELECT source_sha256 AS sha256, source_file AS file_name, nullif(drive_file_id, '') AS drive_file_id,
-             CAST(made_at AS TIMESTAMP) AS made_at, kind, layout, status, CAST(labels AS INTEGER) AS claimed,
+             TRY_CAST(nullif(made_at, '') AS TIMESTAMP) AS made_at, kind, layout, status, CAST(labels AS INTEGER) AS claimed,
              coalesce(problems, '') AS problems
       FROM ${SHEET_SOURCE(opts.sheetsFile)}`);
     await conn.run(`CREATE OR REPLACE TEMP TABLE old_label_count_in AS SELECT source_sha256 AS sha256, count(*) AS n FROM ${SHEET_SOURCE(opts.labelsFile)} GROUP BY 1`);
@@ -97,6 +120,7 @@ export async function loadOldLabels(conn: DuckDBConnection, opts: LoadOptions): 
     // not provably blank, and a sheet whose labels carry order or shape problems
     const heldAlready = `i.sha256 IN (SELECT sha256 FROM old_label_sheet)`;
     const why = `CASE WHEN i.status = 'failed' THEN 'failed in extraction: ' || i.problems
+                      WHEN i.made_at IS NULL THEN 'no time in its name, so it cannot be dated'
                       WHEN i.status = 'empty' THEN 'no labels were read from a file that is not provably blank'
                       WHEN i.status = 'ok' AND i.problems <> '' AND i.kind IN (${kinds}) THEN 'problems reading it: ' || i.problems END`;
     const refused = (await rows(`SELECT i.file_name, ${why} FROM old_label_sheet_in i WHERE NOT ${heldAlready} AND ${why} IS NOT NULL ORDER BY i.file_name`)).map((r) => ({

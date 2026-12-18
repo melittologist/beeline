@@ -118,6 +118,24 @@ const add = (index: Index, key: string, id: string) => {
 /** A coordinate as old Beeline printed it. */
 const printed = (value: string) => parseFloat(value).toFixed(3);
 
+/** The complete numbers with a decimal point in a text, so that 9.123 is not found inside 49.123. */
+const decimals = (text: string) => text.match(/(?<![\d.])-?\d+\.\d+(?![\d.])/g) ?? [];
+
+/**
+ * Whether a label's text carries the record's latitude and longitude. On the six-field layout the coordinates box
+ * starts with them; on the old layout they sit in the location text, followed by an elevation such as 72m, so a pair
+ * of whole numbers next to each other is looked for.
+ */
+export function carriesCoordinates(layout: string, coordinatesText: string, locationText: string, latitude: string, longitude: string): boolean {
+  const [lat, lon] = [printed(latitude), printed(longitude)];
+  if (layout === "six_fields") {
+    const [a, b] = decimals(coordinatesText);
+    return a === lat && b === lon;
+  }
+  const found = decimals(locationText);
+  return found.some((n, i) => n === lat && found[i + 1] === lon);
+}
+
 export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult> {
   const all = async (sql: string) => (await conn.runAndReadAll(sql)).getRowObjects() as Record<string, unknown>[];
   const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -298,8 +316,7 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
       // The number vouches for a link made under it; a link under another number is checked against the coordinates instead
       let supported = true;
       if (record.fieldNumber !== number) {
-        const pair = `${printed(record.latitude)} ${printed(record.longitude)}`;
-        supported = text(row.layout) === "six_fields" ? text(row.coordinates_text).startsWith(pair) : text(row.location_text).includes(pair);
+        supported = carriesCoordinates(text(row.layout), text(row.coordinates_text), text(row.location_text), record.latitude, record.longitude);
       }
       if (!supported) {
         season.coordinatesDisagree++;
@@ -332,6 +349,17 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
     // One transaction, so one linked_at, and a run that fails writes nothing
     await conn.run("BEGIN TRANSACTION");
     try {
+      // A person may have written a row since the labels were read: that row wins, so look again inside the transaction
+      const heldNow = new Set(
+        (await all(`SELECT sheet_sha256, page, "cell" FROM old_label_link_current WHERE matched_by = 'person'`)).map((r) => labelKey(text(r.sheet_sha256), Number(r.page), Number(r.cell))),
+      );
+      for (let i = pending.length - 1; i >= 0; i--) {
+        const p = pending[i]!;
+        if (!heldNow.has(labelKey(p.sha, p.page, p.cell))) continue;
+        if (p.legacyId === null) result.withdrawn--;
+        pending.splice(i, 1);
+        result.heldByPerson++;
+      }
       await conn.run(
         `CREATE OR REPLACE TEMP TABLE old_label_link_in (sheet_sha256 TEXT, page INTEGER, "cell" INTEGER, legacy_id TEXT, matched_value TEXT, matched_by TEXT)`,
       );

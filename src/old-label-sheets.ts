@@ -23,7 +23,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { once } from "node:events";
@@ -304,7 +304,9 @@ const numeric = (s: string) => (/^\d+$/.test(s) ? Number(s) : NaN);
  * So along the sheet (one run of consecutive cells, across page ends): the
  * collector line is the same, the numbers do not fall, and a gap of exactly one
  * cell is where the collector changes. A sheet that breaks this was probably
- * misread. `checkBlanks` and `checkNumbers` are false for sheets made before
+ * misread. (The blank is inserted where the printed collector line changes, not where the recorded collector does:
+ * OBP-Server LabelsSubtaskHandler.js `#partitionLabels` compares `label.name`, which is the line as printed, so two
+ * collectors who print alike have no blank between them, and one there is a misread.) `checkBlanks` and `checkNumbers` are false for sheets made before
  * those dates (and `checkNumbers` for sheets made from an uploaded file, whose
  * numbers are the uploader's own).
  */
@@ -428,6 +430,57 @@ export interface Context {
   driveIds: Map<string, string>;
 }
 
+/**
+ * What is wrong with the labels read from one sheet, given what the sheet is: their order, and the shape of each label.
+ * Judged per label, not by how many of the sheet's are wrong. Works on the labels alone, so a reclassified extraction
+ * can be checked again for its new kind without reading the PDF.
+ */
+export function labelProblems(labels: PlacedLabel[], kind: SheetKind, layout: Layout, madeAt: string): string[] {
+  if (labels.length === 0) return [];
+  const problems = checkOrder(labels, { checkBlanks: madeAt >= PARTITIONED_FROM, checkNumbers: madeAt >= SORTED_FROM && kind !== "uploaded" }).problems;
+  // A location that wraps past its box spills into the coordinates or the date band: the coordinates are then not found
+  // where they belong, or the date line holds more than a date
+  const withCoordinates = labels.filter((l) => l.coordinates_text !== "").length;
+  if (layout === "six_fields" && withCoordinates < labels.length) {
+    problems.push(`${labels.length - withCoordinates} of ${labels.length} labels have no coordinates box (a location that wrapped past its box?)`);
+  }
+  if (layout === "location_with_coordinates" && withCoordinates > 0) {
+    problems.push(`old layout, but ${withCoordinates} labels have a coordinates box`);
+  }
+  if (kind !== "uploaded") {
+    const badDate = labels.filter((l) => !DATE_LINE.test(l.date_text)).length;
+    if (badDate > 0) problems.push(`${badDate} labels have a date line that is not a date (a location that wrapped into it?)`);
+  }
+  const noDate = labels.filter((l) => l.date_text === "" || l.number_text === "").length;
+  if (noDate > 0) problems.push(`${noDate} labels lack a date line or a number`);
+  return problems;
+}
+
+/** The problems as the sheets file holds them: the first few, and how many there were. */
+export const formatProblems = (problems: string[]) => problems.slice(0, 5).join("; ") + (problems.length > 5 ? `; … ${problems.length} in all` : "");
+
+/** A sheet whose PDF could not even be opened (a damaged zip, a file that vanished). It has no bytes to hash, so its key is made from where it was. */
+export function unreadableSheet(source: SheetSource, tasks: Map<string, TaskOptions>, error: unknown): SheetResult {
+  const c = classifySheet([source.fileName], tasks);
+  return {
+    fileName: source.fileName,
+    container: source.container,
+    sha256: createHash("sha256").update(`unreadable:${source.input}:${source.container ?? ""}:${source.fileName}`).digest("hex"),
+    driveFileId: "",
+    madeAt: c.madeAt,
+    kind: c.kind,
+    layout: c.layout,
+    pages: 0,
+    labels: [],
+    status: "failed",
+    problems: [`could not be read: ${(error as Error).message.split("\n")[0]}`],
+    alsoSeenAs: [],
+    names: [source.fileName],
+    readAs: { fileName: source.fileName, madeAt: c.madeAt, layout: c.layout },
+    foundIn: [source.input],
+  };
+}
+
 export async function readSheet(source: SheetSource, context: Context): Promise<SheetResult> {
   const bytes = await source.load();
   const name = parseSheetName(source.fileName);
@@ -472,27 +525,7 @@ export async function readSheet(source: SheetSource, context: Context): Promise<
     result.status = pages.every((words) => words.length === 0) && bytes.length <= BLANK_PDF_BYTES ? "blank" : "empty";
     return result;
   }
-  result.problems.push(
-    ...checkOrder(result.labels, {
-      checkBlanks: madeAt >= PARTITIONED_FROM,
-      checkNumbers: madeAt >= SORTED_FROM && result.kind !== "uploaded",
-    }).problems,
-  );
-  // A location that wraps past its box spills into the coordinates or the date band: the coordinates are then not found
-  // where they belong, or the date line holds more than a date. Judged per label, not by how many of the sheet's are wrong
-  const withCoordinates = result.labels.filter((l) => l.coordinates_text !== "").length;
-  if (layout === "six_fields" && withCoordinates < result.labels.length) {
-    result.problems.push(`${result.labels.length - withCoordinates} of ${result.labels.length} labels have no coordinates box (a location that wrapped past its box?)`);
-  }
-  if (layout === "location_with_coordinates" && withCoordinates > 0) {
-    result.problems.push(`old layout, but ${withCoordinates} labels have a coordinates box`);
-  }
-  if (result.kind !== "uploaded") {
-    const badDate = result.labels.filter((l) => !DATE_LINE.test(l.date_text)).length;
-    if (badDate > 0) result.problems.push(`${badDate} labels have a date line that is not a date (a location that wrapped into it?)`);
-  }
-  const noDate = result.labels.filter((l) => l.date_text === "" || l.number_text === "").length;
-  if (noDate > 0) result.problems.push(`${noDate} labels lack a date line or a number`);
+  result.problems.push(...labelProblems(result.labels, result.kind, layout, madeAt));
   return result;
 }
 
@@ -574,7 +607,7 @@ export function sheetRow(s: SheetResult, extractionId: string): string {
     s.status,
     String(s.pages),
     String(s.labels.length),
-    s.problems.slice(0, 5).join("; ") + (s.problems.length > 5 ? `; … ${s.problems.length} in all` : ""),
+    formatProblems(s.problems),
     s.alsoSeenAs.join("; "),
     s.foundIn.join("; "),
     extractionId,
@@ -632,7 +665,15 @@ export function reclassifyExtraction(
   const sheetRows = parseCsvRows(sheetsCsv).filter((r) => r.length > 1);
   const head = sheetRows[0]!;
   const labelRowsIn = parseCsvRows(labelsCsv).filter((r) => r.length > 1);
-  // An extraction made before the id was written gets one now, the same in both files
+  // An extraction made before the id was written gets one now, the same in both files. An id in only one of them means an
+  // earlier run stopped half-way through, and adding another would hide it
+  const labelHead = labelRowsIn[0]!;
+  if (head.includes("extraction_id") !== labelHead.includes("extraction_id")) {
+    throw new Error(
+      `extraction_id is in the header of only one of the two files (${head.includes("extraction_id") ? "the sheets file" : "the labels file"}): an earlier run stopped half-way. ` +
+        `Restore both files from their copies or from Drive and run this again, or extract again from the PDFs`,
+    );
+  }
   if (!head.includes("extraction_id")) {
     const id = `reclassified-${new Date().toISOString().slice(0, 19)}Z-${randomBytes(4).toString("hex")}`;
     head.push("extraction_id");
@@ -659,15 +700,37 @@ export function reclassifyExtraction(
   }
   const labelRows = labelRowsIn;
   const lh = labelRows[0]!;
-  const [lFile, lSha, lMade, lKind] = ["source_file", "source_sha256", "made_at", "kind"].map((n) => lh.indexOf(n)) as [number, number, number, number];
+  const [lFile, lSha, lMade, lKind, lPage, lCell] = ["source_file", "source_sha256", "made_at", "kind", "page", "cell"].map((n) => lh.indexOf(n)) as [number, number, number, number, number, number];
+  const labelsOf = new Map<string, PlacedLabel[]>();
+  const lcol = (n: string) => lh.indexOf(n);
   for (const r of labelRows.slice(1)) {
     const sheet = bySha.get(r[lSha]!);
     if (sheet) {
       r[lFile] = sheet.fileName;
       r[lMade] = sheet.madeAt;
       r[lKind] = sheet.kind;
+      const list = labelsOf.get(r[lSha]!) ?? [];
+      list.push({
+        page: Number(r[lPage]) - 1,
+        cell: Number(r[lCell]),
+        location_text: r[lcol("location_text")] ?? "",
+        coordinates_text: r[lcol("coordinates_text")] ?? "",
+        date_text: r[lcol("date_text")] ?? "",
+        collector_text: r[lcol("collector_text")] ?? "",
+        method_text: r[lcol("method_text")] ?? "",
+        number_text: r[lcol("number_text")] ?? "",
+      });
+      labelsOf.set(r[lSha]!, list);
     }
   }
+  // What a sheet's labels are checked against depends on its kind and time, so a changed kind needs the check again
+  const [cStatus, cProblems] = [col("status"), col("problems")] as [number, number];
+  for (const r of sheetRows.slice(1)) {
+    if (r[cStatus] !== "ok") continue;
+    r[cProblems] = formatProblems(labelProblems(labelsOf.get(r[cSha]!) ?? [], r[cKind] as SheetKind, r[cLayout] as Layout, r[cMade]!));
+  }
+  const ids = new Set([...sheetRows.slice(1).map((r) => r[head.indexOf("extraction_id")]), ...labelRows.slice(1).map((r) => r[lh.indexOf("extraction_id")])]);
+  if (ids.size > 1) throw new Error(`the two files hold different extraction ids (${[...ids].join(", ")}); they are not one extraction`);
   const write = (rows: string[][]) => rows.map((r) => r.map(csvField).join(",")).join("\n") + "\n";
   return { sheets: write(sheetRows), labels: write(labelRows), changed };
 }
@@ -706,8 +769,11 @@ async function main(): Promise<void> {
     }
     const tasks = readTaskOptions(await readFile(process.argv[tasksAt + 1]!, "utf8"));
     const r = reclassifyExtraction(await readFile(sheetsPath, "utf8"), await readFile(labelsPath, "utf8"), tasks);
-    await writeFile(sheetsPath, r.sheets);
-    await writeFile(labelsPath, r.labels);
+    // Both files or neither: write each beside its own, then rename, so that a failure leaves the originals as they were
+    await writeFile(`${sheetsPath}.new`, r.sheets);
+    await writeFile(`${labelsPath}.new`, r.labels);
+    await rename(`${sheetsPath}.new`, sheetsPath);
+    await rename(`${labelsPath}.new`, labelsPath);
     for (const c of r.changed) console.error(`${c.from} -> ${c.to} (${c.kind})`);
     console.error(`${r.changed.length} sheets changed`);
     return;
@@ -740,7 +806,8 @@ async function main(): Promise<void> {
   const start = () => {
     while (next < pending.length && next < done + workers) {
       const item = pending[next++]!;
-      item.result = readSheet(item.source, { tasks, driveIds });
+      // A read that throws is that sheet's failure, not the run's: the handler is attached now, not when the loop reaches it
+      item.result = readSheet(item.source, { tasks, driveIds }).catch((e) => unreadableSheet(item.source, tasks, e));
     }
   };
   let done = 0;
@@ -773,7 +840,7 @@ async function main(): Promise<void> {
     if (sheet.madeAt === sheet.readAs.madeAt && sheet.layout === sheet.readAs.layout) continue;
     const better = sourcesByName.get(sheet.sha256)?.get(sheet.fileName);
     if (!better) throw new Error(`${sheet.fileName}: no source to read again`);
-    const again = await readSheet(better, { tasks, driveIds });
+    const again = await readSheet(better, { tasks, driveIds }).catch((e) => unreadableSheet(better, tasks, e));
     again.names = sheet.names;
     again.alsoSeenAs = sheet.alsoSeenAs;
     again.foundIn = sheet.foundIn;
@@ -788,9 +855,11 @@ async function main(): Promise<void> {
     yield LABEL_COLUMNS.join(",");
     for (const s of sheets) for (const l of s.labels) yield labelRow(s, l, extractionId);
   };
-  await writeLines(out, rows());
   const sheetsPath = flags.get("sheets") ?? out.replace(/\.csv$/, "") + ".sheets.csv";
-  await writeLines(sheetsPath, [SHEET_COLUMNS.join(","), ...sheets.map((s) => sheetRow(s, extractionId))]);
+  await writeLines(`${out}.new`, rows());
+  await writeLines(`${sheetsPath}.new`, [SHEET_COLUMNS.join(","), ...sheets.map((s) => sheetRow(s, extractionId))]);
+  await rename(`${out}.new`, out);
+  await rename(`${sheetsPath}.new`, sheetsPath);
 
   const count = (f: (s: SheetResult) => boolean) => sheets.filter(f).length;
   const noTask = sheets.filter((s) => s.names.some((n) => taskMissing(parseSheetName(n), tasks)));

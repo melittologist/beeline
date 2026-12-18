@@ -7,6 +7,8 @@ import {
   classifySheet,
   moveSpilledElevation,
   reclassifyExtraction,
+  labelProblems,
+  unreadableSheet,
   layoutFor,
   parseBboxPages,
   parseSheetName,
@@ -228,6 +230,35 @@ describe("deciding a sheet from every name it was seen under", () => {
   });
 });
 
+describe("reclassifying checks the labels again for the new kind", () => {
+  const sheetsHead = "source_file,source_container,source_sha256,drive_file_id,made_at,kind,layout,status,pages,labels,problems,also_seen_as,found_in,extraction_id";
+  const labelsHead = "source_file,source_container,source_sha256,drive_file_id,made_at,kind,layout,page,cell,location_text,coordinates_text,date_text,collector_text,method_text,number_text,extraction_id";
+  const tagged = (kind: string) => `labels_2025-5-5T2.31.0.pdf,,aaa,,2025-05-05T02:31:00,${kind},location_with_coordinates,ok,1,1,,,x,ex`;
+  const label = "labels_2025-5-5T2.31.0.pdf,,aaa,,2025-05-05T02:31:00,uploaded,location_with_coordinates,1,0,Place,,not a date,A.Test,net,25000001,ex";
+
+  it("finds the date line of a sheet that was uploaded and is now ordinary labels", () => {
+    // `uploaded` skips the date check; the task options now say it is not uploaded
+    const r = reclassifyExtraction([sheetsHead, tagged("uploaded")].join("\n"), [labelsHead, label].join("\n"), new Map());
+    expect(r.sheets).toContain("1 labels have a date line that is not a date");
+    expect(r.sheets).toContain(",labels,location_with_coordinates,ok,");
+  });
+
+  it("refuses an extraction with the id in the header of only one file", () => {
+    expect(() => reclassifyExtraction([sheetsHead, tagged("labels")].join("\n"), [labelsHead.replace(",extraction_id", ""), label.replace(",ex", "")].join("\n"), new Map())).toThrow(/only one of the two files/);
+  });
+
+  it("checks labels alone, for a kind that skips the date line", () => {
+    const one: PlacedLabel = { page: 0, cell: 0, location_text: "", coordinates_text: "", date_text: "x", collector_text: "A", method_text: "", number_text: "1" };
+    expect(labelProblems([one], "uploaded", "location_with_coordinates", "2025-05-05T02:31:00")).toEqual([]);
+    expect(labelProblems([one], "labels", "location_with_coordinates", "2025-05-05T02:31:00")).toHaveLength(1);
+  });
+
+  it("makes a failed sheet of a PDF that could not be opened", () => {
+    const failed = unreadableSheet({ fileName: "labels_2025-5-5T2.31.0.pdf", container: "z.zip", input: "in", load: async () => Buffer.alloc(0) }, new Map(), new Error("bad zip\nmore"));
+    expect(failed).toMatchObject({ status: "failed", fileName: "labels_2025-5-5T2.31.0.pdf", problems: ["could not be read: bad zip"] });
+  });
+});
+
 describe("checking the order old Beeline wrote", () => {
   const at = (page: number, cell: number, collector: string, number: string): PlacedLabel => ({
     page,
@@ -252,6 +283,12 @@ describe("checking the order old Beeline wrote", () => {
     expect(problems[0]).toMatch(/number 25000004 after 25000005/);
     expect(problems[1]).toMatch(/collector changes with no blank cell/);
     expect(problems[2]).toMatch(/3 empty cells in a row/);
+  });
+
+  it("accepts a blank between two collectors whose printed lines differ and reports one inside a single printed line (OBP-Server partitions by the printed name)", () => {
+    // Two different people who print alike, as A.Smith, are one run to old Beeline, so a blank between them is a misread
+    const labels = [at(0, 0, "A.Smith", "25000001"), at(0, 2, "A.Smith", "25000002")];
+    expect(checkOrder(labels, { checkBlanks: true, checkNumbers: true }).problems).toEqual([expect.stringMatching(/blank cell inside one collector's labels/)]);
   });
 
   it("does not look for blanks in a sheet made before old Beeline left them", () => {
