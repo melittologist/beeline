@@ -253,19 +253,24 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
   };
   const pending: { sha: string; page: number; cell: number; legacyId: string | null; value: Value | null; by: string }[] = [];
 
-  // Read in slices, so that 335,000 row objects are never alive at once (the job runs beside the app on a small machine)
+  // Read in slices, so that 335,000 row objects are never alive at once (the job runs beside the app on a small machine).
+  // Each slice starts after the last key of the one before, not at an offset, so a load that commits in between cannot shift the slices
   const SLICE = 20_000;
   const labelRows: AsyncGenerator<Record<string, unknown>> = (async function* () {
-    for (let offset = 0; ; offset += SLICE) {
+    let after = "";
+    for (;;) {
       const slice = await conn.runAndReadAll(
         `SELECT l.sheet_sha256, l.page, l."cell", l.location_text, l.coordinates_text, l.date_text, l.collector_text, l.number_text, s.kind, s.layout,
                 strftime(s.made_at, '%Y-%m-%dT%H:%M:%S') AS made_at
          FROM old_printed_label l JOIN old_label_sheet s ON s.sha256 = l.sheet_sha256
-         ORDER BY l.sheet_sha256, l.page, l."cell" LIMIT ${SLICE} OFFSET ${offset}`,
+         ${after}
+         ORDER BY l.sheet_sha256, l.page, l."cell" LIMIT ${SLICE}`,
       );
       const rows = slice.getRowObjects() as Record<string, unknown>[];
       yield* rows;
       if (rows.length < SLICE) return;
+      const last = rows.at(-1)!;
+      after = `WHERE (l.sheet_sha256, l.page, l."cell") > ('${text(last.sheet_sha256)}', ${Number(last.page)}, ${Number(last.cell)})`;
     }
   })();
   for await (const row of labelRows) {

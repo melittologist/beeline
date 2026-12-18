@@ -9,7 +9,7 @@ import { carriesCoordinates, linkOldLabels } from "../src/link-old-labels.js";
 import { groupBatches, loadPendingBatches } from "../src/old-label-batches.js";
 import type { DriveFile } from "../src/drive-service-account.js";
 import { migrate, MIGRATIONS_DIR, schemaDrift } from "../src/migrate.js";
-import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
+import { CURRENT_SEASON, createMemoryDb, insertCleanSample, rows, SETTLED_SEASON } from "./helpers.js";
 import { promotedStore } from "./promoted-store.js";
 
 /**
@@ -120,7 +120,7 @@ describe("loading the sheets", () => {
   test("reports a held sheet whose kind, name or time differ from the batch's", async () => {
     const { conn } = await createMemoryDb();
     const labels = [label(0, "5.IV2026-1.1", "A.Quillfeather", "26000001")];
-    await load(conn, await writeExtraction([{ hash: "a", madeAt: "2026-03-30T12:42:44", kind: "unknown", name: "labels_OBA_MM_WaBA_2026-3-30T12.42.44.pdf", labels }]));
+    await load(conn, await writeExtraction([{ hash: "a", madeAt: "2026-03-30T12:42:44", kind: "unknown", name: "labels_mystery_2026-3-30T12.42.44.pdf", labels }]));
     const second = await loadOldLabels(conn, { ...(await writeExtraction([{ hash: "a", madeAt: "2026-03-30T12:42:44", kind: "labels", labels }])), sourceFileId: "second-csv" });
     expect(second.sheets.alreadyHeld).toBe(1);
     expect(second.heldDiffer).toEqual(["labels_2026-03-30.pdf"]);
@@ -148,13 +148,14 @@ describe("the lines of a label", () => {
 });
 
 /** A store promoted from the fixture, with records of our own staged beside it and a specimen for each. */
-async function setup() {
+async function setup(season: "active" | "settled" = "active") {
   const { conn } = await promotedStore("occurrences");
-  const sample = await insertCleanSample(conn, { sample_number: "'Q-1'" });
+  const day = `DATE '${season === "active" ? CURRENT_SEASON : SETTLED_SEASON}-07-14'`;
+  const sample = await insertCleanSample(conn, { sample_number: "'Q-1'", date_start: day, date_end: day });
   let n = 0;
   const record = async (id: string, fields: Record<string, string>, fieldNumber: string, opts: { specimen?: boolean } = {}) => {
     n++;
-    const f = { day: "5", month: "4", year: "2031", day2: "", month2: "", sampleId: "Q1", specimenId: String(n), firstName: "Ada", firstNameInitial: "A.", lastName: "Quillfeather", decimalLatitude: "44.1", decimalLongitude: "-123.1", ...fields };
+    const f = { day: "5", month: "4", year: String(CURRENT_SEASON), day2: "", month2: "", sampleId: "Q1", specimenId: String(n), firstName: "Ada", firstNameInitial: "A.", lastName: "Quillfeather", decimalLatitude: "44.1", decimalLongitude: "-123.1", ...fields };
     const keys = Object.keys(f);
     await conn.run(
       `INSERT INTO legacy_occurrence (_id, "fieldNumber", ${keys.map((k) => `"${k}"`).join(", ")}) VALUES ('${id}', '${fieldNumber}', ${keys.map((k) => `'${f[k as keyof typeof f]}'`).join(", ")})`,
@@ -171,6 +172,9 @@ const label = (cell: number, date: string, collector: string, number: string) =>
 const loadLabels = async (conn: DuckDBConnection, sheets: SheetFixture[]) => load(conn, await writeExtraction(sheets));
 const links = (conn: DuckDBConnection) =>
   rows(conn, `SELECT l.number_text, c.legacy_id, c.matched_by, c.matched_value FROM old_label_link_current c JOIN old_printed_label l USING (sheet_sha256, page, "cell") ORDER BY l.number_text, c.legacy_id`);
+
+/** The year the staged records and their printed date lines carry: a season of the store, never a year written into the test. */
+const YEAR = String(CURRENT_SEASON);
 
 describe("linking labels to old records", () => {
   test("links by the date line and the collector, under a number that is now another bee's", async () => {
@@ -192,7 +196,7 @@ describe("linking labels to old records", () => {
   test("a label whose number is still the record's is linked and not marked as differing", async () => {
     const { conn, record } = await setup();
     await record("rec-same", { day: "7", month: "4", sampleId: "Q2", specimenId: "1" }, "26000077");
-    await loadLabels(conn, [{ hash: "a", madeAt: "2026-04-08T08:00:00", kind: "labels", labels: [label(3, "7.IV2031-Q2.1", "A.Quillfeather", "26000077")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2026-04-08T08:00:00", kind: "labels", labels: [label(3, `7.IV${YEAR}-Q2.1`, "A.Quillfeather", "26000077")] }]);
     const result = await linkOldLabels(conn);
     expect(result.bySeason.active).toMatchObject({ linked: 1, linkedUnderOtherNumber: 0 });
     expect(await rows(conn, `SELECT number_differs FROM old_label_specimen`)).toEqual([[false]]);
@@ -209,9 +213,9 @@ describe("linking labels to old records", () => {
         madeAt: "2025-09-01T08:00:00",
         kind: "labels",
         labels: [
-          label(0, "9.IV2031-Q3.1", "A.Quillfeather", "25000010"), // one record carries the number
-          label(1, "9.IV2031-Q3.1", "A.Quillfeather", "25000012"), // none does
-          label(2, "1.I2031-Q8.1", "A.Quillfeather", "25000013"), // no record has the lines at all
+          label(0, `9.IV${YEAR}-Q3.1`, "A.Quillfeather", "25000010"), // one record carries the number
+          label(1, `9.IV${YEAR}-Q3.1`, "A.Quillfeather", "25000012"), // none does
+          label(2, `1.I${YEAR}-Q8.1`, "A.Quillfeather", "25000013"), // no record has the lines at all
         ],
       },
     ]);
@@ -231,7 +235,7 @@ describe("linking labels to old records", () => {
     const { conn, record } = await setup();
     await record("dup-1", { day: "10", sampleId: "Q3", specimenId: "1" }, "25000020");
     await record("dup-2", { day: "10", sampleId: "Q3", specimenId: "1" }, "25000020", { specimen: false });
-    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "10.IV2031-Q3.1", "A.Quillfeather", "25000020")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `10.IV${YEAR}-Q3.1`, "A.Quillfeather", "25000020")] }]);
     const result = await linkOldLabels(conn);
     expect(result.bySeason.noSpecimen).toMatchObject({ matchingSeveral: 1 });
     expect(await rows(conn, `SELECT count(*) FROM old_printed_label_link`)).toEqual([[0n]]);
@@ -240,9 +244,9 @@ describe("linking labels to old records", () => {
   test("labels on an unknown sheet, a warnings sheet or an uploaded sheet are not linked", async () => {
     const { conn, record } = await setup();
     await record("rec-1", { day: "11", sampleId: "Q4", specimenId: "1" }, "25000020");
-    const l = [label(0, "11.IV2031-Q4.1", "A.Quillfeather", "25000020")];
+    const l = [label(0, `11.IV${YEAR}-Q4.1`, "A.Quillfeather", "25000020")];
     await loadLabels(conn, [
-      { hash: "a", madeAt: "2025-10-20T08:00:00", kind: "unknown", name: "labels_OBA_MM_WaBA_2025-10-20T8.0.0.pdf", labels: l },
+      { hash: "a", madeAt: "2025-10-20T08:00:00", kind: "unknown", name: "labels_mystery_2025-10-20T8.0.0.pdf", labels: l },
       { hash: "b", madeAt: "2025-10-21T08:00:00", kind: "warnings", labels: l },
       { hash: "c", madeAt: "2026-03-13T08:00:00", kind: "uploaded", labels: l },
     ]);
@@ -265,7 +269,7 @@ describe("linking labels to old records", () => {
         hash: "a",
         madeAt: "2025-09-01T08:00:00",
         kind: "labels",
-        labels: [label(0, "5.IV-9.IV2031-Q5.1", "A.Quillfeather", "25000030"), label(1, "6.IV-10.IV2031-Q6.1", "A.Quillfeather", "25000031")],
+        labels: [label(0, `5.IV-9.IV${YEAR}-Q5.1`, "A.Quillfeather", "25000030"), label(1, `6.IV-10.IV${YEAR}-Q6.1`, "A.Quillfeather", "25000031")],
       },
     ]);
     const result = await linkOldLabels(conn);
@@ -286,7 +290,7 @@ describe("linking labels to old records", () => {
         hash: "a",
         madeAt: "2025-09-01T08:00:00",
         kind: "labels",
-        labels: [label(0, "12.IV2031-Q7.1", "A.Quillfeather", "25000040"), label(1, "13.IV2031-Q7.2", "A.Quillfeather", "25000041"), label(2, "14.IV2031-Q7.3", "A.Quillfeather", "25000042")],
+        labels: [label(0, `12.IV${YEAR}-Q7.1`, "A.Quillfeather", "25000040"), label(1, `13.IV${YEAR}-Q7.2`, "A.Quillfeather", "25000041"), label(2, `14.IV${YEAR}-Q7.3`, "A.Quillfeather", "25000042")],
       },
     ]);
     // A person's answers, written before the first run: cell 0 is another record's, cell 1 is nobody's
@@ -316,7 +320,7 @@ describe("linking labels to old records", () => {
   test("a second run on unchanged records appends nothing, and a changed answer appends a row that wins", async () => {
     const { conn, record } = await setup();
     await record("rec-a", { day: "12", sampleId: "Q7", specimenId: "1" }, "25000040");
-    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "12.IV2031-Q7.1", "A.Quillfeather", "25000040")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `12.IV${YEAR}-Q7.1`, "A.Quillfeather", "25000040")] }]);
     expect((await linkOldLabels(conn)).rowsWritten).toBe(1);
     expect((await linkOldLabels(conn)).rowsWritten).toBe(0);
     // The record is corrected so the label now matches it by a correction's value instead
@@ -339,7 +343,7 @@ describe("linking labels to old records", () => {
         hash: "a",
         madeAt: "2025-09-01T08:00:00",
         kind: "labels",
-        labels: [label(0, "22.IV2031-Q10.1", "A.Quillfeather", "25000070"), label(1, "23.IV2031-Q10.2", "A.Quillfeather", "25000072")],
+        labels: [label(0, `22.IV${YEAR}-Q10.1`, "A.Quillfeather", "25000070"), label(1, `23.IV${YEAR}-Q10.2`, "A.Quillfeather", "25000072")],
       },
       // The old layout holds the coordinates in the location text
       {
@@ -347,7 +351,7 @@ describe("linking labels to old records", () => {
         madeAt: "2025-05-21T08:00:00",
         kind: "labels",
         layout: "location_with_coordinates",
-        labels: [{ cell: 0, date: "22.IV2031-Q10.1", collector: "A.Quillfeather", number: "25000074", location: "USA:OR:BentonCo Testville 44.100 -123.100 50m", coordinates: "" }],
+        labels: [{ cell: 0, date: `22.IV${YEAR}-Q10.1`, collector: "A.Quillfeather", number: "25000074", location: "USA:OR:BentonCo Testville 44.100 -123.100 50m", coordinates: "" }],
       },
     ]);
     const result = await linkOldLabels(conn);
@@ -363,7 +367,7 @@ describe("linking labels to old records", () => {
     await record("rec-w", { day: "24", sampleId: "Q11", specimenId: "1" }, "25000080");
     await record("rec-p", { day: "25", sampleId: "Q11", specimenId: "2" }, "25000081");
     await loadLabels(conn, [
-      { hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "24.IV2031-Q11.1", "A.Quillfeather", "25000080"), label(1, "25.IV2031-Q11.2", "A.Quillfeather", "25000081")] },
+      { hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `24.IV${YEAR}-Q11.1`, "A.Quillfeather", "25000080"), label(1, `25.IV${YEAR}-Q11.2`, "A.Quillfeather", "25000081")] },
     ]);
     await linkOldLabels(conn);
     // The person says cell 1 is rec-w's; the staged records then change so that neither label matches
@@ -389,7 +393,7 @@ describe("linking labels to old records", () => {
     await record("cand-new", { day: "7", month: "4", sampleId: "Q12", specimenId: "1" }, "25000091");
     await conn.run(`CREATE TABLE IF NOT EXISTS legacy_correction (_id VARCHAR, field VARCHAR, base_value VARCHAR, new_value VARCHAR, author VARCHAR, reason VARCHAR)`);
     await conn.run(`INSERT INTO legacy_correction VALUES ('cand-base', 'day', '5', '99', 's', 'x'), ('cand-new', 'day', '7', '5', 's', 'x')`);
-    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "5.IV2031-Q12.1", "A.Quillfeather", "25000091")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `5.IV${YEAR}-Q12.1`, "A.Quillfeather", "25000091")] }]);
     const result = await linkOldLabels(conn);
     expect(result.bySeason.active).toMatchObject({ linked: 1, linkedByNumber: 1, linkedByCorrection: 1 });
     expect(await links(conn)).toEqual([["25000091", "cand-new", "rule:date-collector-number:1", "correction_new"]]);
@@ -398,7 +402,7 @@ describe("linking labels to old records", () => {
   test("a person's row written while the linker works is not written over", async () => {
     const { conn, record } = await setup();
     await record("rec-r", { day: "28", sampleId: "Q14", specimenId: "1" }, "25000120");
-    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "28.IV2031-Q14.1", "A.Quillfeather", "25000120")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `28.IV${YEAR}-Q14.1`, "A.Quillfeather", "25000120")] }]);
     // The person's row arrives after the linker has read the links and before it writes
     const racing = Object.create(conn) as typeof conn;
     racing.run = async (sql: string, ...rest: unknown[]) => {
@@ -413,6 +417,31 @@ describe("linking labels to old records", () => {
     expect(await rows(conn, `SELECT matched_by, legacy_id FROM old_label_link_current`)).toEqual([["person", null]]);
   });
 
+  test("splits the counts by the store's season line, through the specimen's sample, and apart for labels with no specimen", async () => {
+    const settled = await setup("settled");
+    await settled.record("rec-s", { day: "5", sampleId: "Q20", specimenId: "1" }, "25000130");
+    await settled.record("rec-n", { day: "6", sampleId: "Q20", specimenId: "2" }, "25000131", { specimen: false });
+    await loadLabels(settled.conn, [
+      { hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `5.IV${YEAR}-Q20.1`, "A.Quillfeather", "25000130"), label(1, `6.IV${YEAR}-Q20.2`, "A.Quillfeather", "25000131")] },
+    ]);
+    const result = await linkOldLabels(settled.conn);
+    expect(result.bySeason.settled).toMatchObject({ linked: 1 });
+    expect(result.bySeason.active).toMatchObject({ linked: 0 });
+    expect(result.bySeason.noSpecimen).toMatchObject({ linked: 1 });
+  });
+
+  test("refuses a sheet whose labels cell is blank", async () => {
+    const { conn } = await createMemoryDb();
+    const files = await writeExtraction([{ hash: "a", madeAt: "2026-03-30T12:42:44", kind: "labels", labels: [label(0, `5.IV${YEAR}-1.1`, "A.Quillfeather", "26000001")] }]);
+    const text = await readFile(files.sheetsFile, "utf8");
+    const lines = text.trimEnd().split("\n");
+    const head = lines[0]!.split(",");
+    const cells = lines[1]!.split(",");
+    cells[head.indexOf("labels")] = "";
+    await writeFile(files.sheetsFile, [lines[0], cells.join(",")].join("\n") + "\n");
+    await expect(loadOldLabels(conn, { ...files, sourceFileId: "blank-cell" })).rejects.toThrow(/claims labels the labels file does not hold/);
+  });
+
   test("a coordinate inside a longer one does not agree: 9.123 is not found in 49.123", async () => {
     const { conn, record } = await setup();
     await record("short", { day: "27", sampleId: "Q13", specimenId: "1", decimalLatitude: "9.123", decimalLongitude: "-83.456" }, "25000110");
@@ -422,7 +451,7 @@ describe("linking labels to old records", () => {
         madeAt: "2025-05-21T08:00:00",
         kind: "labels",
         layout: "location_with_coordinates",
-        labels: [{ cell: 0, date: "27.IV2031-Q13.1", collector: "A.Quillfeather", number: "25000111", location: "Invented Place 49.123 -83.456 72m", coordinates: "" }],
+        labels: [{ cell: 0, date: `27.IV${YEAR}-Q13.1`, collector: "A.Quillfeather", number: "25000111", location: "Invented Place 49.123 -83.456 72m", coordinates: "" }],
       },
     ]);
     const result = await linkOldLabels(conn);
@@ -436,7 +465,7 @@ describe("linking labels to old records", () => {
     const { conn, record } = await setup();
     await record("sid-a", { day: "26", sampleId: "1-2", specimenId: "1" }, "25000100");
     await record("sid-b", { day: "26", sampleId: "12", specimenId: "1" }, "25000101");
-    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "26.IV2031-12.1", "A.Quillfeather", "25000100")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `26.IV${YEAR}-12.1`, "A.Quillfeather", "25000100")] }]);
     const result = await linkOldLabels(conn);
     expect(result.sampleIdCollisions).toBeGreaterThanOrEqual(1);
     // The number tells them apart
@@ -452,7 +481,7 @@ describe("the specimen of a label", () => {
     await record("rec-second", { day: "20", sampleId: "Q8", specimenId: "1" }, "25000051", { specimen: false });
     const [[specimenId]] = (await rows(conn, `SELECT entity_id FROM specimen WHERE field_number = '25000050'`)) as [[number]];
     await conn.run(`INSERT INTO legacy_duplicate_record (_id, specimen_id) VALUES ('rec-second', ${specimenId})`);
-    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "20.IV2031-Q8.1", "A.Quillfeather", "25000050"), label(1, "20.IV2031-Q8.1", "A.Quillfeather", "25000051")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `20.IV${YEAR}-Q8.1`, "A.Quillfeather", "25000050"), label(1, `20.IV${YEAR}-Q8.1`, "A.Quillfeather", "25000051")] }]);
     // Both records compose the same lines, so the number printed tells them apart
     expect((await linkOldLabels(conn)).bySeason.active).toMatchObject({ linked: 2, linkedByNumber: 2, matchingSeveral: 0 });
     expect(await rows(conn, `SELECT "cell", printed_number, current_number, number_differs, second_print, specimen_id = ${specimenId} FROM old_label_specimen ORDER BY "cell"`)).toEqual([
@@ -465,7 +494,7 @@ describe("the specimen of a label", () => {
   test("a person's answer that a label belongs to no record leaves it out of the specimen view", async () => {
     const { conn, record } = await setup();
     await record("rec-a", { day: "21", sampleId: "Q9", specimenId: "1" }, "25000060");
-    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "21.IV2031-Q9.1", "A.Quillfeather", "25000060")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `21.IV${YEAR}-Q9.1`, "A.Quillfeather", "25000060")] }]);
     await linkOldLabels(conn);
     expect(await rows(conn, `SELECT count(*) FROM old_label_specimen`)).toEqual([[1n]]);
     await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", linked_at, legacy_id, matched_by, inat_user_id) VALUES ('${sha("a")}', 1, 0, now() + INTERVAL 1 HOUR, NULL, 'person', 7)`);
@@ -475,7 +504,7 @@ describe("the specimen of a label", () => {
   test("the link table refuses a person's row with no person, a rule's row with one, and a label that is not on a sheet", async () => {
     const { conn, record } = await setup();
     await record("rec-a", { day: "21", sampleId: "Q9", specimenId: "1" }, "25000060");
-    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "21.IV2031-Q9.1", "A.Quillfeather", "25000060")] }]);
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, `21.IV${YEAR}-Q9.1`, "A.Quillfeather", "25000060")] }]);
     const insert = (cols: string) => conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", legacy_id, matched_by, inat_user_id, matched_value) VALUES ${cols}`);
     // A rule's row with no record is its withdrawal, and is allowed
     await insert(`('${sha("a")}', 1, 0, NULL, 'rule:date-collector:1', NULL, NULL)`);

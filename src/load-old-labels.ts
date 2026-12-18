@@ -131,11 +131,11 @@ export async function loadOldLabels(conn: DuckDBConnection, opts: LoadOptions): 
       SELECT * FROM old_label_sheet_in i WHERE NOT ${heldAlready} AND ${why} IS NULL`);
     const alreadyHeld = await count(`SELECT count(*) FROM old_label_sheet_in i WHERE ${heldAlready}`);
     const mismatched = await rows(
-      `SELECT n.file_name, n.claimed, coalesce(c.n, 0) FROM old_label_sheet_new n LEFT JOIN old_label_count_in c USING (sha256) WHERE n.claimed <> coalesce(c.n, 0) LIMIT 5`,
+      `SELECT n.file_name, n.claimed, coalesce(c.n, 0) FROM old_label_sheet_new n LEFT JOIN old_label_count_in c USING (sha256) WHERE n.claimed IS DISTINCT FROM coalesce(c.n, 0) LIMIT 5`,
     );
     if (mismatched.length > 0) {
       throw new Error(
-        `the sheets file claims labels the labels file does not hold (${mismatched.map((r) => `${r[0]}: ${r[1]} claimed, ${r[2]} found`).join("; ")}); nothing was loaded`,
+        `the sheets file claims labels the labels file does not hold (${mismatched.map((r) => `${r[0]}: ${r[1] ?? "no"} claimed, ${r[2]} found`).join("; ")}); nothing was loaded`,
       );
     }
     const heldDiffer = (

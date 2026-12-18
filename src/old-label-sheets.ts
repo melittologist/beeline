@@ -205,21 +205,31 @@ export interface SheetName {
 
 export function parseSheetName(fileName: string): SheetName {
   // The drive's copies sometimes carry words before the name (FINAL_labels_…, April 28_NM_Bee_Hunt_labels_…): the tag still gives the date
-  const m = /labels_(warnings_|OBA_MM_WaBA_)?(\d{4}-\d{1,2}-\d{1,2}T\d{1,2}\.\d{1,2}\.\d{1,2})/.exec(fileName);
+  // After `labels_` may come `warnings_`, or the sources of the task's observations: any `_`-joined mix of OBA, MM, WaBA and a raw project id
+  const m = /labels_(warnings_|(?:(?:OBA|MM|WaBA|\d+)_)+)?(\d{4}-\d{1,2}-\d{1,2}T\d{1,2}\.\d{1,2}\.\d{1,2})/.exec(fileName);
   if (!m) return { prefix: "other", tag: null, madeAt: null };
   const tag = m[2]!;
   const [date = "", time = ""] = tag.split("T");
   const [y = 0, mo = 0, d = 0] = date.split("-").map(Number);
   const [h = 0, mi = 0, s = 0] = time.split(".").map(Number);
   const two = (n: number) => String(n).padStart(2, "0");
-  // Staff's own words before `labels_` and a trailing " copy" do not change what the sheet is. Only OBA_MM_WaBA_ does: old
-  // Beeline's label code never named a sheet that way (that is the source string of its observation pulls)
+  // Staff's own words before `labels_` and a trailing " copy" do not change what the sheet is. A source string does, but
+  // only while old Beeline put it there: from OBP-Server 8ac53b0 (2025-08-01) TaskService.createTask prefixed the tag of a
+  // task that had an observations subtask with its sources, and the labels sheet was named from the tag, so such a name is an
+  // ordinary labels sheet. The change that removed it (7ef4cb9, 2025-10-16) was not deployed at once: sheets with a source
+  // string exist until 2025-10-20. Outside those dates a source string is unexplained, and the sheet is `other`.
+  const madeAt = `${y}-${two(mo)}-${two(d)}T${two(h)}:${two(mi)}:${two(s)}`;
+  const sources = m[1] !== undefined && m[1] !== "warnings_";
   return {
-    prefix: m[1] === "OBA_MM_WaBA_" ? "other" : m[1] === "warnings_" ? "warnings" : "labels",
+    prefix: m[1] === "warnings_" ? "warnings" : sources && !(madeAt >= SOURCES_IN_TAG_FROM && madeAt < SOURCES_IN_TAG_UNTIL) ? "other" : "labels",
     tag,
     madeAt: `${y}-${two(mo)}-${two(d)}T${two(h)}:${two(mi)}:${two(s)}`,
   };
 }
+
+/** When task tags carried the observation sources: OBP-Server 8ac53b0 (2025-08-01 15:07 -0700, so 22:07 UTC) until the day after the last such sheet found. */
+export const SOURCES_IN_TAG_FROM = "2025-08-01T22:07:27";
+export const SOURCES_IN_TAG_UNTIL = "2025-10-21T00:00:00";
 
 /** Old Beeline's change that put the coordinates in a box of their own (OBP-Server 1cedba7). */
 export const SIX_FIELDS_FROM = "2025-06-30";
@@ -427,7 +437,8 @@ const DATE_LINE = /^\d{1,2}\.[IVX]*(-\d{1,2}\.[IVX]*)?\d{4}-\S*$/;
 
 export interface Context {
   tasks: Map<string, TaskOptions>;
-  driveIds: Map<string, string>;
+  /** Drive ids by name, for each input folder that was downloaded from Drive. */
+  driveIds: Map<string, Map<string, string>>;
 }
 
 /**
@@ -491,7 +502,7 @@ export async function readSheet(source: SheetSource, context: Context): Promise<
     fileName: source.fileName,
     container: source.container,
     sha256: createHash("sha256").update(bytes).digest("hex"),
-    driveFileId: context.driveIds.get(source.fileName) ?? "",
+    driveFileId: context.driveIds.get(source.input)?.get(source.fileName) ?? "",
     madeAt,
     kind: first.kind,
     layout,
@@ -785,14 +796,19 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const tasks = flags.has("tasks") ? readTaskOptions(await readFile(flags.get("tasks")!, "utf8")) : new Map<string, TaskOptions>();
-  const driveIds = new Map<string, string>();
-  const idFiles = [flags.get("drive-ids")].filter((f): f is string => !!f);
+  // A Drive id belongs to the bytes Drive holds, so it goes only to a sheet read from the folder that was downloaded from
+  // Drive (the one with its drive-files.json), never to a server copy that merely has the same name. A copy with the same
+  // bytes is the same sheet, and takes the id when the two are joined by their SHA-256.
+  const driveIds = new Map<string, Map<string, string>>();
+  const readIds = async (file: string, input: string) => {
+    const names = driveIds.get(input) ?? new Map<string, string>();
+    for (const entry of JSON.parse(await readFile(file, "utf8")) as { id: string; name: string }[]) names.set(entry.name, entry.id);
+    driveIds.set(input, names);
+  };
   for (const input of inputs) {
     const guess = join(input, "drive-files.json");
-    if (existsSync(guess)) idFiles.push(guess);
-  }
-  for (const f of idFiles) {
-    for (const entry of JSON.parse(await readFile(f, "utf8")) as { id: string; name: string }[]) driveIds.set(entry.name, entry.id);
+    if (existsSync(guess)) await readIds(guess, input);
+    else if (flags.get("drive-ids")) await readIds(flags.get("drive-ids")!, input);
   }
 
   const sources = await openSources(inputs);
