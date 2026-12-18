@@ -110,6 +110,71 @@ export interface AnnouncementAdditionTable {
   decided_at: Generated<Date>;
 }
 
+/** schema/184: one sheet of labels old Beeline saved as a PDF. */
+export interface OldLabelSheetTable {
+  sha256: string;
+  file_name: string;
+  drive_file_id: string | null;
+  made_at: Date;
+  kind: "labels" | "regenerated" | "warnings" | "uploaded" | "unknown";
+  layout: "location_with_coordinates" | "six_fields";
+  source_file_id: string;
+  loaded_at: Generated<Date>;
+  reference: string | null;
+}
+
+/** schema/184: one label on such a sheet, as printed. */
+export interface OldPrintedLabelTable {
+  sheet_sha256: string;
+  page: number;
+  cell: number;
+  location_text: string;
+  coordinates_text: string;
+  date_text: string;
+  collector_text: string;
+  method_text: string;
+  number_text: string;
+}
+
+/** schema/184: which old record a label was printed for. Append-only. */
+export interface OldPrintedLabelLinkTable {
+  sheet_sha256: string;
+  page: number;
+  cell: number;
+  linked_at: Generated<Date>;
+  legacy_id: string | null;
+  matched_by: string;
+  person_id: number | null;
+  matched_value: "raw" | "correction_base" | "correction_new" | "printed_file" | null;
+}
+
+/** schema/184: the row each label is read by. */
+export interface OldLabelLinkCurrentView {
+  sheet_sha256: string;
+  page: number;
+  cell: number;
+  legacy_id: string | null;
+  matched_by: string;
+  person_id: number | null;
+  matched_value: "raw" | "correction_base" | "correction_new" | "printed_file" | null;
+  linked_at: Date;
+}
+
+/** ingest/promote-legacy.sql: a label with a link to an old record, reached to the specimen. */
+export interface OldLabelSpecimenView {
+  sheet_sha256: string;
+  page: number;
+  cell: number;
+  legacy_id: string;
+  matched_by: string;
+  matched_value: "raw" | "correction_base" | "correction_new" | "printed_file" | null;
+  printed_number: string;
+  specimen_id: number;
+  second_print: boolean;
+  current_number: string | null;
+  number_differs: boolean;
+}
+
 export type RegistrationEvidence = "register_email" | "handle" | "sign_in_email" | "staff";
 
 /** schema/014: a decision about which registration is a person's; the latest per person is the answer. */
@@ -2871,6 +2936,11 @@ export interface Database {
   ideal_logic_email_fingerprint: IdealLogicEmailFingerprintTable;
   announcement_baseline: AnnouncementBaselineTable;
   announcement_addition: AnnouncementAdditionTable;
+  old_label_sheet: OldLabelSheetTable;
+  old_printed_label: OldPrintedLabelTable;
+  old_printed_label_link: OldPrintedLabelLinkTable;
+  old_label_link_current: OldLabelLinkCurrentView;
+  old_label_specimen: OldLabelSpecimenView;
   person_registration_event: PersonRegistrationEventTable;
   person_registration: PersonRegistrationView;
   person_mailing_event: PersonMailingEventTable;
