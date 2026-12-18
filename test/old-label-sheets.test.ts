@@ -4,6 +4,8 @@ import {
   checkOrder,
   csvField,
   kindFor,
+  classifySheet,
+  reclassifyExtraction,
   layoutFor,
   parseBboxPages,
   parseSheetName,
@@ -145,7 +147,9 @@ describe("naming a sheet", () => {
   it("tells warnings sheets and unrecognised names apart, and finds the date in a renamed copy", () => {
     expect(parseSheetName("labels_warnings_2026-10-04T03.26.37.pdf").prefix).toBe("warnings");
     expect(parseSheetName("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf").prefix).toBe("other");
-    expect(parseSheetName("FINAL_labels_2025-5-5T2.42.40.pdf")).toMatchObject({ prefix: "other", madeAt: "2025-05-05T02:42:40" });
+    expect(parseSheetName("FINAL_labels_2025-5-5T2.42.40.pdf")).toMatchObject({ prefix: "labels", madeAt: "2025-05-05T02:42:40" });
+    expect(parseSheetName("April 28_Test_Hunt_labels_2025-4-28T21.29.28.pdf").prefix).toBe("labels");
+    expect(parseSheetName("FINAL_labels_2025-5-12T4.44.6 copy.pdf")).toMatchObject({ prefix: "labels", tag: "2025-5-12T4.44.6" });
     expect(parseSheetName("something.pdf")).toEqual({ prefix: "other", tag: null, madeAt: null });
   });
 
@@ -165,6 +169,41 @@ describe("naming a sheet", () => {
     expect(kind("labels_warnings_2026-03-14T10.00.00.pdf")).toBe("warnings");
     expect(kind("labels_2025-8-25T22.27.44.pdf")).toBe("labels");
     expect(kind("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf")).toBe("unknown");
+  });
+});
+
+describe("deciding a sheet from every name it was seen under", () => {
+  const none = new Map();
+  it("takes the ordinary name over a staff copy's, and keeps OBA_MM_WaBA sheets unknown", () => {
+    expect(classifySheet(["FINAL_labels_2025-5-5T2.31.0.pdf", "labels_2025-5-5T2.31.0.pdf"], none)).toEqual({
+      fileName: "labels_2025-5-5T2.31.0.pdf",
+      madeAt: "2025-05-05T02:31:00",
+      kind: "labels",
+      layout: "location_with_coordinates",
+    });
+    // A staff copy alone is still a labels sheet, by the tag in its name; so is one that differs from the original's tag
+    expect(classifySheet(["April 28_Invented_Hunt_labels_2025-4-28T21.29.28.pdf"], none)).toMatchObject({ kind: "labels", madeAt: "2025-04-28T21:29:28" });
+    expect(classifySheet(["Hunt_labels_2025-4-28T21.29.28.pdf", "labels_2025-4-28T19.43.34.pdf"], none)).toMatchObject({ fileName: "labels_2025-4-28T19.43.34.pdf", kind: "labels" });
+    expect(classifySheet(["labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf"], none).kind).toBe("unknown");
+    expect(classifySheet(["mystery.pdf"], none).kind).toBe("unknown");
+  });
+
+  it("reclassifies the two CSVs of an extraction already made", () => {
+    const sheets = [
+      "source_file,source_container,source_sha256,drive_file_id,made_at,kind,layout,status,pages,labels,problems,also_seen_as,found_in",
+      "FINAL_labels_2025-5-5T2.31.0.pdf,,aaa,d1,2025-05-05T02:31:00,unknown,location_with_coordinates,ok,1,1,,labels_2025-5-5T2.31.0.pdf,x",
+      "labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf,z.zip,bbb,,2025-09-23T02:49:48,unknown,six_fields,ok,1,1,,,x",
+    ].join("\n");
+    const labels = [
+      "source_file,source_container,source_sha256,drive_file_id,made_at,kind,layout,page,cell,location_text,coordinates_text,date_text,collector_text,method_text,number_text",
+      "FINAL_labels_2025-5-5T2.31.0.pdf,,aaa,d1,2025-05-05T02:31:00,unknown,location_with_coordinates,1,0,\"Place, Invented\",,d,c,net,25000001",
+    ].join("\n");
+    const r = reclassifyExtraction(sheets, labels, new Map());
+    expect(r.changed).toEqual([{ from: "FINAL_labels_2025-5-5T2.31.0.pdf", to: "labels_2025-5-5T2.31.0.pdf", kind: "labels" }]);
+    expect(r.sheets).toContain("labels_2025-5-5T2.31.0.pdf,,aaa,d1,2025-05-05T02:31:00,labels,");
+    expect(r.sheets).toContain("labels_2025-5-5T2.31.0.pdf; FINAL_labels_2025-5-5T2.31.0.pdf");
+    expect(r.sheets).toContain("labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf,z.zip,bbb,,2025-09-23T02:49:48,unknown,");
+    expect(r.labels).toContain('labels_2025-5-5T2.31.0.pdf,,aaa,d1,2025-05-05T02:31:00,labels,location_with_coordinates,1,0,"Place, Invented"');
   });
 });
 

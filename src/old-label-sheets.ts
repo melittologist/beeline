@@ -200,9 +200,10 @@ export function parseSheetName(fileName: string): SheetName {
   const [y = 0, mo = 0, d = 0] = date.split("-").map(Number);
   const [h = 0, mi = 0, s = 0] = time.split(".").map(Number);
   const two = (n: number) => String(n).padStart(2, "0");
-  const plain = m.index === 0;
+  // Staff's own words before `labels_` and a trailing " copy" do not change what the sheet is. Only OBA_MM_WaBA_ does: old
+  // Beeline's label code never named a sheet that way (that is the source string of its observation pulls)
   return {
-    prefix: !plain || (m[1] && m[1] !== "warnings_") ? "other" : m[1] ? "warnings" : "labels",
+    prefix: m[1] === "OBA_MM_WaBA_" ? "other" : m[1] === "warnings_" ? "warnings" : "labels",
     tag,
     madeAt: `${y}-${two(mo)}-${two(d)}T${two(h)}:${two(mi)}:${two(s)}`,
   };
@@ -234,6 +235,25 @@ export function readTaskOptions(jsonl: string): Map<string, TaskOptions> {
     if (task.tag && sub) byTag.set(task.tag, { excludeOutput: !!sub.excludeOutput, ignoreDateLabelPrint: !!sub.ignoreDateLabelPrint });
   }
   return byTag;
+}
+
+/**
+ * What a sheet is, decided from every name its bytes were seen under: the ordinary `labels_<tag>` name wins over a
+ * staff copy's, and over a name that carries no tag at all. A sheet seen under the ordinary name takes it as its file name.
+ */
+export function classifySheet(
+  names: string[],
+  tasks: Map<string, TaskOptions>,
+): { fileName: string; madeAt: string; kind: SheetKind; layout: Layout } {
+  const parsed = names.map((fileName) => ({ fileName, name: parseSheetName(fileName) }));
+  const exact = parsed.find((p) => p.name.tag !== null && p.name.prefix !== "other" && /^labels_/.test(p.fileName));
+  const chosen = exact ?? parsed.find((p) => p.name.tag !== null && p.name.prefix !== "other") ?? parsed.find((p) => p.name.tag !== null) ?? parsed[0]!;
+  return {
+    fileName: chosen.fileName,
+    madeAt: chosen.name.madeAt ?? "",
+    kind: kindFor(chosen.name, tasks),
+    layout: layoutFor(chosen.name.madeAt),
+  };
 }
 
 export function kindFor(name: SheetName, tasks: Map<string, TaskOptions>): SheetKind {
@@ -323,6 +343,8 @@ export interface SheetResult {
   problems: string[];
   /** Other names the same bytes were found under. */
   alsoSeenAs: string[];
+  /** Every PDF name the bytes were found under, the first being the one read. */
+  names: string[];
   /** Every command-line argument the same bytes were found under (the server's copy and the drive's, say). */
   foundIn: string[];
 }
@@ -377,22 +399,23 @@ export interface Context {
 
 export async function readSheet(source: SheetSource, context: Context): Promise<SheetResult> {
   const bytes = await source.load();
-  const name = parseSheetName(source.fileName);
-  const madeAt = name.madeAt ?? "";
-  const layout = layoutFor(name.madeAt);
+  const first = classifySheet([source.fileName], context.tasks);
+  const madeAt = first.madeAt;
+  const layout = first.layout;
   const result: SheetResult = {
     fileName: source.fileName,
     container: source.container,
     sha256: createHash("sha256").update(bytes).digest("hex"),
     driveFileId: context.driveIds.get(source.fileName) ?? "",
     madeAt,
-    kind: kindFor(name, context.tasks),
+    kind: first.kind,
     layout,
     pages: 0,
     labels: [],
     status: "ok",
     problems: [],
     alsoSeenAs: [],
+    names: [source.fileName],
     foundIn: [source.input],
   };
   let pages: Word[][];
@@ -512,6 +535,86 @@ export function sheetRow(s: SheetResult): string {
 }
 
 // ---------------------------------------------------------------------------
+// Reclassifying an extraction already made
+
+/** Reads CSV text into rows of fields (quotes, doubled quotes and line breaks inside quotes). */
+export function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else quoted = false;
+      } else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n") {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+    } else if (ch !== "\r") field += ch;
+  }
+  if (field !== "" || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/**
+ * Decides every sheet's name, time, kind and layout again from all the names it was seen under (classifySheet), in an
+ * extraction's two CSVs, so that a change to how sheets are named needs no reading of the PDFs. The labels' own
+ * columns for those four are rewritten to match. Returns the sheets that changed.
+ */
+export function reclassifyExtraction(
+  sheetsCsv: string,
+  labelsCsv: string,
+  tasks: Map<string, TaskOptions>,
+): { sheets: string; labels: string; changed: { from: string; to: string; kind: string }[] } {
+  const sheetRows = parseCsvRows(sheetsCsv).filter((r) => r.length > 1);
+  const head = sheetRows[0]!;
+  const col = (name: string) => head.indexOf(name);
+  const [cFile, cSha, cMade, cKind, cLayout, cAlso] = ["source_file", "source_sha256", "made_at", "kind", "layout", "also_seen_as"].map(col) as [number, number, number, number, number, number];
+  const bySha = new Map<string, { fileName: string; madeAt: string; kind: string; layout: string }>();
+  const changed: { from: string; to: string; kind: string }[] = [];
+  for (const r of sheetRows.slice(1)) {
+    const names = [r[cFile]!, ...r[cAlso]!.split("; ")].filter((n) => n.toLowerCase().endsWith(".pdf"));
+    const c = classifySheet(names, tasks);
+    if (c.layout !== r[cLayout]) throw new Error(`${r[cFile]}: the layout would change from ${r[cLayout]} to ${c.layout}; read the PDF again`);
+    if (c.fileName !== r[cFile] || c.kind !== r[cKind] || (c.madeAt !== "" && c.madeAt !== r[cMade])) {
+      changed.push({ from: r[cFile]!, to: c.fileName, kind: c.kind });
+      if (c.fileName !== r[cFile] && !r[cAlso]!.split("; ").includes(r[cFile]!)) r[cAlso] = [r[cAlso]!, r[cFile]!].filter((x) => x !== "").join("; ");
+      r[cFile] = c.fileName;
+      r[cKind] = c.kind;
+      if (c.madeAt !== "") r[cMade] = c.madeAt;
+    }
+    bySha.set(r[cSha]!, { fileName: r[cFile]!, madeAt: r[cMade]!, kind: r[cKind]!, layout: r[cLayout]! });
+  }
+  const labelRows = parseCsvRows(labelsCsv).filter((r) => r.length > 1);
+  const lh = labelRows[0]!;
+  const [lFile, lSha, lMade, lKind] = ["source_file", "source_sha256", "made_at", "kind"].map((n) => lh.indexOf(n)) as [number, number, number, number];
+  for (const r of labelRows.slice(1)) {
+    const sheet = bySha.get(r[lSha]!);
+    if (sheet) {
+      r[lFile] = sheet.fileName;
+      r[lMade] = sheet.madeAt;
+      r[lKind] = sheet.kind;
+    }
+  }
+  const write = (rows: string[][]) => rows.map((r) => r.map(csvField).join(",")).join("\n") + "\n";
+  return { sheets: write(sheetRows), labels: write(labelRows), changed };
+}
+
+// ---------------------------------------------------------------------------
 // Command line
 
 function parseArgs(argv: string[]) {
@@ -535,6 +638,22 @@ async function writeLines(path: string, lines: Iterable<string>): Promise<void> 
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === "--reclassify") {
+    // pnpm old-labels:extract --reclassify <labels.csv> <labels.sheets.csv> --tasks tasks.jsonl
+    const [, , , labelsPath, sheetsPath] = process.argv;
+    const tasksAt = process.argv.indexOf("--tasks");
+    if (!labelsPath || !sheetsPath || tasksAt < 0) {
+      console.error("usage: pnpm old-labels:extract --reclassify <labels.csv> <labels.sheets.csv> --tasks tasks.jsonl");
+      process.exit(2);
+    }
+    const tasks = readTaskOptions(await readFile(process.argv[tasksAt + 1]!, "utf8"));
+    const r = reclassifyExtraction(await readFile(sheetsPath, "utf8"), await readFile(labelsPath, "utf8"), tasks);
+    await writeFile(sheetsPath, r.sheets);
+    await writeFile(labelsPath, r.labels);
+    for (const c of r.changed) console.error(`${c.from} -> ${c.to} (${c.kind})`);
+    console.error(`${r.changed.length} sheets changed`);
+    return;
+  }
   const { inputs, flags } = parseArgs(process.argv.slice(2));
   const out = flags.get("out");
   if (inputs.length === 0 || !out) {
@@ -577,6 +696,8 @@ async function main(): Promise<void> {
     if (earlier) {
       // The same file found again (in the drive and on the server, or copied): it loads once
       earlier.alsoSeenAs.push(source.container ?? source.fileName);
+      if (!earlier.names.includes(source.fileName)) earlier.names.push(source.fileName);
+      Object.assign(earlier, classifySheet(earlier.names, tasks));
       if (!earlier.foundIn.includes(source.input)) earlier.foundIn.push(source.input);
       if (!earlier.driveFileId && sheet.driveFileId) earlier.driveFileId = sheet.driveFileId;
       continue;
