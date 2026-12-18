@@ -14,6 +14,8 @@
     "typecheck": "tsc --noEmit",
     "legacy:fetch": "scripts/fetch-legacy.sh",
     "old-labels:extract": "tsx src/old-label-sheets.ts",
+    "old-labels:load": "tsx src/load-old-labels.ts",
+    "old-labels:link": "tsx src/link-old-labels.ts",
     "legacy:load": "tsx src/load-legacy.ts",
     "legacy:promote": "tsx src/promote-legacy.ts",
     "legacy:reconcile": "tsx src/reconcile-legacy.ts",

@@ -75,7 +75,8 @@ import {
  * (src/load-ecdysis-taxonomy.ts, beeline-7gob), keyed by Ecdysis's own id,
  * and nothing in the store could rebuild it — a reseed that dropped it would
  * leave every animal node reading "not loaded" until somebody fetched it
- * again. discoverlife_name (beeline-pcno) is carried on the same terms. A store from before beeline-7gob holds ITIS instead, which is not
+ * again. old_label_sheet and old_printed_label (beeline-pmze.3) are carried whole, and old_printed_label_link by a person's rows only, since a rule's
+ * can be written again by `pnpm old-labels:link`. discoverlife_name (beeline-pcno) is carried on the same terms. A store from before beeline-7gob holds ITIS instead, which is not
  * carried: nothing reads it any more.
  *
  * This list is DECLARATIVE — carryStaging copies each table by hand, because
@@ -111,6 +112,9 @@ export const CARRIED_TABLES = [
   "api_key_use",
   "person_activity",
   "impersonation",
+  "old_label_sheet",
+  "old_printed_label",
+  "old_printed_label_link",
 ] as const;
 
 export interface ReseedCounts {
@@ -314,6 +318,23 @@ export async function carryStaging(
          SELECT * REPLACE (CASE WHEN route LIKE '/api/v1/samples/%' THEN NULL ELSE subject END AS subject) FROM old.api_key_use`,
       );
       await count("api_key_use");
+    }
+
+    // Old Beeline's printed labels (schema/184, beeline-pmze.3): the sheets and
+    // what they say are facts read off files that cannot be read again from
+    // the store, so they come across whole. Of the links, only a person's rows
+    // do: they are judgements nothing can recompute, and name an old record by
+    // its _id, which a reseed keeps. A rule's rows are written again by
+    // `pnpm old-labels:link` once the staging is back.
+    for (const [table, where] of [
+      ["old_label_sheet", ""],
+      ["old_printed_label", ""],
+      ["old_printed_label_link", " WHERE matched_by = 'person'"],
+    ] as const) {
+      if (await has(table)) {
+        await conn.run(`INSERT INTO ${table} BY NAME SELECT * FROM old.${table}${where}`);
+        await count(table);
+      }
     }
 
     const leftBehind = {

@@ -128,6 +128,22 @@ beforeAll(async () => {
   );
   await seed.run(`INSERT INTO person_activity (inat_user_id) VALUES (501)`);
   await seed.run(`INSERT INTO impersonation (admin_login, person_name) VALUES ('staffer', 'Member Bee')`);
+  // Old Beeline's printed labels (schema/184): the sheet and its label come across, and so does a person's link but not a
+  // rule's.
+  await seed.run(
+    `INSERT INTO old_label_sheet (sha256, file_name, made_at, kind, layout, source_file_id)
+     VALUES (repeat('d', 64), 'labels_2026-1-1T1.1.1.pdf', TIMESTAMP '2026-01-01 01:01:01', 'labels', 'six_fields', 'drive-id')`,
+  );
+  await seed.run(
+    `INSERT INTO old_printed_label VALUES (repeat('d', 64), 1, 0, 'USA:OR Place', '1.000 2.000', '1.I2026-1.1', 'AFictional', 'net', '26000001'),
+                                          (repeat('d', 64), 1, 1, 'USA:OR Place', '1.000 2.000', '1.I2026-1.2', 'AFictional', 'net', '26000002')`,
+  );
+  await seed.run(
+    `INSERT INTO old_printed_label_link (sheet_sha256, page, cell, legacy_id, matched_by, matched_value) VALUES (repeat('d', 64), 1, 0, 'aaaa1111', 'rule:date-collector:1', 'raw')`,
+  );
+  await seed.run(
+    `INSERT INTO old_printed_label_link (sheet_sha256, page, cell, legacy_id, matched_by, person_id) VALUES (repeat('d', 64), 1, 1, NULL, 'person', 7)`,
+  );
   // Model rows, of the kind promotion derives and this tool must not carry.
   await seed.run(`INSERT INTO person (entity_id, display_name) VALUES (nextval('entity_id_seq'), 'Stale Person')`);
   // And a sequence left where a promoted store leaves it: far ahead. Both
@@ -186,7 +202,11 @@ describe("reseeding a store that cannot be blown away", () => {
       api_key_use: 2,
       person_activity: 1,
       impersonation: 1,
+      old_label_sheet: 1,
+      old_printed_label: 2,
+      old_printed_label_link: 1,
     });
+    expect(await rows(conn, `SELECT cell, legacy_id, matched_by, person_id FROM old_printed_label_link`)).toEqual([[1, null, "person", 7]]);
     expect(await rows(conn, `SELECT inat_user_id, name, revoked_by, revoked_reason, account_changed_at FROM api_key`)).toEqual([
       [501n, "script", null, null, null],
     ]);
@@ -412,6 +432,9 @@ describe("reseeding a store that cannot be blown away", () => {
       api_key_use: 0,
       person_activity: 0,
       impersonation: 0,
+      old_label_sheet: 0,
+      old_printed_label: 0,
+      old_printed_label_link: 0,
     });
     const bareInstance = await DuckDBInstance.create(out);
     const bareConn = await bareInstance.connect();
