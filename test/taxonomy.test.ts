@@ -121,34 +121,37 @@ const html = (url: string) => url.replaceAll("&", "&amp;");
 describe("the taxonomy pages", () => {
   it("anyone signed in reads them, and finds them in the menu beside the brand with the glossary", async () => {
     const app = await taxonomyApp();
-    const body = await page(app, "/taxonomy");
+    const body = await page(app, "/nomenclature");
     const menu = between(body, 'class="menu nav-menu"', "</details>");
     const account = between(body, 'class="menu account-menu"', "</details>");
     const header = between(body, 'class="nav-inline"', "</nav>");
-    expect(menu).toContain(`href="/taxonomy"`);
+    expect(menu).toContain(`href="/nomenclature"`);
     expect(menu).toContain(`href="/glossary"`);
     // Grouped by purpose, shown by access: the staff tools are not offered.
-    for (const staff of ["/people", "/jobs", "/design"]) expect(menu).not.toContain(`href="${staff}"`);
+    for (const staff of ["/people", "/beeline-admin", "/jobs", "/design"]) expect(menu).not.toContain(`href="${staff}"`);
     // The account menu is about the person signed in, not a place to find pages.
-    for (const path of ["/glossary", "/taxonomy"]) expect(account).not.toContain(`href="${path}"`);
+    for (const path of ["/glossary", "/nomenclature"]) expect(account).not.toContain(`href="${path}"`);
     // The header keeps the records people work through, and only those; the
     // menu carries them too, for a phone, where the header nav is hidden.
     expect(header).toContain(`href="/samples"`);
     expect(header).toContain(`href="/specimens"`);
     expect(header).not.toContain(`href="/glossary"`);
-    expect(header).not.toContain(`href="/taxonomy"`);
+    expect(header).not.toContain(`href="/nomenclature"`);
     expect(menu).toContain(`href="/samples"`);
   });
 
   it("offers an admin the staff tools in the same menu, and keeps them out of the account menu", async () => {
     const app = await taxonomyApp({ admin: true });
-    const body = await page(app, "/taxonomy");
+    const body = await page(app, "/nomenclature");
     const menu = between(body, 'class="menu nav-menu"', "</details>");
     const account = between(body, 'class="menu account-menu"', "</details>");
-    for (const path of ["/glossary", "/taxonomy", "/people", "/jobs", "/print-runs", "/unclaimed", "/design"]) {
+    for (const path of ["/glossary", "/nomenclature", "/people", "/beeline-admin", "/print-runs"]) {
       expect(menu).toContain(`href="${path}"`);
       expect(account).not.toContain(`href="${path}"`);
     }
+    // Jobs and Design are reached through the admin page, and Registrations
+    // and Unknown collectors through People's tabs (beeline-dha8).
+    for (const path of ["/jobs", "/design", "/registrations", "/unclaimed"]) expect(menu).not.toContain(`href="${path}"`);
     // "How Beeline works" is in the header bar, first (gh-262), so it is
     // not among the menu's reference pages; a narrow screen brings the bar's
     // links into the menu, where it heads them.
@@ -162,25 +165,36 @@ describe("the taxonomy pages", () => {
     // The rest alphabetical, by the labels a person reads.
     const group = between(menu, `aria-label="${en.layout.more}"`, "</nav>");
     expect([...group.matchAll(/href="([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "/beeline-admin",
       "/areas",
       "/calendar",
-      "/design",
       "/exports",
       "/glossary",
-      "/jobs",
+      "/nomenclature",
       "/people",
       "/print-runs",
       "/programs",
-      "/registrations",
-      "/taxonomy",
-      "/unclaimed",
       "/specimens/upload",
     ]);
   });
 
+  it("sends the old /taxonomy addresses to Nomenclature's, query and all (beeline-j5x1)", async () => {
+    const app = await taxonomyApp();
+    for (const [from, to] of [
+      ["/taxonomy", "/nomenclature"],
+      ["/taxonomy?q=Lasioglossum&page=2", "/nomenclature?q=Lasioglossum&page=2"],
+      ["/taxonomy.csv", "/nomenclature.csv"],
+      ["/taxonomy/subgenus/Lasioglossum%20(Dialictus)", "/nomenclature/subgenus/Lasioglossum%20(Dialictus)"],
+    ]) {
+      const res = await app.request(from!);
+      expect(res.status, from).toBe(301);
+      expect(res.headers.get("location"), from).toBe(to);
+    }
+  });
+
   it("starts browsing where the tree first branches, counting specimens by determination of record", async () => {
     const app = await taxonomyApp();
-    const body = await page(app, "/taxonomy");
+    const body = await page(app, "/nomenclature");
     // Animalia, Arthropoda, Insecta and Hymenoptera each hold one thing; the
     // families below Hymenoptera are the first real choice.
     for (const [rank, name] of [["kingdom", "Animalia"], ["class", "Insecta"], ["order", "Hymenoptera"]] as const) {
@@ -203,7 +217,7 @@ describe("the taxonomy pages", () => {
     const app = await taxonomyApp({ admin: true });
     const all = (name: string) => html(`/specimens?taxon=${encodeURIComponent(name).replaceAll("%20", "+")}&scope=all`);
     // A remembered "my records" must not decide where a count of everyone's lands.
-    const index = await (await app.request("/taxonomy", { headers: { cookie: "beeline_scope=mine" } })).text();
+    const index = await (await app.request("/nomenclature", { headers: { cookie: "beeline_scope=mine" } })).text();
     expect(rowFor(index, "family", "Halictidae")).toContain(`<a href="${all("Halictidae")}">2</a>`);
     expect(rowFor(index, "family", "Apidae")).toContain(`<a href="${all("Apidae")}">1</a>`);
     // Nothing to open behind a zero.
@@ -221,7 +235,7 @@ describe("the taxonomy pages", () => {
 
   it("links a volunteer's counts to every record counted, since they can see them all", async () => {
     const app = await taxonomyApp();
-    const index = await page(app, "/taxonomy");
+    const index = await page(app, "/nomenclature");
     expect(rowFor(index, "family", "Halictidae")).toContain(`href="/specimens?taxon=Halictidae&amp;scope=all"`);
   });
 
@@ -229,7 +243,7 @@ describe("the taxonomy pages", () => {
     const app = await taxonomyApp();
     const body = await page(app, taxonHref({ rank: "genus", scientific_name: "Lasioglossum" }));
     const trail = between(body, 'class="breadcrumbs"', "</nav>");
-    expect(trail).toContain(`href="/taxonomy"`);
+    expect(trail).toContain(`href="/nomenclature"`);
     expect(trail).toContain(`href="${taxonHref({ rank: "family", scientific_name: "Halictidae" })}"`);
     expect(body).toContain(en.taxonomy.specimens(2));
     expect(body).toContain(en.taxonomy.determinedHere(1, "genus"));
@@ -310,19 +324,19 @@ describe("the taxonomy pages", () => {
     expect(rowFor(genus, "species", "Xeromelecta californica")).toContain(en.taxonomy.nowCalled);
 
     // The index counts them and lists them; nothing has moved yet.
-    const index = await page(app, "/taxonomy");
+    const index = await page(app, "/nomenclature");
     expect(index).toContain(en.taxonomy.summary.decided(3));
     expect(index).toContain(en.taxonomy.summary.moved(0));
-    const list = await page(app, "/taxonomy?decided=decided");
+    const list = await page(app, "/nomenclature?decided=decided");
     expect(list).toContain(en.taxonomy.found(3));
-    expect(await page(app, "/taxonomy?decided=moved")).toContain(en.taxonomy.found(0));
+    expect(await page(app, "/nomenclature?decided=moved")).toContain(en.taxonomy.found(0));
 
     // A later fetch accepts Xeromelecta californica again: the page says so where the decision is, and the worklist has it.
     await conn.run("UPDATE ecdysis_taxon SET status = 'accepted', accepted_tid = tid WHERE tid = 1645055");
     const moved = await page(app, taxonHref({ rank: "species", scientific_name: "Xeromelecta californica" }));
     expect(moved).toContain(en.taxonomy.decision.moved);
     expect(moved).toContain("the departure can be retired");
-    expect(await page(app, "/taxonomy?decided=moved")).toContain(en.taxonomy.found(1));
+    expect(await page(app, "/nomenclature?decided=moved")).toContain(en.taxonomy.found(1));
 
     // Restated wholesale, so this comes last. A bare DOI links through doi.org; anything that is not http(s) or a DOI is text, not a link.
     await applyTaxonCuration(conn, [
@@ -339,7 +353,7 @@ describe("the taxonomy pages", () => {
 
   it("says the thesaurus is not loaded rather than calling every name absent", async () => {
     const app = await taxonomyApp({ thesaurus: false });
-    const body = await page(app, "/taxonomy");
+    const body = await page(app, "/nomenclature");
     expect(body).toContain(en.taxonomy.notLoaded.replaceAll("'", "&#39;"));
     expect(body).not.toContain(en.taxonomy.chip.absent);
     expect(body).not.toContain(`name="standing"`);
@@ -350,38 +364,38 @@ describe("the taxonomy pages", () => {
   it("turns the index into a list when a name or a standing is asked for", async () => {
     const app = await taxonomyApp();
 
-    const outdated = await page(app, "/taxonomy?standing=synonym");
+    const outdated = await page(app, "/nomenclature?standing=synonym");
     expect(outdated).toContain(en.taxonomy.found(2));
     expect(rowFor(outdated, "species", "Xeromelecta californica")).toContain(
       `href="${taxonHref({ rank: "genus", scientific_name: "Xeromelecta" })}"`,
     );
     expect(outdated).not.toContain(`href="${taxonHref({ rank: "species", scientific_name: "Lasioglossum tenax" })}"`);
 
-    const named = await page(app, "/taxonomy?q=TENAX");
+    const named = await page(app, "/nomenclature?q=TENAX");
     expect(named).toContain(en.taxonomy.found(1));
     expect(named).toContain(`href="${taxonHref({ rank: "species", scientific_name: "Lasioglossum tenax" })}"`);
 
     // A name is never read as a pattern.
-    expect(await page(app, "/taxonomy?q=%25")).toContain(en.taxonomy.found(0));
+    expect(await page(app, "/nomenclature?q=%25")).toContain(en.taxonomy.found(0));
   });
 
   it("addresses a name by rank and name, which a rebuild does not redraw", async () => {
     const app = await taxonomyApp();
     expect(taxonHref({ rank: "subgenus", scientific_name: "Lasioglossum (Dialictus)" })).toBe(
-      "/taxonomy/subgenus/Lasioglossum%20(Dialictus)",
+      "/nomenclature/subgenus/Lasioglossum%20(Dialictus)",
     );
-    await page(app, "/taxonomy/subgenus/Lasioglossum%20(Dialictus)");
-    expect((await app.request("/taxonomy/genus/Nomada")).status).toBe(404);
+    await page(app, "/nomenclature/subgenus/Lasioglossum%20(Dialictus)");
+    expect((await app.request("/nomenclature/genus/Nomada")).status).toBe(404);
     // The right name at the wrong rank is not that name.
-    expect((await app.request("/taxonomy/species/Lasioglossum")).status).toBe(404);
+    expect((await app.request("/nomenclature/species/Lasioglossum")).status).toBe(404);
   });
 
   it("downloads the whole tree as CSV, in the order the pages browse it (beeline-7dve)", async () => {
     // An authorship with a comma in it, as most have, so the row is quoted.
     await conn.run(`UPDATE animal SET authorship = 'Radoszkowski, 1862' WHERE scientific_name = 'Bombus vosnesenskii'`);
     const app = await taxonomyApp();
-    expect(await page(app, "/taxonomy")).toContain(`<a href="/taxonomy.csv">${en.taxonomy.csv}</a>`);
-    const res = await app.request("/taxonomy.csv");
+    expect(await page(app, "/nomenclature")).toContain(`<a href="/nomenclature.csv">${en.taxonomy.csv}</a>`);
+    const res = await app.request("/nomenclature.csv");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/csv");
     expect(res.headers.get("content-disposition")).toMatch(/filename="beeline-taxonomy/);
@@ -440,7 +454,7 @@ describe("the taxonomy pages", () => {
   it("keeps its filters in the URL", () => {
     const query = { search: "zon", standing: "synonym", discoverlife: "elsewhere", decided: "moved", page: 2 } as const;
     expect(parseTaxonomyQuery(new URL(taxonomyHref(query), "http://x").searchParams)).toEqual(query);
-    expect(taxonomyHref({ search: "", standing: "any", discoverlife: "any", decided: "any", page: 1 })).toBe("/taxonomy");
+    expect(taxonomyHref({ search: "", standing: "any", discoverlife: "any", decided: "any", page: 1 })).toBe("/nomenclature");
     expect(parseTaxonomyQuery(new URLSearchParams("standing=octarine&decided=maybe&page=0"))).toEqual({
       search: "",
       standing: "any",
@@ -487,7 +501,7 @@ describe("the Discover Life column", () => {
 
   it("says a species is outdated and what Discover Life uses instead", async () => {
     await checklist();
-    const body = await page(await taxonomyApp(), "/taxonomy?q=Xeromelecta");
+    const body = await page(await taxonomyApp(), "/nomenclature?q=Xeromelecta");
     expect(plain(cell(body, "species", "Xeromelecta californica"))).toBe(`${en.taxonomy.discoverLife.synonym} ${en.taxonomy.discoverLife.nowCalled} Brachymelecta californica`);
     expect(en.taxonomy.discoverLife.synonym).toBe("Junior synonym");
     // The accepted name links to its page in Discover Life.
@@ -496,7 +510,7 @@ describe("the Discover Life column", () => {
 
   it("says a species is not in Discover Life, and says nothing of one it accepts where the tree files it", async () => {
     await checklist();
-    const body = await page(await taxonomyApp(), "/taxonomy?q=Lasioglossum");
+    const body = await page(await taxonomyApp(), "/nomenclature?q=Lasioglossum");
     expect(plain(cell(body, "species", "Lasioglossum aspilurum"))).toBe(en.taxonomy.discoverLife.absent);
     expect(plain(cell(body, "species", "Lasioglossum zonulum"))).not.toContain(en.taxonomy.discoverLife.filedUnder);
     expect(cell(body, "species", "Lasioglossum zonulum")).not.toContain("chip");
@@ -505,51 +519,51 @@ describe("the Discover Life column", () => {
   it("says where Discover Life files a species when the tree files it elsewhere", async () => {
     await checklist();
     const app = await taxonomyApp();
-    const body = await page(app, "/taxonomy?q=Lasioglossum");
+    const body = await page(app, "/nomenclature?q=Lasioglossum");
     // Another subgenus: the app files tenax where Discover Life does as it starts, so move it back.
     await refile("Lasioglossum tenax", "Lasioglossum");
-    const moved = await page(app, "/taxonomy?q=Lasioglossum");
+    const moved = await page(app, "/nomenclature?q=Lasioglossum");
     expect(plain(cell(moved, "species", "Lasioglossum tenax"))).toBe(`${en.taxonomy.discoverLife.filedUnder} Lasioglossum (Dialictus)`);
     // Where Discover Life files it, a species needs nothing said.
     expect(cell(body, "species", "Lasioglossum tenax")).not.toContain("chip");
     expect(plain(cell(body, "species", "Lasioglossum tenax"))).not.toContain(en.taxonomy.discoverLife.filedUnder);
     // Another genus.
-    const bombus = await page(app, "/taxonomy?q=Bombus");
+    const bombus = await page(app, "/nomenclature?q=Bombus");
     expect(plain(cell(bombus, "species", "Bombus vosnesenskii"))).toBe(`${en.taxonomy.discoverLife.filedUnder} Andrena`);
     // No subgenus, though the tree has filed it under one.
     await refile("Lasioglossum zonulum", "Lasioglossum (Dialictus)");
-    const under = await page(app, "/taxonomy?q=Lasioglossum");
+    const under = await page(app, "/nomenclature?q=Lasioglossum");
     expect(plain(cell(under, "species", "Lasioglossum zonulum"))).toBe(`${en.taxonomy.discoverLife.filedUnder} Lasioglossum`);
   });
 
   it("says whether Discover Life has a genus or a subgenus", async () => {
     await checklist();
     const app = await taxonomyApp();
-    const halictidae = await page(app, "/taxonomy?q=Lasioglossum");
+    const halictidae = await page(app, "/nomenclature?q=Lasioglossum");
     expect(cell(halictidae, "genus", "Lasioglossum")).not.toContain("chip");
-    const apidae = await page(app, "/taxonomy?q=Bombus");
+    const apidae = await page(app, "/nomenclature?q=Bombus");
     expect(plain(cell(apidae, "genus", "Bombus"))).toBe(en.taxonomy.discoverLife.absent);
-    const genus = await page(app, "/taxonomy?q=Lasioglossum");
+    const genus = await page(app, "/nomenclature?q=Lasioglossum");
     expect(cell(genus, "subgenus", "Lasioglossum (Dialictus)")).not.toContain("chip");
     await conn.run(`UPDATE animal SET scientific_name = 'Lasioglossum (Nowhere)' WHERE scientific_name = 'Lasioglossum (Dialictus)'`);
-    const lost = await page(app, "/taxonomy?q=Lasioglossum");
+    const lost = await page(app, "/nomenclature?q=Lasioglossum");
     expect(plain(cell(lost, "subgenus", "Lasioglossum (Nowhere)"))).toBe(en.taxonomy.discoverLife.absent);
   });
 
   it("says nothing of a name outside the bee families, absent or not", async () => {
     await checklist();
-    const body = await page(await taxonomyApp(), "/taxonomy?q=Rileya");
+    const body = await page(await taxonomyApp(), "/nomenclature?q=Rileya");
     expect(cell(body, "genus", "Rileya")).not.toContain("chip");
     expect(plain(cell(body, "genus", "Rileya"))).not.toContain(en.taxonomy.discoverLife.absent);
   });
 
   it("says plainly that the checklist is not loaded, and calls no name absent", async () => {
     const app = await taxonomyApp();
-    const body = await page(app, "/taxonomy");
+    const body = await page(app, "/nomenclature");
     expect(body).toContain(en.taxonomy.discoverLife.notLoaded.replaceAll("'", "&#39;"));
-    const genus = await page(app, "/taxonomy?q=Lasioglossum");
+    const genus = await page(app, "/nomenclature?q=Lasioglossum");
     expect(genus).not.toContain(en.taxonomy.discoverLife.absent);
-    const csv = await (await app.request("/taxonomy.csv")).text();
+    const csv = await (await app.request("/nomenclature.csv")).text();
     const [columns, ...lines] = parseCsv(csv.replace(/^﻿/, "")).filter((r) => !(r.length === 1 && r[0] === ""));
     const at = columns!.indexOf("discoverLifeStanding");
     const lasioglossum = lines.find((r) => r[1] === "Lasioglossum tenax")!;
@@ -570,7 +584,7 @@ describe("the Discover Life column", () => {
     expect(page1).toContain(`href="${html(discoverLifeHref("Lasioglossum zonulum"))}"`);
     const syn = await page(app, taxonHref({ rank: "species", scientific_name: "Xeromelecta californica" }));
     expect(syn).toContain(`href="${html(discoverLifeHref("Brachymelecta californica"))}"`);
-    const index = await page(app, "/taxonomy");
+    const index = await page(app, "/nomenclature");
     expect(index).toContain(en.taxonomy.aboutDiscoverLife.replaceAll("'", "&#39;"));
     expect(index).toContain('href="/glossary#discover-life"');
     expect(index).toContain(en.taxonomy.discoverLife.fetched("v57.0").replaceAll("'", "&#39;"));
@@ -595,7 +609,7 @@ describe("the Discover Life column", () => {
   it("reads a genus Discover Life writes with its unsure marker as present", async () => {
     await checklist();
     await conn.run(`UPDATE discoverlife_name SET name = 'Lasioglossum_sensu_lato' WHERE name = 'Lasioglossum' AND rank = 'genus'`);
-    const body = await page(await taxonomyApp(), "/taxonomy?q=Lasioglossum");
+    const body = await page(await taxonomyApp(), "/nomenclature?q=Lasioglossum");
     expect(cell(body, "genus", "Lasioglossum")).not.toContain("chip");
   });
 
@@ -603,13 +617,13 @@ describe("the Discover Life column", () => {
     await checklist();
     await dl("Xeromelecta californica", "species", "synonym", "Apis mellifera", "Apis", null, "Apidae");
     const app = await taxonomyApp();
-    const row = cell(await page(app, "/taxonomy?q=Xeromelecta"), "species", "Xeromelecta californica");
+    const row = cell(await page(app, "/nomenclature?q=Xeromelecta"), "species", "Xeromelecta californica");
     expect(plain(row)).toBe(`${en.taxonomy.discoverLife.synonym} ${en.taxonomy.discoverLife.nowCalled} Apis mellifera, Brachymelecta californica`);
     for (const name of ["Apis mellifera", "Brachymelecta californica"]) expect(row).toContain(`href="${html(discoverLifeHref(name))}"`);
     expect(row).not.toContain("Apis+mellifera%2C");
     const own = await page(app, taxonHref({ rank: "species", scientific_name: "Xeromelecta californica" }));
     for (const name of ["Apis mellifera", "Brachymelecta californica"]) expect(own).toContain(`href="${html(discoverLifeHref(name))}"`);
-    const [columns, ...lines] = parseCsv((await (await app.request("/taxonomy.csv")).text()).replace(/^﻿/, "")).filter((r) => !(r.length === 1 && r[0] === ""));
+    const [columns, ...lines] = parseCsv((await (await app.request("/nomenclature.csv")).text()).replace(/^﻿/, "")).filter((r) => !(r.length === 1 && r[0] === ""));
     expect(lines.find((r) => r[1] === "Xeromelecta californica")![columns!.indexOf("discoverLifeAcceptedName")]).toBe("Apis mellifera, Brachymelecta californica");
   });
 
@@ -622,7 +636,7 @@ describe("the Discover Life column", () => {
 
   it("counts a name above the genera outside the bee families as not a bee", async () => {
     await checklist();
-    const body = await page(await taxonomyApp(), "/taxonomy?discoverlife=bycatch");
+    const body = await page(await taxonomyApp(), "/nomenclature?discoverlife=bycatch");
     expect(body).toContain(`<tr><td><a href="${taxonHref({ rank: "family", scientific_name: "Eurytomidae" })}"`);
     expect(body).not.toContain(`<tr><td><a href="${taxonHref({ rank: "family", scientific_name: "Halictidae" })}"`);
     // What is above a bee family holds bees, so it is neither.
@@ -632,7 +646,7 @@ describe("the Discover Life column", () => {
   });
 
   it("says the checklist is not loaded when a Discover Life filter is chosen, even with no row shown", async () => {
-    const body = await page(await taxonomyApp(), "/taxonomy?discoverlife=absent");
+    const body = await page(await taxonomyApp(), "/nomenclature?discoverlife=absent");
     expect(body).toContain(en.taxonomy.discoverLife.notLoaded.replaceAll("'", "&#39;"));
     expect(body).toContain(en.taxonomy.nothingFound);
   });
@@ -641,10 +655,10 @@ describe("the Discover Life column", () => {
     await checklist();
     const app = await taxonomyApp();
     const names = async (state: string) => {
-      const body = await page(app, `/taxonomy?discoverlife=${state}`);
-      return [...body.matchAll(/href="\/taxonomy\/[a-z]+\/([^"]+)"/g)].map((m) => decodeURIComponent(m[1]!));
+      const body = await page(app, `/nomenclature?discoverlife=${state}`);
+      return [...body.matchAll(/href="\/nomenclature\/[a-z]+\/([^"]+)"/g)].map((m) => decodeURIComponent(m[1]!));
     };
-    expect(await page(app, "/taxonomy")).toContain('<select id="discoverlife" name="discoverlife">');
+    expect(await page(app, "/nomenclature")).toContain('<select id="discoverlife" name="discoverlife">');
     expect(await names("synonym")).toContain("Xeromelecta californica");
     expect(await names("synonym")).not.toContain("Lasioglossum zonulum");
     expect(await names("absent")).toContain("Lasioglossum aspilurum");
@@ -652,20 +666,20 @@ describe("the Discover Life column", () => {
     expect(await names("bycatch")).toContain("Rileya");
     expect(await names("bycatch")).not.toContain("Bombus");
     expect(await names("accepted")).toContain("Lasioglossum zonulum");
-    const select = between(await page(app, "/taxonomy"), '<select id="discoverlife"', "</select>");
+    const select = between(await page(app, "/nomenclature"), '<select id="discoverlife"', "</select>");
     expect(plain(select)).toBe(
       ["Any", "Accepted", "Junior synonym", "Not in Discover Life", "Filed elsewhere", "Not a bee"].join(" "),
     );
   });
 
   it("offers no Discover Life filter while the checklist is not loaded", async () => {
-    expect(await page(await taxonomyApp(), "/taxonomy")).not.toContain('name="discoverlife"');
+    expect(await page(await taxonomyApp(), "/nomenclature")).not.toContain('name="discoverlife"');
   });
 
   it("writes it to the CSV beside the Ecdysis columns", async () => {
     await checklist();
     const app = await taxonomyApp();
-    const [columns, ...lines] = parseCsv((await (await app.request("/taxonomy.csv")).text()).replace(/^﻿/, "")).filter((r) => !(r.length === 1 && r[0] === ""));
+    const [columns, ...lines] = parseCsv((await (await app.request("/nomenclature.csv")).text()).replace(/^﻿/, "")).filter((r) => !(r.length === 1 && r[0] === ""));
     const rec = (name: string) => Object.fromEntries(lines.find((r) => r[1] === name)!.map((v, i) => [columns![i], v]));
     expect(rec("Xeromelecta californica")).toMatchObject({
       discoverLifeStanding: "junior synonym", discoverLifeAcceptedName: "Brachymelecta californica", discoverLifeFiledUnder: "",

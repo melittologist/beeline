@@ -720,10 +720,10 @@ export function DesignComponents({ m }: { m: Messages }) {
         <Breadcrumbs
           label="Filed under"
           trail={[
-            { href: "/taxonomy", label: "Taxonomy" },
-            { href: "/taxonomy/class/Insecta", label: <TaxonName rank="class" scientificName="Insecta" /> },
-            { href: "/taxonomy/family/Halictidae", label: <TaxonName rank="family" scientificName="Halictidae" /> },
-            { href: "/taxonomy/genus/Lasioglossum", label: <TaxonName rank="genus" scientificName="Lasioglossum" /> },
+            { href: "/nomenclature", label: "Nomenclature" },
+            { href: "/nomenclature/class/Insecta", label: <TaxonName rank="class" scientificName="Insecta" /> },
+            { href: "/nomenclature/family/Halictidae", label: <TaxonName rank="family" scientificName="Halictidae" /> },
+            { href: "/nomenclature/genus/Lasioglossum", label: <TaxonName rank="genus" scientificName="Lasioglossum" /> },
           ]}
         />
       </Specimen>

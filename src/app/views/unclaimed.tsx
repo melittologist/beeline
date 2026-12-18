@@ -14,6 +14,7 @@ import {
   PageHeader,
   TextField,
 } from "./components/index.js";
+import { PeopleTabs } from "./people-tabs.js";
 
 /**
  * Collectors Beeline does not know (beeline-e85): observers grouped by the
@@ -74,6 +75,7 @@ export function UnclaimedPage({
         lede={u.intro}
         meta={listing.observers > 0 ? u.summary(listing.records, listing.observers, listing.active_records) : undefined}
       />
+      <PeopleTabs m={m} current="unclaimed" />
       {problem !== undefined && <Callout tone="blocking">{u.problem(problem)}</Callout>}
       {notice !== undefined && (
         <Callout tone="success">

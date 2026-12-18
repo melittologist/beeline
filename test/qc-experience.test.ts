@@ -146,7 +146,8 @@ describe("the front page", () => {
     const { app } = await qcApp();
     const body = await (await app.request("/")).text();
     // One heading says what is wrong, how many samples, and that it blocks printing; the instruction follows once.
-    expect(headings(body)).toEqual(["No locality · 2 blocks printing", "Labels on their way · 2"]);
+    // Labels on their way counts labels, since that is what it names (beeline-wep0): A-8's 4 and B-11's 2.
+    expect(headings(body)).toEqual(["No locality · 2 blocks printing", "Labels on their way · 6"]);
     // The summary line is gone: the headings are the counts.
     expect(body).not.toMatch(/\d samples? needs? attention/);
     const missing = section(body, "No locality");
@@ -576,7 +577,8 @@ describe("the front page", () => {
     void bob;
     const body = await (await app.request("/")).text();
     // Nothing flagged — but the repaired sample is now waiting, so its section stays.
-    expect(headings(body)).toEqual(["Labels on their way · 4"]);
+    // Four samples' labels: A-8's 4, B-11's 2, and 3 each for A-7 and B-12.
+    expect(headings(body)).toEqual(["Labels on their way · 12"]);
     expect(allListed(body)).toContain("A-7");
     // Print everything and the table goes, with thanks.
     await conn.run(`INSERT INTO specimen (sample_id, specimen_number)

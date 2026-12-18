@@ -67,6 +67,13 @@ export function parseTaxonomyQuery(params: URLSearchParams): TaxonomyQuery {
 export const isFiltering = (query: TaxonomyQuery): boolean =>
   query.search !== "" || query.standing !== "any" || query.discoverlife !== "any" || query.decided !== "any";
 
+/**
+ * Where the animal names live: the Nomenclature page's Animals tab, called
+ * Taxonomy and served at /taxonomy until beeline-j5x1, whose addresses
+ * redirect here (src/app/server.tsx).
+ */
+export const NOMENCLATURE = "/nomenclature";
+
 export function taxonomyHref(query: TaxonomyQuery, overrides: Partial<TaxonomyQuery> = {}): string {
   const q = { ...query, ...overrides };
   const params = new URLSearchParams();
@@ -76,7 +83,7 @@ export function taxonomyHref(query: TaxonomyQuery, overrides: Partial<TaxonomyQu
   if (q.decided !== "any") params.set("decided", q.decided);
   if (q.page > 1) params.set("page", String(q.page));
   const s = params.toString();
-  return s === "" ? "/taxonomy" : `/taxonomy?${s}`;
+  return s === "" ? NOMENCLATURE : `${NOMENCLATURE}?${s}`;
 }
 
 export interface TaxonRef {
@@ -86,7 +93,7 @@ export interface TaxonRef {
 
 /** One node's page. */
 export const taxonHref = (taxon: TaxonRef): string =>
-  `/taxonomy/${encodeURIComponent(taxon.rank)}/${encodeURIComponent(taxon.scientific_name)}`;
+  `${NOMENCLATURE}/${encodeURIComponent(taxon.rank)}/${encodeURIComponent(taxon.scientific_name)}`;
 
 /**
  * The specimens under a node, on the specimen listing. It names every

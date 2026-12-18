@@ -28,6 +28,7 @@ import type { KeyListing } from "../api-keys.js";
 import type { PersonRegistration } from "../registrations.js";
 import { EXPERT_REASON_MAX, type ExpertStanding } from "../../expert-determiners.js";
 import { KeysTable } from "./keys.js";
+import { PeopleTabs } from "./people-tabs.js";
 import {
   Absent,
   AtlasMark,
@@ -313,6 +314,7 @@ export function Roster({
   return (
     <>
       <PageHeader title={p.heading} lede={p.intro} meta={<a href="/people/new">{m.addPerson.link}</a>} />
+      <PeopleTabs m={m} current="people" />
 
       <div class="listing-toolbar">
         <SearchForm action="/people" params={rosterParams(query)} value={query.search} label={p.search} placeholder={p.searchHint} />

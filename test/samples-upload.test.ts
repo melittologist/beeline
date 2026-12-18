@@ -476,7 +476,8 @@ describe("the upload page and the file with notes", () => {
     expect(html).toContain(esc(p.samplesHeld(1, p.split(1, 0, 0))));
     expect(html).toContain(esc(p.samplesCantUse(2, p.split(1, 1, 0))));
     expect(html).toContain(esc(p.samplesDiffer(1, p.split(1, 0, 0))));
-    expect(html).toContain(esc(p.samplesUnknownCollectors(p.samplesUnknownCollector("Zed Zebra", 1))));
+    expect(html).toContain(esc(p.collectorsHeading));
+    expect(html).toContain(esc(p.collectorSpellings("Zed Zebra", 1)));
     expect(html).toContain(esc(p.samplesNothingChanged));
     expect(html).toContain(`${location}/notes`);
     expect(html).not.toContain("UP-1");

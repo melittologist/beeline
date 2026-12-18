@@ -72,6 +72,67 @@ A decision is made by `POST /registrations/:id/link`, `/none` or `/unlink`, whic
 
 A failed run is retried every 15 minutes until 5am, like every night job, which is about a dozen requests at worst.
 
+## Membership from the registration
+
+Everyone Ideal Logic returns is enrolled in Master Melittology (`MM`), which Paul confirmed and Peter decided on 2026-12-17. The atlas affiliation field is unreliable, so a step of the nightly job (`src/membership-from-registration.ts`, beeline-w8ab.11) sets a membership from two things in the registration: the **address atlas**, the program `atlas_region` gives for the home address's country and state or province (none where there is no address, the region is unknown or no atlas covers it), and the **answers**, the atlases the registrant ticked, less "No Atlas Affiliation", which means none.
+
+| Address atlas | Answers | Membership set |
+|---|---|---|
+| A | none | A |
+| A | include A | A |
+| A | some, not A | none: address and answer disagree, left for staff |
+| none | exactly one | that one |
+| none | several | none: ambiguous |
+| none | none | `MM` |
+
+**The address.** It is read as a region (`Registrant.region`, `parseRegistrant`), a country and a state or province that exist even when the registration has no street, unlike `address`, which the mailing code needs whole. A US state beside a Canadian-shaped postal code contradicts itself and says no atlas, as does a region `atlas_region` does not know.
+
+**It only fills a gap, and never revises.** A person who already has a `person_membership` row, or any `home_atlas` row in either overlay file (an empty one too, which is how staff clear it), is never changed: staff's answer wins. Each overlay row is resolved to a person with the overlay's own resolver, so a row written under an old name or an iNaturalist account still blocks. A membership the job set is never changed by the job afterwards; staff change it as any other.
+
+**It writes the store directly, not through the overlay.** The links to registrations are not replayed onto a rebuilt store either (`schema/014`), the overlay cannot name a person who shares a name and has no account, the curated copy is public, and a row the job wrote to the overlay would look like a staff decision to the job itself. So the job appends to the person change log with the source `ideal_logic_registrants`, the author "Beeline nightly (Ideal Logic)" and the reason "home address and atlas answer", and then inserts into `person_membership` (`ON CONFLICT DO NOTHING`). It does all of this in one turn of the queue of decisions about people (`src/app/decision-queue.ts`, shared with the web app), reading the links to registrations, both overlays and the memberships inside that turn, so a staff unlink, "none" or relink, or a staff answer made while the job ran, wins.
+
+**The log is written first.** If it cannot be written, no membership is set. If an insert then fails, the log says more than the store, and the app's reconciliation at startup (`recordPersonChanges` in `src/app/main.ts`) records the difference, as a change from the membership the log holds to none, because it compares the store with what the log last said. A person the log cannot name (a shared name and no account) is not set and is left for staff.
+
+Only the program is stored. The detail carries counts and program codes only, sorted by program code, for example: "memberships: 14 set (MM 4: 3 in a place with no atlas, 1 with no usable address, OBA 7, WaBA 3), 1 left for staff (address and answer disagree), 0 ambiguous". Two suffixes appear only when above 0, in this order: ", N left for staff (no name to log under)" and ", N already decided by staff". In dry-run "set" reads "would be set". Where the step fails, the log has the error's name and the detail has fixed text; the message is never kept.
+
+**The step.** It is a tolerant step of the `ideal-logic-registrants` job, run on the job's one fetch (no extra request) and **before** the announcements step, since a new membership makes a person qualify for the group that same night. `MEMBERSHIP_FROM_REGISTRATION` is `off` (the default; the detail says so), `dry-run` (counts, "would be set", writes nothing) or `on`. [The runbook](../runbooks/membership-from-registration.md) gives the order to switch it on in.
+
+## The announcements group
+
+The weekly communique goes to one Google Group, announcements@melittologist.org (beeline-w8ab.9). It replaces OSU's Mailman list. Staff moved the Mailman list's subscribers into the group by hand, once. From then on a step of the nightly job (`src/announcements.ts`) adds each **new** registration that belongs, so nobody keeps a roster by hand.
+
+**Who belongs.** A registration belongs in the group when it answered the atlas question (`atlases` is not empty; "No Atlas Affiliation" counts as an answer), or when it is linked (`person_registration`) to a person who belongs to any program (`person_membership`). The second rule matters: 46 people who collected in 2026 are linked but never answered the atlas question. A registration with neither, such as someone who signed up only for a workshop, is never added.
+
+**Which registrations are new.** Only registrations that did not exist at cutover are ever added, since everyone before it comes from the Mailman list. The first night the step runs in any mode but `off`, it stores a **baseline** (`announcement_baseline`, `schema/182`): the id and the email fingerprint of every registration in that night's fetch, not only those `ideal_logic_registrant` keeps. It adds nobody that night. After that a registration is new when its id is not in the baseline and its fingerprint is not either, so a second registration at an old address is not new. No date is used, because `first_seen_at` is unreliable: an old registration gains its row only when it is first kept. The baseline has a gap: `parseRegistrant` drops a record with no name or no email address, so its id is missing from the baseline, and if it later gains them it counts as new. The baseline must be taken before staff export the Mailman list, so that nobody falls between the two.
+
+**Never added twice.** `announcement_addition` records every registration the step has acted on, by registration id and with its fingerprint. A registration with a row is never sent again, and a new registration whose fingerprint matches a row is skipped, so a person with a second registration is not added twice. Rows are kept for registrations that have since left Ideal Logic, on purpose: a person who left the group by choice must not be added again. Keying by id means that changing `REGISTRATION_EMAIL_KEY` re-adds nobody; it only loses the second-registration skip until rows made under the new key exist.
+
+A row is written before the request to Google and deleted again only where Google definitely did not add the person (a rate limit, a refusal, a failed sign-in): that person waits for the next night. Where the outcome is unknown (a 5xx, a network error or a timeout on the request) the row stays and the detail counts it. So a crash, or one of those, leaves a person recorded who may not have been added: missed, never added twice, which is the direction the plan prefers. Staff add such a person by hand if they are not in the group.
+
+**The step.** It is a step of the 1am `ideal-logic-registrants` job and reuses that job's fetch, so it costs no extra requests of Ideal Logic's day. It is a tolerant step: its failure is recorded and shown on `/jobs` but does not fail the run, because a failed run is retried every 15 minutes and each retry spends a request. The settings are in `src/app/config.ts`:
+
+- `BEELINE_GROUPS_KEY`, the JSON key of the service account that holds the Workspace Groups Admin role, and `ANNOUNCEMENTS_GROUP`, the group's address. They are set together or not at all.
+- `ANNOUNCEMENTS_MODE`: `off` (the default), `dry-run` or `add`.
+- `ANNOUNCEMENTS_CAP`: the most one night may add, 25 unless raised.
+- `REGISTRATION_EMAIL_KEY`, which the step needs to make fingerprints. Without it the step does nothing and says so.
+
+Each run: fill the baseline if it is empty and stop; work out the new registrations that belong, less those in `announcement_addition`; **check the group**, in `dry-run` and `add` both, by signing in and listing one member (if that fails, the step fails and writes nothing, which catches a wrong group address or a lost role before anyone is marked); fail without adding anybody if more than the cap are to be added (a handful a night is expected, and hundreds means something is wrong); in `dry-run`, report the count and stop; in `add`, add each address with a request whose body holds the address (the address is never in a URL), a few a second. The answers:
+
+| Google answers | What Beeline does |
+| --- | --- |
+| 200 | Records `added`. |
+| 409, already a member (for instance staff added them) | Records `added`, and counts it apart in the detail. |
+| 400, the address is rejected | Records `refused`, and does not try again. |
+| 404, the group is gone | Fails the step. Nobody is marked for it. |
+| 401, or 403 for a reason that is not a rate limit | Fails the step. |
+| 429, or 403 with the reason `rateLimitExceeded`, `userRateLimitExceeded` or `quotaExceeded`, or a 5xx, or a network error | Stops the step. Those not yet tried wait for the next night. |
+
+The detail holds counts only, for example "announcements: 3 added, 1 already a member, 0 refused". The service account signs in as itself with the scope `admin.directory.group.member`, with no domain-wide delegation (`signedAssertion`, `src/drive-service-account.ts`).
+
+**The address rule holds here too.** Addresses are in memory for the run only. Errors and detail carry fixed text, a status and a count, never an address, a name, or Google's message, which can quote the address. The step reads one thing from Google's error body, the `reason` of a 403, and drops the rest. It does not use `check` or the sign-in error of `src/drive-service-account.ts`, which quote Google's answer. Requests refuse redirects, and the groups client refuses to send its assertion to a token address that is not https. A thrown network error is replaced, so its `cause` reaches no log. What does hold the addresses is Google's own admin audit log, which is Google's and cannot be avoided. `test/announcements.test.ts` feeds marker addresses through every outcome and searches every table, the run details and the captured logs for them.
+
+**A restore** from an older backup loses the recent `announcement_addition` rows, so a person who left the group in that window would be added again. How to switch the step on is in [the runbook](../runbooks/announcements-group.md).
+
 ## The download of a print run's addresses
 
 Staff cut a run's sheets apart and mail each collector their labels, so the run's page has a button that downloads a CSV of the collectors' mailing addresses for a mail merge (beeline-w8ab.3, `POST /print-runs/:id/addresses.csv`, `src/app/print-run-addresses.ts`). It is a POST so that a browser prefetch cannot spend one of the day's requests, and the button shows only where `config.idealLogic` holds a client. The request makes its cheap checks first: the caller is an admin, a client is configured, and the run exists and is not canceled. It then asks the store whether any primary collector of the run is linked to a registration, and if none is, it does not call Ideal Logic at all. Otherwise it calls `fetchRegistrants()`, which can take up to a minute. Only after the answer arrives does it reload the run, refusing with 409 if the run was canceled meanwhile, and read the collectors, their label counts, the printed collector lines and their registration links together in one transaction, so a link corrected during the wait is used and the reads cannot disagree. It matches each collector to a registrant, builds the file in memory and sends it with `Cache-Control: no-store`. The client shares a fetch that is still under way with any call that arrives meanwhile, so a double click or a download during the night's job costs one request, and it forgets the answer the moment the fetch settles. Nothing is written to disk, and the one log line says who downloaded which run and how many rows had an address, never a name or an address.

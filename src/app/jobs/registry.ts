@@ -46,9 +46,12 @@ import { basename, join } from "node:path";
 import { GBIF_ACCEPT_LOSS_JOB, describeGbif, gbifTrouble, readGbif, type ReadGbifOptions } from "../../load-gbif.js";
 import { describeDiscoverLife, refreshDiscoverLife } from "../../load-discoverlife.js";
 import { fetchEcdysisTaxonomyInChild } from "../../fetch-ecdysis-taxonomy-child.js";
-import type { Job, JobContext } from "./framework.js";
+import { JobInterrupted, type Job, type JobContext } from "./framework.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { APPLY_JOB, applyPending, applyWaiting, describeApply } from "../samples-upload-apply.js";
+import { runAnnouncements } from "../../announcements.js";
+import type { DecisionQueue } from "../decision-queue.js";
+import { runMembershipFromRegistration } from "../../membership-from-registration.js";
 import { clearEmailFingerprints, describeRegistrants, recordEmailFingerprints, recordRegistrants } from "../../registrations.js";
 
 /** A fresh JWT per run (src/inat-jwt.ts); a failed mint aborts the job. */
@@ -893,6 +896,9 @@ export function buildJobs(
         | "ecdysisDir"
         | "idealLogic"
         | "registrationEmailKey"
+        | "announcements"
+        | "membershipFromRegistration"
+        | "personOverlayPath"
         | "driveBackup"
         | "oldBeeline"
         | "backupsDir"
@@ -905,7 +911,7 @@ export function buildJobs(
       >
     >,
   /** What a job needs that is not configuration: the print runs' connection, which the app opens (src/app/main.ts). */
-  extras: { printConn?: DuckDBConnection } = {},
+  extras: { printConn?: DuckDBConnection; decisionQueue?: DecisionQueue; curatedOverlayPath?: string } = {},
 ): Job[] {
   const samplePaths: SampleLogPaths = { log: config.sampleChangesPath, journal: config.sampleJournalPath, state: config.sampleStatePath };
   return [
@@ -1217,7 +1223,57 @@ export function buildJobs(
           key === null
             ? cleared
             : `${await ctx.step("fingerprint emails", () => recordEmailFingerprints(ctx.db, registrants, key))} email fingerprints`;
-        return `${describeRegistrants(recorded)}; ${fingerprints}`;
+        // Memberships from the registrations (beeline-w8ab.11), before the
+        // announcements group, which a person with a new membership now
+        // qualifies for. Tolerant for the same reason, and its detail is
+        // counts and program codes only.
+        const memberships = await tolerantStep(ctx, "memberships from registrations", async (onFailure) => {
+          try {
+            const result = await runMembershipFromRegistration(
+              ctx.db,
+              ctx.conn,
+              registrants,
+              config.membershipFromRegistration ?? "off",
+              {
+                overlay: config.personOverlayPath ?? deploymentPath("data/person-overlay.csv"),
+                curatedOverlay: extras.curatedOverlayPath,
+                changeLog: config.personChangesPath,
+              },
+              extras.decisionQueue,
+            );
+            if (result.failed) onFailure();
+            return result.detail;
+          } catch (err) {
+            // Only the kind of error is kept, never its message, which could
+            // carry an address.
+            console.error(`[ideal-logic-registrants] memberships step failed: ${err instanceof Error ? err.name : "not an Error"}`);
+            onFailure();
+            return "memberships: failed for a reason Beeline did not expect";
+          }
+        });
+        if (ctx.signal.aborted) throw new JobInterrupted("memberships from registrations (finished)");
+        // The announcements group (beeline-w8ab.9). Tolerant: trouble with
+        // Google is recorded and shown but does not fail the run, since a
+        // failed run is retried every 15 minutes and each retry spends a
+        // request of Ideal Logic's day. Everything it returns is fixed text.
+        const announcements = config.announcements ?? null;
+        const group =
+          announcements === null
+            ? "announcements: not set up"
+            : await tolerantStep(ctx, "announcements group", async (onFailure) => {
+                try {
+                  const result = await runAnnouncements(ctx.db, registrants, key, announcements, ctx.signal);
+                  if (result.failed) onFailure();
+                  return result.detail;
+                } catch {
+                  // Nothing from the error is kept: it could carry an address.
+                  onFailure();
+                  return "announcements: failed for a reason Beeline did not expect";
+                }
+              });
+        // A shutdown during the step ends the run as interrupted, not as a success.
+        if (ctx.signal.aborted) throw new JobInterrupted("announcements group (finished)");
+        return `${describeRegistrants(recorded)}; ${fingerprints}; ${memberships}; ${group}`;
       },
     },
     {

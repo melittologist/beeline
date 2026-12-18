@@ -339,7 +339,8 @@ describe("the print-run screens", () => {
     // demonstration, 2026-09-18).
     const { appFor, post } = await printApp();
     const home = async () => (await appFor("ash").request("/")).text();
-    const waiting = (page: string) => /<h2>Labels on their way · 1<\/h2>/.test(page);
+    // The heading counts the sample's 3 labels at every stage, in the run as before it (beeline-wep0).
+    const waiting = (page: string) => page.includes("<h2>Labels on their way · 3</h2>");
     expect(await home()).toContain("3 ready to print");
     expect(waiting(await home())).toBe(true);
 

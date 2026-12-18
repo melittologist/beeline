@@ -25,6 +25,7 @@ import {
   SelectField,
   TextField,
 } from "./components/index.js";
+import { PeopleTabs } from "./people-tabs.js";
 import { menuColumn } from "./listings.js";
 
 /**
@@ -262,6 +263,7 @@ export function RegistrationsPage({
   return (
     <>
       <PageHeader title={r.heading} lede={r.intro} />
+      <PeopleTabs m={m} current="registrations" />
       {problem !== undefined && <Callout tone="blocking">{r.problem(problem)}</Callout>}
       {notice !== undefined && <Callout tone="success">{notice}</Callout>}
 

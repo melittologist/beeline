@@ -838,6 +838,10 @@ dialog > :last-child { margin-bottom: 0; }
 .job-troubles h2 { font: var(--md-sys-typescale-title); margin: 0 0 var(--space-2); }
 .job-troubles h2 .icon { vertical-align: text-bottom; }
 .job-troubles ul { margin: 0; padding-left: var(--space-5); }
+
+/* Jobs on the admin page (beeline-dha8.3) carries the menu's alert symbol
+   when a job is failing: the symbol in the error colour, the link its own. */
+.admin-link h2 .icon { color: var(--md-sys-color-error); vertical-align: text-bottom; }
 .job-troubles li + li { margin-top: var(--space-3); }
 .job-troubles li p { margin: 0; }
 /* The run's own words: an error message, often long and unbroken. */
@@ -1191,3 +1195,13 @@ code.secret { user-select: all; overflow-wrap: anywhere; }
   background: #fff;
   border: 1px solid var(--md-sys-color-outline-variant);
 }
+/* Samples file, who a collector is: one radio group for each name. The boxes of a choice show only while it is picked,
+   so the table stays short, as the reprint page's send-to person box does. */
+.collector-who { border: 0; margin: 0; padding: 0; }
+.collector-who .who-choice { margin: var(--space-1) 0; }
+.collector-who .collector-names, .collector-who .collector-other { display: none; }
+.collector-who:has(input[type="radio"][value="add"]:checked) .collector-names { display: flex; flex-wrap: wrap; gap: 0 var(--space-3, 1rem); }
+.collector-who:has(input[type="radio"][value="other"]:checked) .collector-other { display: block; }
+/* Samples file, a linked name: Change (a form that opens) and Remove side by side, under the note. */
+.collector-link-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2, 0.5rem) var(--space-4, 1rem); }
+.collector-link-actions summary { cursor: pointer; padding: var(--space-1) 0; }

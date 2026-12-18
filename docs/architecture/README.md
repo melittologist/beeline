@@ -6,7 +6,7 @@ How each part of Beeline works, one file per area. Read the file for the area yo
 - [The app process, and its gate](the-app-process-and-its-gate.md) — `src/app/`, `src/app/theme/tokens.ts`
 - [The API and its keys](the-api-and-its-keys.md) — `src/app/api.ts`, `src/app/api-keys.ts`, `src/app/api-read.ts`, `src/app/api-people.ts`
 - [Browsing: scope, filters, sort](browsing-scope-filters-sort.md) — `src/app/listings.ts`, `src/app/views/listings.tsx`
-- [Loading an edited download](loading-an-edited-download.md) — `schema/047`, `src/app/upload-plan.ts`, `src/app/xlsx.ts`, `src/app/xlsx-reader.ts`, `src/app/upload-archive.ts`, `src/app/own-identification.ts`, `src/app/upload-drafts.ts`, `src/app/upload-notes.ts`, `src/app/xlsx-annotate.ts`, `src/app/views/uploads.tsx`, `src/app/samples-upload-plan.ts`, `src/app/samples-upload-apply.ts`, `src/app/samples-upload-change.ts`, `src/app/sample-workbook.ts`, `src/collector-match.ts`
+- [Loading an edited download](loading-an-edited-download.md) — `schema/047`, `src/app/upload-plan.ts`, `src/app/xlsx.ts`, `src/app/xlsx-reader.ts`, `src/app/upload-archive.ts`, `src/app/own-identification.ts`, `src/app/upload-drafts.ts`, `src/app/upload-notes.ts`, `src/app/xlsx-annotate.ts`, `src/app/views/uploads.tsx`, `src/app/samples-upload-plan.ts`, `src/app/samples-upload-apply.ts`, `src/app/samples-upload-change.ts`, `src/app/sample-workbook.ts`, `src/collector-match.ts`, `src/app/samples-upload-collectors.ts`, `schema/183`
 - [The front page](the-front-page.md) — `src/app/dashboard.ts`, `src/app/views/qc.tsx`
 - [Your bees](your-bees.md) — `schema/111_view_expert_identification.sql`, `src/app/your-bees.ts`, `src/app/views/your-bees.tsx`
 - [One record](one-record.md) — `src/app/record.ts`, `src/app/views/record.tsx`
@@ -26,7 +26,7 @@ How each part of Beeline works, one file per area. Read the file for the area yo
 - [What happened to a person, and when](what-happened-to-a-person-and-when.md) — `schema/040`, `schema/181`, `src/person-change.ts`, `src/expert-determiners.ts`
 - [And to a sample](and-to-a-sample.md) — `src/sample-change.ts`
 - [Delegation](delegation.md) — `src/app/acting.ts`
-- [Registrations, from Ideal Logic](ideal-logic.md) — `src/ideal-logic.ts`, `src/registrations.ts`, `src/link-register-emails.ts`, `schema/014`, `schema/104`
+- [Registrations, from Ideal Logic](ideal-logic.md) — `src/ideal-logic.ts`, `src/registrations.ts`, `src/link-register-emails.ts`, `src/announcements.ts`, `schema/014`, `schema/104`, `schema/182`
 - [Membership](membership.md)
 - [Events](events.md) — `schema/075_events.sql`, `schema/176_view_event_kind_unlisted.sql`, `src/event.ts`
 - [Programs](programs.md) — `src/app/programs.ts`, `src/app/views/programs.tsx`, `src/app/views/program-data.tsx`

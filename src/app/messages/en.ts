@@ -351,17 +351,16 @@ export const en = {
       calendar: "Calendar",
       howItWorks: "How Beeline works",
       people: "People",
-      design: "Design",
-      jobs: "Jobs",
-      taxonomy: "Taxonomy",
+      /** The staff's page that links to Jobs and Design (beeline-dha8.3). */
+      admin: "Admin",
+      /** The names specimens are determined to, renamed from Taxonomy (beeline-j5x1). */
+      nomenclature: "Nomenclature",
       programs: "Programs",
       areas: "Areas",
       printRuns: "Print runs",
       exports: "Exports",
       uploads: "Uploads",
       identify: "Identify specimens",
-      unclaimed: "Unknown collectors",
-      registrations: "Registrations",
     },
     /**
      * The menu's destinations beyond the records — reference pages and staff
@@ -410,7 +409,7 @@ export const en = {
     },
     /** The hamburger button left of the brand: reference pages and staff tools, and the nav on narrow screens. */
     menu: "Menu",
-    /** Said beside "Jobs" in the menu, and on the menu's button, when a job has something wrong (beeline-222u). */
+    /** Said beside "Admin" in the menu, on the menu's button, and beside Jobs on the admin page, when a job has something wrong (beeline-222u). */
     jobsFailing: "a job is failing",
     /** The avatar button that opens the account menu. */
     account: (login: string) => `Account: ${login}`,
@@ -1237,6 +1236,7 @@ export const en = {
     releasesLabelsEdit: "These dates are from a season that has settled. Saving a new specimen count releases its labels: once the nightly update has worked out its county and state from its coordinates, the next print run labels this sample's bees that have no label yet. Changing the coordinates, county, state or country sends it back to wait for that update.",
     trapCollectorNote: "has trap samples",
     fields: {
+      program: "Program",
       sampleNumber: "Sample number",
       collector: "Collector",
       otherCollector: (n: number) => `Collector ${n} (optional)`,
@@ -1254,6 +1254,8 @@ export const en = {
       locality: "Locality",
     },
     hints: {
+      program: "The program this sample was collected for. The form remembers the last one you chose.",
+      programChoose: "Choose a program",
       sampleNumber: "The next number in Oregon's series is filled in. Change it for another series or a trap code.",
       collector: "The first collector's name comes first on the label.",
       dateStart: "The day the traps went out.",
@@ -2442,14 +2444,40 @@ export const en = {
   },
 
   /**
-   * The taxonomy (/taxonomy, beeline-45v.5): the names specimens are
+   * Nomenclature (/nomenclature, beeline-45v.5; called Taxonomy until
+   * beeline-j5x1): the names specimens are
    * determined to, and how each stands in Ecdysis's list of names
    * (beeline-7gob; ITIS until 2026-10-23). Read by everyone, like the
    * glossary, so written for a volunteer who has never opened Ecdysis.
    * Curation will land on these same pages.
    */
   taxonomy: {
-    title: "Taxonomy",
+    title: "Nomenclature",
+    /** The tabs between the animals' names and the plants' (beeline-dha8.1). The label is read aloud, never shown. */
+    tabs: { label: "Kinds of names", animals: "Animals", plants: "Plants" },
+    /** The Plants tab (beeline-dha8.1): the floral hosts samples name, and old Beeline's plant list against them. */
+    plants: {
+      lede: "The plants that samples name as their floral host, and whether old Beeline's plant list covers each.",
+      search: "Plant",
+      searchHint: "Any part of a scientific name, a family or a common name.",
+      colName: "Plant",
+      colRank: "Rank",
+      colFamily: "Family",
+      colSamples: "Samples",
+      colList: "Old Beeline's plant list",
+      /** The list has an entry for this very taxon. */
+      listed: "Listed",
+      /** The list has no entry for the taxon but one above it, whose name follows this word. */
+      under: "Under",
+      /** In the rows' count's link, for a screen reader. */
+      samplesOf: (name: string) => `Samples with ${name} as their host plant`,
+      found: (total: number) => `${n(total)} ${total === 1 ? "plant" : "plants"}`,
+      nothingFound: "No plant matches. Try fewer letters.",
+      empty: "No sample names a host plant yet.",
+      /** Said under the table when some samples have a host that no row counts. */
+      leftOut: (count: number) =>
+        `${n(count)} ${count === 1 ? "sample has" : "samples have"} a host plant that is not counted here, because it is not a plant, iNaturalist no longer uses its name for one plant, or Beeline has not read it yet.`,
+    },
     intro:
       "The taxonomic names applied to specimens, organized under the program's taxonomy, and their status in the Ecdysis museum database.",
     aboutEcdysis: "More about Ecdysis.",
@@ -3219,9 +3247,73 @@ export const en = {
       samplesCantUse: (count: number, split: string) => `${n(count)} ${count === 1 ? "row" : "rows"} can't be used: see the notes in your file${split}.`,
       samplesDiffer: (count: number, split: string) => `${n(count)} existing ${count === 1 ? "sample differs" : "samples differ"} from what Beeline has${split}.`,
       samplesSame: (count: number, split: string) => `${n(count)} ${count === 1 ? "is" : "are"} the same as Beeline has${split}.`,
-      samplesUnknownCollectors: (names: string) =>
-        `Beeline doesn't know these collectors, or can't tell which person is meant: ${names}. Add them on the Unclaimed or People page, or name them by their id, and upload the file again.`,
-      samplesUnknownCollector: (name: string, rows: number) => `${name} (${n(rows)} ${rows === 1 ? "row" : "rows"})`,
+      /** Collectors the file names that Beeline can't place: listed for everyone who sees the upload. */
+      collectorsHeading: "Collectors Beeline doesn't know",
+      collectorsLede:
+        "A new sample that names one of them is left out; for an existing sample, only its change of collectors waits. Say who they are: someone already in Beeline, or a new person. Doing so does not apply the file; the page then shows the rows as they will be made.",
+      collectorsColumns: { name: "Name in the file", who: "Who they are" },
+      collectorSpellings: (spellings: string, rows: number) => `${spellings} (${n(rows)} ${rows === 1 ? "row" : "rows"})`,
+      collectorNotAdded: "Not added yet.",
+      /** Said beside the choices for a name that more than one person fits, in place of the matcher's sentence, which tells the reader to type an id. */
+      collectorSeveral: "More than one person fits this name. Choose who it is.",
+      /**
+       * The note beside a person offered as a choice, which tells look-alikes apart by what they have collected: how many
+       * samples, in which years, for which programs (joined, or empty), and the iNaturalist login where there is one (or empty).
+       * Positional, as every message is, so the proofing page can call it with placeholders.
+       */
+      collectorPersonNote: (samples: number, first: number | null, last: number | null, programs: string, login: string) =>
+        [
+          samples === 0 ? "No samples yet" : `${n(samples)} ${samples === 1 ? "sample" : "samples"}`,
+          samples === 0 || first === null || last === null ? null : first === last ? `${first}` : `${first}–${last}`,
+          programs === "" ? null : programs,
+          login === "" ? null : `iNaturalist @${login}`,
+        ]
+          .filter((x) => x !== null)
+          .join(", "),
+      collectorChoiceOther: "Someone else",
+      collectorChoiceOtherHint: "Type their name and choose it from the list.",
+      collectorOtherLabel: "Name of the person",
+      collectorChoiceNew: "Add as a new person",
+      collectorChoiceLeave: "Leave it for now",
+      collectorChoicesLegend: (name: string) => `Who ${name} is`,
+      collectorChangeSummary: (name: string) => `Change who ${name} is`,
+      collectorGivenLabel: "Given name",
+      collectorFamilyLabel: "Family name",
+      collectorSuggested: (upload: number, file: string) => `Chosen because upload ${upload} (${file}) linked this name to them. Nothing is saved until you press the button.`,
+      collectorCannotPlace: "This can only be corrected in the file.",
+      collectorsAddButton: "Add these people and links",
+      collectorFoundHeading: "Found through an old spelling",
+      collectorFoundBefore: (name: string, rows: number) => `${name} (${n(rows)} ${rows === 1 ? "row" : "rows"}) was written that way in old Beeline for`,
+      collectorFoundAfter: (rows: number) => `, so ${rows === 1 ? "that row names" : "those rows name"} them.`,
+      /** Names of this upload that were linked to a person, here and on the page of the applied upload. */
+      collectorsLinkedHeading: "Collectors named from this upload",
+      collectorsLinkedLede: "Until the file is applied, a link can be changed to another person, or removed. Removing a link drops this upload's choice, and the name is then matched as any other name is. A person this upload added stays in Beeline either way.",
+      collectorLinkedFile: (spellings: string) => `${spellings}: `,
+      /** The name as the applied page shows it, where the file is not read again. */
+      collectorLinkedName: (name: string) => `${name}: `,
+      collectorLinkedAdded: ", added from this upload",
+      collectorLinkedExisting: ", named as an existing person",
+      collectorChange: "Change",
+      collectorRemove: "Remove the link",
+      collectorsRefused: "Nobody was added. Fix these and try again:",
+      collectorLinkRefused: "The link was not changed:",
+      collectorRefusedOtherEmpty: (name: string) => `${name}: you chose Someone else but did not type a name.`,
+      collectorRefusedOtherNobody: (name: string, typed: string) => `${name}: Beeline has nobody it can match to ${JSON.stringify(typed)}. Choose a name from the list, or add them as a new person.`,
+      collectorRefusedOtherMany: (name: string, typed: string) => `${name}: more than one person fits ${JSON.stringify(typed)}. The people it could be are among the choices below; pick one.`,
+      /** The Change form has no way to add anybody, so a name that fits nobody is only to be checked or replaced by a person listed. */
+      collectorChangeNobody: (name: string, typed: string) => `${name}: Beeline has nobody it can match to ${JSON.stringify(typed)}. Check the name, or choose someone listed.`,
+      /** Said when a link was changed or removed from another page after this one was drawn; the page shows the link as it is now. */
+      collectorLinkChangedSince: (name: string) => `The link for ${name} was changed after this page was drawn, so nothing was written. It is shown as it is now.`,
+      collectorRefusedPart: (name: string) => `${name}: a new person needs both a given name and a family name.`,
+      collectorRefusedNotName: (name: string, display: string) => `${name}: ${JSON.stringify(display)} is not a name Beeline can use; it must not start with "inat:" and must have a letter or digit.`,
+      collectorRefusedNotPerson: (name: string, id: string) => `${name}: ${JSON.stringify(id)} is not the id of a person in Beeline.`,
+      collectorRefusedTwice: (name: string, display: string) => `${name}: another new person on this list is also called ${display}.`,
+      collectorRefusedTaken: (name: string, display: string) =>
+        `${name}: ${display} is a name that already reaches somebody in Beeline. If you meant that person, choose them or "Someone else". If you meant a different person, change the given or family name.`,
+      collectorNotMade: (name: string, why: string) => `${name} could not be added: ${why}. Those added before it are kept; submit again to add the rest.`,
+      collectorMadeWithProblem: (name: string, why: string) => `${name} was added and linked, but Beeline reported: ${why}.`,
+      /** The reason the overlay rows of a person added from an upload carry: that person's history says where they came from. */
+      collectorAddedReason: (id: number, file: string) => `Added from upload ${id}, ${file}`,
       samplesNothingChanged:
         "Nothing has been changed yet. Applying this file makes its new trap samples and makes the changes to existing samples that are ticked below.",
       samplesApply: "Apply",
@@ -3281,7 +3373,7 @@ export const en = {
         title: "Delete the samples this upload made",
         heading: (file: string) => `Delete the samples made from ${file}?`,
         explain:
-          "Every sample this upload made that has not been printed, is in no print run and has no specimens is deleted, with its collectors and its place, as the Delete button on a sample does. The ones that cannot be deleted are listed afterwards with why. Each deletion is recorded, and the upload's own record of what it made stays. It cannot be undone: to get a sample back, enter it again.",
+          "Every sample this upload made that has not been printed, is in no print run and has no specimens is deleted, with its collectors and its place, as the Delete button on a sample does. The ones that cannot be deleted are listed afterwards with why. Each deletion is recorded, and the upload's own record of what it made stays. It cannot be undone: to get a sample back, enter it again. The people this upload added as collectors stay in Beeline.",
         confirm: "Delete them",
         cancel: "Keep them",
         done: (deleted: number, couldNot: number) =>
@@ -3383,6 +3475,8 @@ export const en = {
       unitUnchanged: (label: string) => `Unchanged: ${label} was already as the file says.`,
       unitNotApplied: (label: string, why: string) => `Not applied (${label}): ${why}`,
       appliedCell: (column: string, was: string, now: string) => `${column} was ${was}, now ${now}`,
+      /** What a row says when a collector nobody is called is not added yet. */
+      collectorNotKnown: (name: string) => `Beeline doesn't know ${name}. Staff can add them from this file's preview in Beeline, or the file can give their id instead of the name.`,
       newTrapCantUse: (why: string) => `New trap sample, can't use: ${why}`,
       /**
        * The reasons only the samples file has. The reasons it shares with the specimens file are in `reason`. Two have no
@@ -3770,6 +3864,17 @@ export const en = {
     },
     noSpecimen: "no specimen in new Beeline",
   },
+  /** The Beeline admin page (/beeline-admin, beeline-dha8.3): links to the tools that look after Beeline itself. Staff-facing, English-only. */
+  admin: {
+    title: "Beeline admin",
+    heading: "Beeline admin",
+    intro: "The tools for looking after Beeline itself, rather than the program's records.",
+    jobs: "Jobs",
+    jobsAbout: "Everything Beeline runs on a schedule, such as reading iNaturalist and Ecdysis each night, and how the recent runs went.",
+    design: "Design",
+    designAbout: "How Beeline's pages are made: its colours, type and components, and the wording of every message.",
+  },
+
   jobs: {
     title: "Jobs",
     heading: "Scheduled jobs",
@@ -4259,6 +4364,13 @@ export const en = {
       "two people share this name, and the view cannot tell them apart — give one of them a distinguishing name first",
     title: "People",
     heading: "People",
+    /** The tabs between /people, /registrations and /unclaimed (beeline-dha8.2). The label is read aloud, never shown. */
+    tabs: {
+      label: "Lists of people",
+      people: "People",
+      registrations: "Registrations",
+      unclaimed: "Unknown collectors",
+    },
     /**
      * What the page is, in the order it matters: people first. Which account
      * promotion picked for each of them, and how sure that is, is a job that
@@ -4559,6 +4671,7 @@ export const en = {
         observation_promotion: "an iNaturalist sync",
         inat_backfill: "an iNaturalist login lookup",
         inat_orcid_fetch: "an iNaturalist ORCID lookup",
+        ideal_logic_registrants: "their Ideal Logic registration",
         sign_in: "their sign-in",
         reconcile: "found at startup",
       },

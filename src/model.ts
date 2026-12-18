@@ -96,6 +96,20 @@ export interface IdealLogicEmailFingerprintTable {
   fingerprint: string;
 }
 
+/** schema/182: the registrations that existed when the announcements step first ran. */
+export interface AnnouncementBaselineTable {
+  ideal_logic_id: string;
+  fingerprint: string;
+}
+
+/** schema/182: each registration the announcements step has acted on. */
+export interface AnnouncementAdditionTable {
+  ideal_logic_id: string;
+  fingerprint: string;
+  outcome: "added" | "refused";
+  decided_at: Generated<Date>;
+}
+
 export type RegistrationEvidence = "register_email" | "handle" | "sign_in_email" | "staff";
 
 /** schema/014: a decision about which registration is a person's; the latest per person is the answer. */
@@ -1650,6 +1664,23 @@ export interface UploadAppliedTable {
   stopped_row: number | null;
 }
 
+/** Who staff said a collector name in a samples file means (schema/183, beeline-kgyd.4.13). */
+export interface UploadCollectorTable {
+  upload_id: number;
+  /** The name folded to letters and digits (`foldName`). */
+  name_key: string;
+  /** Counts the rows of one name in one upload from 1; the highest counts. */
+  seq: number;
+  /** The first spelling of the name in the file. */
+  name: string;
+  /** The person the name means; null for a removal. */
+  person_id: number | null;
+  /** The upload's preview added the person; false for a person who was already here, and for a removal. */
+  created: boolean;
+  decided_by: number;
+  decided_at: Timestamped;
+}
+
 /** A trap sample staff deleted (schema/048, beeline-kgyd.4.10). */
 export interface SampleDeletionTable {
   entity_id: Generated<number>;
@@ -2838,6 +2869,8 @@ export interface Database {
   shared_login_number_range: SharedLoginNumberRangeTable;
   ideal_logic_registrant: IdealLogicRegistrantTable;
   ideal_logic_email_fingerprint: IdealLogicEmailFingerprintTable;
+  announcement_baseline: AnnouncementBaselineTable;
+  announcement_addition: AnnouncementAdditionTable;
   person_registration_event: PersonRegistrationEventTable;
   person_registration: PersonRegistrationView;
   person_mailing_event: PersonMailingEventTable;
@@ -2880,6 +2913,7 @@ export interface Database {
   legacy_duplicate_record: LegacyDuplicateRecordTable;
   upload: UploadTable;
   upload_applied: UploadAppliedTable;
+  upload_collector: UploadCollectorTable;
   upload_sample_outcome: UploadSampleOutcomeTable;
   sample_deletion: SampleDeletionTable;
   animal_caste: AnimalCasteTable;

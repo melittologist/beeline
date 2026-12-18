@@ -328,6 +328,12 @@ function IssueSections({
   children?: Child;
 }) {
   const { sections, waiting } = groupByIssue(m, rows);
+  // The waiting section's heading names labels, so its number counts labels: those ready to print and the
+  // collector's in a run not yet mailed. A count of samples read as a count of labels (beeline-wep0).
+  const waitingLabels = rows.reduce(
+    (sum, r) => (r.sample_id !== null && waiting.has(r.sample_id) ? sum + r.pending_count + r.printing_count + r.printed_count : sum),
+    0,
+  );
   // Each row is there to be fixed, so its observation opens on iNaturalist's edit page, except where the fix is
   // identifying the host plant, which is done on the observation's own page.
   // Only the observer can open it, so a collector who did not make the observation is sent to its page instead.
@@ -401,7 +407,7 @@ function IssueSections({
       {waiting.size > 0 && (
         <>
           <h2>
-            {m.qc.waitingHeading} · {m.format.number(waiting.size)}
+            {m.qc.waitingHeading} · {m.format.number(waitingLabels)}
           </h2>
           <p>{m.qc.waitingNote}</p>
           {table(waiting, { inatEdit: false, idSuffix: "-waiting" })}

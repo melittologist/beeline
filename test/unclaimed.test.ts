@@ -147,7 +147,9 @@ describe("the unknown collectors screen", () => {
     expect((await volunteer.app.request("/unclaimed/500")).status).toBe(403);
     expect((await post(volunteer.app, "/unclaimed/500/add", { display_name: "X" })).status).toBe(403);
     expect(await (await volunteer.app.request("/glossary")).text()).not.toContain(`href="/unclaimed"`);
-    expect(await (await ctx.app.request("/glossary")).text()).toContain(`href="/unclaimed"`);
+    // An admin reaches it by People's tabs, not the menu (beeline-dha8.2).
+    expect(await (await ctx.app.request("/people")).text()).toContain(`<a href="/unclaimed">`);
+    expect(await (await ctx.app.request("/unclaimed")).text()).toContain(`<a href="/unclaimed" aria-current="page">`);
   });
 
   it("lists each observer once under the program their records fell in, naming its lead", async () => {

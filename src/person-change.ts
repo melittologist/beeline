@@ -135,6 +135,7 @@ export const CHANGE_SOURCES = [
   "observation_promotion",
   "inat_backfill",
   "inat_orcid_fetch",
+  "ideal_logic_registrants",
   "sign_in",
   "reconcile",
 ] as const;

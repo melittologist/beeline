@@ -23,15 +23,15 @@ export interface ServiceAccountKey {
 }
 
 /** The JSON key file Google issues for a service account, as the secret holds it. */
-export function parseServiceAccountKey(json: string): ServiceAccountKey {
+export function parseServiceAccountKey(json: string, secretName = "BEELINE_DRIVE_KEY"): ServiceAccountKey {
   let parsed: Partial<ServiceAccountKey> & { type?: string };
   try {
     parsed = JSON.parse(json) as typeof parsed;
   } catch {
-    throw new Error("BEELINE_DRIVE_KEY is not JSON: it should be the service account's key file, whole");
+    throw new Error(`${secretName} is not JSON: it should be the service account's key file, whole`);
   }
   if (parsed.type !== "service_account" || !parsed.client_email || !parsed.private_key) {
-    throw new Error("BEELINE_DRIVE_KEY is not a service account key (it needs type, client_email and private_key)");
+    throw new Error(`${secretName} is not a service account key (it needs type, client_email and private_key)`);
   }
   return {
     client_email: parsed.client_email,
@@ -46,20 +46,29 @@ const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 
 const base64url = (s: string | Buffer) => Buffer.from(s).toString("base64url");
 
-/** An hour's access token, from a JWT the key signs (Google's two-legged OAuth for service accounts). */
-export async function serviceAccountToken(key: ServiceAccountKey, signal?: AbortSignal): Promise<string> {
+/**
+ * The signed assertion a service account sends Google's token endpoint to
+ * ask for an access token with the given scope. The account signs in as
+ * itself: there is no `sub`, so nothing is done on behalf of a person.
+ */
+export function signedAssertion(key: ServiceAccountKey, scope: string): string {
   const now = Math.floor(Date.now() / 1000);
   const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claims = base64url(
-    JSON.stringify({ iss: key.client_email, scope: SCOPE, aud: key.token_uri, iat: now, exp: now + 3600 }),
+    JSON.stringify({ iss: key.client_email, scope, aud: key.token_uri, iat: now, exp: now + 3600 }),
   );
   const signature = createSign("RSA-SHA256").update(`${header}.${claims}`).sign(key.private_key, "base64url");
+  return `${header}.${claims}.${signature}`;
+}
+
+/** An hour's access token, from a JWT the key signs (Google's two-legged OAuth for service accounts). */
+export async function serviceAccountToken(key: ServiceAccountKey, signal?: AbortSignal): Promise<string> {
   const res = await fetch(key.token_uri, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: `${header}.${claims}.${signature}`,
+      assertion: signedAssertion(key, SCOPE),
     }),
     signal: withTimeout(signal, 30_000),
   });

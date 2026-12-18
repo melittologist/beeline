@@ -39,6 +39,38 @@ export interface TrapSampleForm {
   state_province: string;
   county: string;
   locality: string;
+  /**
+   * The code of the program the sample was collected for, chosen on the form (beeline-3vs.12). Absent where nobody
+   * was asked, as in a samples file's new rows: the sample then files under the program its state gives.
+   */
+  program?: string;
+}
+
+/**
+ * The programs the form offers, every one to everyone (Peter, 2026-12-17), by the name staff see. The value is the
+ * code, which is how a program is addressed everywhere else.
+ */
+export async function programChoices(conn: DuckDBConnection): Promise<{ code: string; name: string }[]> {
+  return rows<{ code: string; name: string }>(conn, `SELECT code, name FROM program ORDER BY name`);
+}
+
+/**
+ * The program the form starts at for a new sample: the one the last sample this person entered was filed under, so a
+ * choice made once is offered again (Peter, 2026-12-17: blank, then sticky). Blank for somebody who has entered none,
+ * or whose last one files under no program, so the first choice is always made on purpose.
+ */
+export async function lastEnteredProgram(conn: DuckDBConnection, personId: number | null): Promise<string> {
+  if (personId === null) return "";
+  const found = await rows<{ code: string | null }>(
+    conn,
+    `SELECT p.code FROM sample_entry e
+     LEFT JOIN sample_atlas sa ON sa.sample_id = e.sample_id
+     LEFT JOIN program p ON p.entity_id = sa.atlas_id
+     WHERE e.entered_by = $1
+     ORDER BY e.entered_at DESC, e.sample_id DESC LIMIT 1`,
+    [personId],
+  );
+  return found[0]?.code ?? "";
 }
 
 /**
@@ -74,6 +106,8 @@ export interface TrapSample {
   state_province: string;
   county: string | null;
   locality: string | null;
+  /** The program chosen on the form, which the sample is assigned to and keeps whatever its state; absent where none was chosen, and it files under its state's. */
+  program_id?: number;
 }
 
 export type FieldProblems = Partial<Record<keyof TrapSampleForm, string>>;
@@ -341,7 +375,7 @@ export async function programOfSample(conn: DuckDBConnection, sampleId: number |
 export async function numberScopeOf(conn: DuckDBConnection, s: TrapSample, sampleId: number | null, statePrograms?: ReadonlyMap<string, number>): Promise<NumberScope> {
   return {
     sampleNumber: s.sample_number,
-    programId: await programOfSample(conn, sampleId, s.state_province, statePrograms),
+    programId: s.program_id ?? (await programOfSample(conn, sampleId, s.state_province, statePrograms)),
     collectorId: s.collector_ids[0] ?? null,
     dateStart: s.date_start,
   };
@@ -662,10 +696,20 @@ export async function checkTrapSample(
   if (country === "") problems.country = "A country is needed.";
   if (state === "") problems.state_province = "A state or province is needed.";
 
+  // The program, where the form asks for it (beeline-3vs.12): one of the listed ones, by code.
+  let programId: number | undefined;
+  if (form.program !== undefined) {
+    const code = form.program.trim();
+    const found = code === "" ? [] : await rows<{ entity_id: number }>(conn, `SELECT entity_id FROM program WHERE code = $1`, [code]);
+    if (found[0] !== undefined) programId = Number(found[0].entity_id);
+    else problems.program = code === "" ? "Choose the program this sample was collected for." : "Choose one of the listed programs.";
+  }
+
   // The number is judged by what it is held to (NumberScope): the program for a series number, the first collector and the start day for a plain one.
   // What cannot be read yet is left to its own problem.
   if (sampleNumber !== "") {
-    const scope: NumberScope = { sampleNumber, programId: await programOfSample(conn, sampleId, state, statePrograms), collectorId: collectorIds[0] ?? null, dateStart: start };
+    const program = programId ?? (await programOfSample(conn, sampleId, state, statePrograms));
+    const scope: NumberScope = { sampleNumber, programId: program, collectorId: collectorIds[0] ?? null, dateStart: start };
     const holder = await numberHolderFor(conn, scope, sampleId, holders);
     if (holder !== null) problems.sample_number = await numberTakenProblem(conn, scope, holder, { upload });
   }
@@ -687,6 +731,7 @@ export async function checkTrapSample(
       state_province: state,
       county: form.county.trim() === "" ? null : form.county.trim(),
       locality: form.locality.trim() === "" ? null : form.locality.trim(),
+      ...(programId === undefined ? {} : { program_id: programId }),
     },
   };
 }
@@ -703,7 +748,13 @@ async function inTransaction<T>(conn: DuckDBConnection, fn: () => Promise<T>): P
   }
 }
 
-async function writeParts(conn: DuckDBConnection, id: number, s: TrapSample, withAtlas = true): Promise<void> {
+/**
+ * The sample's collectors, its point, and (with `withAtlas`) its program: the one chosen on the form, as an assignment
+ * by `assignedBy` that its state never moves (Peter, 2026-12-17), else the one its state gives. A login that is no
+ * person (`assignedBy` null) can only write the chosen program as the state's would be written, which a later change
+ * of state may move.
+ */
+async function writeParts(conn: DuckDBConnection, id: number, s: TrapSample, withAtlas: boolean, assignedBy: number | null): Promise<void> {
   for (const [i, personId] of s.collector_ids.entries()) {
     await conn.run(`INSERT INTO sample_collector (sample_id, person_id, position) VALUES ($1, $2, $3)`, [id, personId, i + 1] as never);
   }
@@ -713,6 +764,10 @@ async function writeParts(conn: DuckDBConnection, id: number, s: TrapSample, wit
     [id, s.latitude, s.longitude, s.uncertainty_m] as never,
   );
   if (!withAtlas) return;
+  if (s.program_id !== undefined) {
+    await conn.run(`INSERT INTO sample_atlas (sample_id, atlas_id, assigned_by) VALUES ($1, $2, $3)`, [id, s.program_id, assignedBy] as never);
+    return;
+  }
   // The atlas from the state, as minting assigns it (ingest/mint-samples.sql).
   await conn.run(
     `INSERT INTO sample_atlas (sample_id, atlas_id)
@@ -771,7 +826,7 @@ export function createTrapSample(
       const id = created[0]!.entity_id;
       await conn.run(`INSERT INTO sample_entry (sample_id, entered_by) VALUES ($1, $2)`, [id, enteredBy] as never);
       await setSampleMethodRow(conn, id, s.protocol, s.trap_count);
-      await writeParts(conn, id, s);
+      await writeParts(conn, id, s, true, enteredBy);
       await within?.(id, number);
       if (options.staff !== undefined) await releaseByStaff(conn, id, options.staff);
       return id;
@@ -897,7 +952,7 @@ export async function loadTrapSample(conn: DuckDBConnection, id: number): Promis
     conn,
     `SELECT s.sample_number, strftime(s.date_start, '%Y-%m-%d') AS date_start, strftime(s.date_end, '%Y-%m-%d') AS date_end,
             s.protocol, m.method_code, m.trap_count, s.specimen_count, s.country, s.state_province, s.county, s.locality,
-            l.latitude, l.longitude, l.coordinate_uncertainty_m,
+            l.latitude, l.longitude, l.coordinate_uncertainty_m, pg.code AS program,
             (SELECT list(p.display_name ORDER BY c.position) FROM sample_collector c JOIN person p ON p.entity_id = c.person_id
              WHERE c.sample_id = s.entity_id) AS collectors,
             NOT EXISTS (SELECT 1 FROM printed_sample ps WHERE ps.sample_id = s.entity_id)
@@ -906,6 +961,8 @@ export async function loadTrapSample(conn: DuckDBConnection, id: number): Promis
      FROM sample s JOIN sample_entry e ON e.sample_id = s.entity_id
      LEFT JOIN sample_location l ON l.sample_id = s.entity_id
      LEFT JOIN sample_method m ON m.sample_id = s.entity_id
+     LEFT JOIN sample_atlas sa ON sa.sample_id = s.entity_id
+     LEFT JOIN program pg ON pg.entity_id = sa.atlas_id
      WHERE s.entity_id = $1`,
     [id],
   );
@@ -928,6 +985,7 @@ export async function loadTrapSample(conn: DuckDBConnection, id: number): Promis
     state_province: str(r.state_province),
     county: str(r.county),
     locality: str(r.locality),
+    program: str(r.program),
     editable: Boolean(r.editable),
   };
 }
@@ -936,7 +994,14 @@ export async function loadTrapSample(conn: DuckDBConnection, id: number): Promis
  * Rewrite an entered sample from its form. Refused once its labels are on
  * paper or frozen into a run, since the run already holds the label text.
  */
-export function updateTrapSample(conn: DuckDBConnection, id: number, s: TrapSample, staff?: StaffRelease): Promise<"saved" | "printed" | "taken"> {
+export function updateTrapSample(
+  conn: DuckDBConnection,
+  id: number,
+  s: TrapSample,
+  staff?: StaffRelease,
+  /** Whoever is saving the form: a program they choose that differs from the sample's is assigned by them. */
+  editedBy: number | null = null,
+): Promise<"saved" | "printed" | "taken"> {
   return withPrintRunLock(async () => {
     const current = await loadTrapSample(conn, id);
     if (current === null || !current.editable) return "printed";
@@ -964,9 +1029,12 @@ export function updateTrapSample(conn: DuckDBConnection, id: number, s: TrapSamp
         [id, s.sample_number, s.date_start, s.date_end, s.specimen_count, s.country, s.state_province, s.county, s.locality, s.protocol] as never,
       );
       await setSampleMethodRow(conn, id, s.protocol, s.trap_count);
-      // An atlas a person assigned stands; otherwise it follows the state.
-      const assigned = await rows<{ n: number }>(conn, `SELECT count(*)::INTEGER AS n FROM sample_atlas WHERE sample_id = $1`, [id]);
-      await writeParts(conn, id, s, (assigned[0]?.n ?? 0) === 0);
+      // An atlas a person assigned stands; otherwise it follows the state. A program chosen on the form replaces it,
+      // unless it is the one a person already assigned, whose record of who did stays.
+      const assigned = await rows<{ atlas_id: number | null }>(conn, `SELECT atlas_id FROM sample_atlas WHERE sample_id = $1`, [id]);
+      const kept = assigned[0] !== undefined && (s.program_id === undefined || Number(assigned[0].atlas_id) === s.program_id);
+      if (!kept) await conn.run(`DELETE FROM sample_atlas WHERE sample_id = $1`, [id] as never);
+      await writeParts(conn, id, s, !kept, editedBy);
       if (staff !== undefined && before !== s.specimen_count) await releaseByStaff(conn, id, staff);
       return "saved" as const;
     });

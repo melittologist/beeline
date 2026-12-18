@@ -1,8 +1,11 @@
 import type { Messages } from "../messages/index.js";
 import { driveFileHref } from "../upload-archive.js";
+import type { PersonChoice } from "../samples-upload-collectors.js";
+import type { UnknownCollector } from "../samples-upload-plan.js";
 import type { SamplesSummary, StaffSummary, VolunteerSummary } from "../upload-notes.js";
 import type { SeasonSplit, UnrecognisedColumn } from "../upload-plan.js";
-import { Button, Callout, Card, DataTable, EmptyState, Field, LinkButton, Meta, PageHeader, TextField } from "./components/index.js";
+import { Button, Callout, Card, DataTable, EmptyState, Field, LinkButton, Meta, PageHeader, Quiet, TextField } from "./components/index.js";
+import { Combobox } from "./components/combobox.js";
 
 /**
  * An edited copy of the specimens download (beeline-kgyd): the form and the
@@ -218,6 +221,143 @@ export interface SamplesPreview {
   stoppedNote: string | null;
   /** Staff may delete the samples this upload made (the job is not working on it, and it made some that still exist). */
   canUndo: boolean;
+  /** The person looking is the staff member who uploaded the file and it is not applied: the collectors it names that Beeline doesn't know can be added. */
+  canAddPeople: boolean;
+  /** What was asked of the add action that was refused, so the form shows it again: by the name's key. */
+  collectorForm: Map<string, CollectorFormState>;
+  /** People a name typed under Someone else could be, where more than one fit it: offered as choices on the page that refused it, by the name's key. */
+  collectorMore: Map<string, PersonChoice[]>;
+  /** Why the add action added nobody, or stopped part way: a lead-in where there is one, and a sentence for each name. */
+  collectorRefusals: { lead: string | null; lines: string[] } | null;
+}
+
+/** What was chosen for one name: `person:<id>`, `other`, `add` or `leave`, with the name typed under Someone else and the names to add with. */
+export interface CollectorFormState {
+  choice: string;
+  other: string;
+  given: string;
+  family: string;
+}
+
+/**
+ * The choices for who one name in the file is, as radio buttons of one group named `choice:<key>`: each person it
+ * might mean, then Someone else (a combobox of names; the route finds the person by the name typed), and, for a name
+ * not yet linked, a new person and leaving it for now. Nobody types an id: the values of the people carry them.
+ */
+function WhoChoices({
+  m,
+  fieldKey,
+  candidates,
+  state,
+  fallback,
+  newPerson,
+  leave,
+}: {
+  m: Messages;
+  fieldKey: string;
+  candidates: readonly PersonChoice[];
+  state: CollectorFormState;
+  /** What the group has chosen when the page has no form state for it. */
+  fallback: string;
+  /** The names a new person is added with, where adding is offered; null where it is not (a name already linked, or one that cannot be added). */
+  newPerson: { given: string; family: string } | null;
+  /** Whether leaving the name for now is offered: for a name not yet linked. */
+  leave: boolean;
+}) {
+  const p = m.uploads.page;
+  const group = `choice:${fieldKey}`;
+  const choice = state.choice === "" ? fallback : state.choice;
+  const radio = (value: string, label: unknown, note?: unknown, extra?: unknown) => (
+    <div class="who-choice">
+      <label>
+        <input type="radio" name={group} value={value} checked={choice === value} /> {label}
+      </label>
+      {note !== undefined && <Meta block>{note as never}</Meta>}
+      {extra as never}
+    </div>
+  );
+  return (
+    <fieldset class="collector-who">
+      <legend class="visually-hidden">{p.collectorChoicesLegend(fieldKey)}</legend>
+      {candidates.map((c) => radio(`person:${c.person_id}`, <a href={`/people/${c.person_id}`}>{c.display_name}</a>, c.note))}
+      {radio(
+        "other",
+        p.collectorChoiceOther,
+        undefined,
+        <div class="collector-other">
+          <Combobox id={`collector-other-${fieldKey}`} name={`other:${fieldKey}`} label={p.collectorOtherLabel} hint={p.collectorChoiceOtherHint} value={state.other} src="/suggestions/collectors.json" free />
+        </div>,
+      )}
+      {newPerson !== null &&
+        radio(
+          "add",
+          p.collectorChoiceNew,
+          undefined,
+          <div class="collector-names">
+            <TextField id={`collector-given-${fieldKey}`} name={`given:${fieldKey}`} label={p.collectorGivenLabel} value={newPerson.given} />
+            <TextField id={`collector-family-${fieldKey}`} name={`family:${fieldKey}`} label={p.collectorFamilyLabel} value={newPerson.family} />
+          </div>,
+        )}
+      {leave && radio("leave", p.collectorChoiceLeave)}
+    </fieldset>
+  );
+}
+
+/**
+ * The collectors the file names that Beeline cannot place, for everyone who sees the upload; the form to say who they
+ * are is the staff member's who uploaded it, and its own action: it does not apply the file.
+ */
+function CollectorsUnknown({ m, upload, collectors, samples }: { m: Messages; upload: number; collectors: UnknownCollector[]; samples: SamplesPreview | null }) {
+  const p = m.uploads.page;
+  const form = samples?.canAddPeople === true;
+  const table = (
+    <DataTable
+      rows={collectors}
+      columns={[
+        { label: p.collectorsColumns.name, cell: (c) => p.collectorSpellings(m.format.list(c.spellings), c.rows) },
+        {
+          label: p.collectorsColumns.who,
+          cell: (c) => {
+            if (!c.linkable) return `${c.problem} ${p.collectorCannotPlace}`;
+            if (!form) return c.addable ? p.collectorNotAdded : p.collectorSeveral;
+            const kept = samples!.collectorForm.get(c.key);
+            const suggested = kept === undefined && c.suggestion !== null;
+            // Where a refusal found several people for a typed name, they are offered too.
+            const more = (samples!.collectorMore.get(c.key) ?? []).filter((x) => !c.candidates.some((y) => y.person_id === x.person_id));
+            return (
+              <>
+                {!c.addable && <div>{p.collectorSeveral}</div>}
+                <WhoChoices
+                  m={m}
+                  fieldKey={c.key}
+                  candidates={[...more, ...c.candidates]}
+                  state={kept ?? { choice: suggested ? `person:${c.suggestion!.person_id}` : "", other: "", given: "", family: "" }}
+                  fallback="leave"
+                  newPerson={c.addable ? { given: kept?.given ?? c.given, family: kept?.family ?? c.family } : null}
+                  leave
+                />
+                {suggested && <Meta block>{p.collectorSuggested(c.suggestion!.upload_id, c.suggestion!.file_name)}</Meta>}
+              </>
+            );
+          },
+        },
+      ]}
+    />
+  );
+  return (
+    <>
+      <h2>{p.collectorsHeading}</h2>
+      <p>{p.collectorsLede}</p>
+      {form ? (
+        <form method="post" action={`${uploadHref(upload)}/add-collectors`}>
+          {table}
+          <Button>{p.collectorsAddButton}</Button>
+        </form>
+      ) : (
+        table
+      )}
+    </>
+  );
 }
 
 /** Columns the file has that Beeline did not read, and tabs it did not read: a line each, only where there are any. */
@@ -379,8 +519,73 @@ export function UploadPreview({
         <p>{line}</p>
       ))}
       {samplesSummary !== null && samples?.canApply === true && samplesSummary.labelsReady > 0 && <Callout tone="warning">{p.labelsReady(samplesSummary.labelsReady)}</Callout>}
+      {samplesSummary !== null && samples !== null && samples.collectorRefusals !== null && (
+        <Callout tone="warning">
+          {samples.collectorRefusals.lead}
+          <ul>
+            {samples.collectorRefusals.lines.map((line) => (
+              <li>{line}</li>
+            ))}
+          </ul>
+        </Callout>
+      )}
+      {samplesSummary !== null && samplesSummary.foundCollectors.length > 0 && (
+        <>
+          <h2>{p.collectorFoundHeading}</h2>
+          <ul>
+            {samplesSummary.foundCollectors.map((f) => (
+              <li>
+                {p.collectorFoundBefore(f.name, f.rows)} <a href={`/people/${f.person_id}`}>{f.display_name}</a>
+                {p.collectorFoundAfter(f.rows)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {samplesSummary !== null && samplesSummary.linkedCollectors.length > 0 && (
+        <>
+          <h2>{p.collectorsLinkedHeading}</h2>
+          {samples?.canAddPeople === true && <p>{p.collectorsLinkedLede}</p>}
+          <ul>
+            {samplesSummary.linkedCollectors.map((l) => (
+              <li>
+                {l.spellings.length > 0 ? p.collectorLinkedFile(m.format.list(l.spellings)) : p.collectorLinkedName(l.name)}
+                <a href={`/people/${l.person_id}`}>{l.display_name}</a>
+                {l.created ? p.collectorLinkedAdded : p.collectorLinkedExisting}
+                {l.note !== "" && <Quiet block>{l.note}</Quiet>}
+                {samples?.canAddPeople === true && (
+                  <form method="post" action={`${uploadHref(upload.entity_id)}/collector-link`}>
+                    <input type="hidden" name="key" value={l.key} />
+                    <input type="hidden" name="seq" value={String(l.seq)} />
+                    <div class="collector-link-actions">
+                      <details class="collector-change" open={samples.collectorForm.has(l.key)}>
+                        <summary>{p.collectorChangeSummary(l.name)}</summary>
+                        <WhoChoices
+                          m={m}
+                          fieldKey={l.key}
+                          candidates={[...(samples.collectorMore.get(l.key) ?? []).filter((x) => x.person_id !== l.person_id && !l.candidates.some((y) => y.person_id === x.person_id)), ...l.candidates]}
+                          state={samples.collectorForm.get(l.key) ?? { choice: "", other: "", given: "", family: "" }}
+                          fallback=""
+                          newPerson={null}
+                          leave={false}
+                        />
+                        <Button variant="outlined" name="action" value="change">
+                          {p.collectorChange}
+                        </Button>
+                      </details>
+                      <Button variant="outlined" name="action" value="remove">
+                        {p.collectorRemove}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {samplesSummary !== null && samplesSummary.unknownCollectors.length > 0 && (
-        <p>{p.samplesUnknownCollectors(m.format.list(samplesSummary.unknownCollectors.map((c) => p.samplesUnknownCollector(c.name, c.rows))))}</p>
+        <CollectorsUnknown m={m} upload={upload.entity_id} collectors={samplesSummary.unknownCollectors} samples={samples} />
       )}
       <NotRead m={m} unrecognised={unrecognised} otherSheets={otherSheets} read={samplesSummary !== null ? "samples" : undefined} legacy={legacyFormat} />
       {samples !== null && samples.canApply && samplesSummary !== null && (

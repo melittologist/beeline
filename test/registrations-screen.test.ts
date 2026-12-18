@@ -218,8 +218,9 @@ describe("what the registrations page lists", () => {
     expect(html).toContain("iNaturalist login.");
     expect(html).toContain("<small>");
     expect(html).not.toMatch(/@[a-z]+\.org|mailing address:/i);
-    // The navigation offers it.
-    expect(html).toContain('href="/registrations"');
+    // It is a tab of People, the current one here (beeline-dha8.2).
+    expect(html).toContain('<a href="/registrations" aria-current="page">');
+    expect(html).toContain('<a href="/people">');
   });
 });
 

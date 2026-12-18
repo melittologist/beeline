@@ -76,6 +76,7 @@ describe("reading a registration", () => {
       inatHandle: "AdaBramble",
       email: "ada@example.org",
       address: { street: "12 Clover Lane\nUnit 4", city: "Corvallis", stateProvince: "OR", postalCode: "97330", country: "USA" },
+      region: { country: "USA", stateProvince: "OR", contradicted: false },
     });
   });
 
@@ -87,6 +88,16 @@ describe("reading a registration", () => {
       postalCode: "v8w 1p6",
       country: "CAN",
     });
+  });
+
+  test("a registration with no street still has its region, and a state with a Canadian postal code contradicts itself", () => {
+    expect(parseRegistrant({ ...BARE, home_address_us_state: "WA" })).toMatchObject({
+      address: null,
+      region: { country: "USA", stateProvince: "WA", contradicted: false },
+    });
+    expect(parseRegistrant({ ...BARE, home_address_postal_code: "V8W 1P6" })?.region).toEqual({ country: "CAN", stateProvince: "BC", contradicted: false });
+    expect(parseRegistrant({ ...BARE, home_address_us_state: "OR", home_address_postal_code: "V8W 1P6" })?.region?.contradicted).toBe(true);
+    expect(parseRegistrant(BARE)?.region).toBeNull();
   });
 
   test("no street is no address, and unanswered questions are empty", () => {
