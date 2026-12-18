@@ -161,8 +161,9 @@ describe("linking labels to old records", () => {
     expect(await rows(conn, `SELECT number_differs FROM old_label_specimen`)).toEqual([[false]]);
   });
 
-  test("a label matching two records is linked to neither, and one matching none is counted", async () => {
+  test("a label matching two records is told apart by its number, and linked to neither where the number does not decide", async () => {
     const { conn, record } = await setup();
+    // A collector who used one sample number twice in a day: two records, one date line and collector
     await record("twin-1", { day: "9", sampleId: "Q3", specimenId: "1" }, "25000010");
     await record("twin-2", { day: "9", sampleId: "Q3", specimenId: "1" }, "25000011");
     await loadLabels(conn, [
@@ -170,12 +171,30 @@ describe("linking labels to old records", () => {
         hash: "a",
         madeAt: "2025-09-01T08:00:00",
         kind: "labels",
-        labels: [label(0, "9.IV2031-Q3.1", "A.Quillfeather", "25000010"), label(1, "1.I2031-Q8.1", "A.Quillfeather", "25000012")],
+        labels: [
+          label(0, "9.IV2031-Q3.1", "A.Quillfeather", "25000010"), // one record carries the number
+          label(1, "9.IV2031-Q3.1", "A.Quillfeather", "25000012"), // none does
+          label(2, "1.I2031-Q8.1", "A.Quillfeather", "25000013"), // no record has the lines at all
+        ],
       },
     ]);
     const result = await linkOldLabels(conn);
-    expect(result.bySeason["25"]).toMatchObject({ linked: 0, matchingSeveral: 1, matchingNone: 1 });
-    expect(result.rowsWritten).toBe(0);
+    expect(result.bySeason["25"]).toMatchObject({ linked: 1, linkedByNumber: 1, linkedUnderOtherNumber: 0, matchingSeveral: 1, matchingNone: 1 });
+    expect(result.rowsWritten).toBe(1);
+    expect(await rows(conn, `SELECT l.number_text, c.legacy_id, c.matched_by FROM old_label_link_current c JOIN old_printed_label l USING (sheet_sha256, page, "cell")`)).toEqual([
+      ["25000010", "twin-1", "rule:date-collector-number:1"],
+    ]);
+    // A second run changes nothing
+    expect((await linkOldLabels(conn)).rowsWritten).toBe(0);
+  });
+
+  test("a number carried by two of the records does not decide", async () => {
+    const { conn, record } = await setup();
+    await record("dup-1", { day: "10", sampleId: "Q3", specimenId: "1" }, "25000020");
+    await record("dup-2", { day: "10", sampleId: "Q3", specimenId: "1" }, "25000020", { specimen: false });
+    await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "10.IV2031-Q3.1", "A.Quillfeather", "25000020")] }]);
+    const result = await linkOldLabels(conn);
+    expect(result.bySeason["25"]).toMatchObject({ linked: 0, matchingSeveral: 1 });
     expect(await rows(conn, `SELECT count(*) FROM old_printed_label_link`)).toEqual([[0n]]);
   });
 
@@ -281,10 +300,8 @@ describe("the specimen of a label", () => {
     const [[specimenId]] = (await rows(conn, `SELECT entity_id FROM specimen WHERE field_number = '25000050'`)) as [[number]];
     await conn.run(`INSERT INTO legacy_duplicate_record (_id, specimen_id) VALUES ('rec-second', ${specimenId})`);
     await loadLabels(conn, [{ hash: "a", madeAt: "2025-09-01T08:00:00", kind: "labels", labels: [label(0, "20.IV2031-Q8.1", "A.Quillfeather", "25000050"), label(1, "20.IV2031-Q8.1", "A.Quillfeather", "25000051")] }]);
-    // Both records compose the same lines, so the rule refuses both labels; a person ties each
-    expect((await linkOldLabels(conn)).bySeason["25"]).toMatchObject({ matchingSeveral: 2, severalForOneSpecimen: 2 });
-    await conn.run(`INSERT INTO old_printed_label_link (sheet_sha256, page, "cell", legacy_id, matched_by, person_id) VALUES
-      ('${sha("a")}', 1, 0, 'rec-first', 'person', 7), ('${sha("a")}', 1, 1, 'rec-second', 'person', 7)`);
+    // Both records compose the same lines, so the number printed tells them apart
+    expect((await linkOldLabels(conn)).bySeason["25"]).toMatchObject({ linked: 2, linkedByNumber: 2, matchingSeveral: 0 });
     expect(await rows(conn, `SELECT "cell", printed_number, current_number, number_differs, second_print, specimen_id = ${specimenId} FROM old_label_specimen ORDER BY "cell"`)).toEqual([
       [0, "25000050", "25000050", false, false, true],
       [1, "25000051", "25000050", true, true, true],
