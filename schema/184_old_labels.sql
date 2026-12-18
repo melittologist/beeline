@@ -22,7 +22,7 @@ CREATE TABLE old_label_sheet (
   file_name     TEXT NOT NULL,
   drive_file_id TEXT,
   made_at       TIMESTAMP NOT NULL,
-  kind          TEXT NOT NULL CHECK (kind IN ('labels', 'regenerated', 'warnings', 'uploaded', 'unknown')),
+  kind          TEXT NOT NULL CHECK (kind IN ('labels', 'regenerated', 'warnings', 'uploaded', 'pulled', 'unknown')),
   layout        TEXT NOT NULL CHECK (layout IN ('location_with_coordinates', 'six_fields')),
   source_file_id TEXT NOT NULL,
   loaded_at     TIMESTAMP NOT NULL DEFAULT current_timestamp,
@@ -33,7 +33,7 @@ COMMENT ON COLUMN old_label_sheet.sha256 IS 'SHA-256 of the PDF file, as lower-c
 COMMENT ON COLUMN old_label_sheet.file_name IS 'The file''s name where it was found, such as labels_2026-3-30T12.42.44.pdf. Where a copy under another name was found too, this is the first one found.';
 COMMENT ON COLUMN old_label_sheet.drive_file_id IS 'Where the PDF is stored in Google Drive (the Bee Line drive), or empty for a sheet found only on old Beeline''s server.';
 COMMENT ON COLUMN old_label_sheet.made_at IS 'When old Beeline made the sheet, in UTC: the time in the label task''s tag (the tag is in the file name; the server''s clock was UTC even before the tag was written as UTC, as the Drive upload times of the sheets show), a sheet with no tag in any of its names is not loaded. Orders the sheet against labels Beeline printed itself.';
-COMMENT ON COLUMN old_label_sheet.kind IS 'labels: a first print of records. regenerated: the task had ignoreDateLabelPrint, so it redrew records already printed. warnings: a sheet that repeats the labels of the same run that carry a warning; its labels are not loaded. uploaded: made from a file someone uploaded, whose records never entered old Beeline''s database; its labels are not loaded. unknown: a copy in the drive that no task names, or a name old Beeline did not give (a renamed file); its labels are loaded but not linked, because it is not known what was printed.';
+COMMENT ON COLUMN old_label_sheet.kind IS 'labels: a first print of records. regenerated: the task had ignoreDateLabelPrint, so it redrew records already printed. warnings: a sheet that repeats the labels of the same run that carry a warning; its labels are not loaded. uploaded: made from a file someone uploaded, whose records never entered old Beeline''s database; its labels are not loaded. pulled: made by a task that pulled observations from iNaturalist before printing; its numbers were often never kept, so its labels are stored and not linked until staff say whether they were pinned (GitHub #593). unknown: a copy in the drive that no task names, or a name old Beeline did not give (a renamed file); its labels are loaded but not linked, because it is not known what was printed.';
 COMMENT ON COLUMN old_label_sheet.layout IS 'How the sheet drew a label. location_with_coordinates: sheets made before 2025-06-30, where the coordinates are part of the location text and coordinates_text is empty. six_fields: after that day, with the coordinates in a box of their own.';
 COMMENT ON COLUMN old_label_sheet.source_file_id IS 'The Google Drive id of the stored CSV this sheet was loaded from (the extraction''s output, kept with pnpm received:store), so a row traces back to the file it came from.';
 COMMENT ON COLUMN old_label_sheet.loaded_at IS 'When this row was loaded, in UTC.';

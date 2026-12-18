@@ -142,7 +142,7 @@ describe("reading a page by position", () => {
 
 describe("naming a sheet", () => {
   it("reads the tag, pads it and picks the layout by the date old Beeline changed it", () => {
-    expect(parseSheetName("labels_2025-8-25T22.27.44.pdf")).toEqual({ prefix: "labels", tag: "2025-8-25T22.27.44", madeAt: "2025-08-25T22:27:44" });
+    expect(parseSheetName("labels_2025-8-25T22.27.44.pdf")).toEqual({ prefix: "labels", pulled: false, tag: "2025-8-25T22.27.44", madeAt: "2025-08-25T22:27:44" });
     expect(layoutFor("2025-06-29T23:59:59")).toBe("location_with_coordinates");
     expect(layoutFor("2025-06-30T00:00:00")).toBe("six_fields");
     expect(layoutFor(null)).toBe("six_fields");
@@ -151,7 +151,7 @@ describe("naming a sheet", () => {
   it("tells warnings sheets and unrecognised names apart, and finds the date in a renamed copy", () => {
     expect(parseSheetName("labels_warnings_2026-10-04T03.26.37.pdf").prefix).toBe("warnings");
     // Old Beeline's own sheets of 2025-08-01 to 2025-10-20 are named from a tag that begins with the observation sources
-    expect(parseSheetName("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf")).toMatchObject({ prefix: "labels", madeAt: "2025-10-13T15:48:04" });
+    expect(parseSheetName("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf")).toMatchObject({ prefix: "labels", pulled: true, madeAt: "2025-10-13T15:48:04" });
     expect(parseSheetName("labels_99706_OBA_2025-09-02T01.02.03.pdf").prefix).toBe("labels");
     // Outside those dates a source string is unexplained
     expect(parseSheetName("labels_OBA_MM_WaBA_2025-07-13T15.48.4.pdf").prefix).toBe("other");
@@ -182,7 +182,7 @@ describe("naming a sheet", () => {
     expect(kind("labels_2026-03-15T10.00.00.pdf")).toBe("unknown");
     expect(kindFor(parseSheetName("labels_2026-03-15T10.00.00.pdf"), new Map())).toBe("unknown");
     expect(kindFor(parseSheetName("labels_2026-02-04T10.00.00.pdf"), new Map())).toBe("labels");
-    expect(kind("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf")).toBe("labels");
+    expect(kind("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf")).toBe("pulled");
     expect(kind("labels_OBA_MM_WaBA_2025-11-13T15.48.4.pdf")).toBe("unknown");
   });
 });
@@ -200,7 +200,7 @@ describe("an elevation that wrapped into the date band", () => {
 
 describe("deciding a sheet from every name it was seen under", () => {
   const none = new Map();
-  it("takes the ordinary name over a staff copy's, and takes OBA_MM_WaBA sheets of the time old Beeline named them so as ordinary labels", () => {
+  it("takes the ordinary name over a staff copy's, and gives OBA_MM_WaBA sheets of the time old Beeline named them so the kind pulled", () => {
     expect(classifySheet(["FINAL_labels_2025-5-5T2.31.0.pdf", "labels_2025-5-5T2.31.0.pdf"], none)).toEqual({
       fileName: "labels_2025-5-5T2.31.0.pdf",
       madeAt: "2025-05-05T02:31:00",
@@ -210,7 +210,7 @@ describe("deciding a sheet from every name it was seen under", () => {
     // A staff copy alone is still a labels sheet, by the tag in its name; so is one that differs from the original's tag
     expect(classifySheet(["April 28_Invented_Hunt_labels_2025-4-28T21.29.28.pdf"], none)).toMatchObject({ kind: "labels", madeAt: "2025-04-28T21:29:28" });
     expect(classifySheet(["Hunt_labels_2025-4-28T21.29.28.pdf", "labels_2025-4-28T19.43.34.pdf"], none)).toMatchObject({ fileName: "labels_2025-4-28T19.43.34.pdf", kind: "labels" });
-    expect(classifySheet(["labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf"], none)).toMatchObject({ kind: "labels", madeAt: "2025-09-23T02:49:48", layout: "six_fields" });
+    expect(classifySheet(["labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf"], none)).toMatchObject({ kind: "pulled", madeAt: "2025-09-23T02:49:48", layout: "six_fields" });
     expect(classifySheet(["labels_OBA_MM_WaBA_2025-12-23T2.49.48.pdf"], none).kind).toBe("unknown");
     expect(classifySheet(["mystery.pdf"], none).kind).toBe("unknown");
   });
@@ -228,11 +228,11 @@ describe("deciding a sheet from every name it was seen under", () => {
     const r = reclassifyExtraction(sheets, labels, new Map());
     expect(r.changed).toEqual([
       { from: "FINAL_labels_2025-5-5T2.31.0.pdf", to: "labels_2025-5-5T2.31.0.pdf", kind: "labels" },
-      { from: "labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf", to: "labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf", kind: "labels" },
+      { from: "labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf", to: "labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf", kind: "pulled" },
     ]);
     expect(r.sheets).toContain("labels_2025-5-5T2.31.0.pdf,,aaa,d1,2025-05-05T02:31:00,labels,");
     expect(r.sheets).toContain("labels_2025-5-5T2.31.0.pdf; FINAL_labels_2025-5-5T2.31.0.pdf");
-    expect(r.sheets).toContain("labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf,z.zip,bbb,,2025-09-23T02:49:48,labels,");
+    expect(r.sheets).toContain("labels_OBA_MM_WaBA_2025-9-23T2.49.48.pdf,z.zip,bbb,,2025-09-23T02:49:48,pulled,");
     // An extraction from before the id was written gets one, the same in both files
     const idOf = (csv: string) => new Set(csv.trim().split("\n").slice(1).map((l) => l.split(",").at(-1)));
     expect(r.sheets.split("\n")[0]).toMatch(/,extraction_id$/);

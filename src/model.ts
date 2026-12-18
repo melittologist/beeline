@@ -116,7 +116,7 @@ export interface OldLabelSheetTable {
   file_name: string;
   drive_file_id: string | null;
   made_at: Date;
-  kind: "labels" | "regenerated" | "warnings" | "uploaded" | "unknown";
+  kind: "labels" | "regenerated" | "warnings" | "uploaded" | "pulled" | "unknown";
   layout: "location_with_coordinates" | "six_fields";
   source_file_id: string;
   loaded_at: Generated<Date>;

@@ -83,6 +83,8 @@ export interface LinkResult {
   labelsConsidered: number;
   /** Labels on sheets the rule does not link (unknown kind). */
   notLinked: number;
+  /** Of those, by the kind of the sheet. */
+  notLinkedByKind: Record<string, number>;
   rowsWritten: number;
   /** Of those, rows that withdraw an earlier rule link the rule no longer finds. */
   withdrawn: number;
@@ -245,6 +247,7 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
     bySeason: { active: emptySeason(), settled: emptySeason(), noSpecimen: emptySeason() },
     labelsConsidered: 0,
     notLinked: 0,
+    notLinkedByKind: {},
     rowsWritten: 0,
     withdrawn: 0,
     unchanged: 0,
@@ -277,6 +280,7 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
     result.labelsConsidered++;
     if (!(LINKED_KINDS as readonly string[]).includes(text(row.kind))) {
       result.notLinked++;
+      result.notLinkedByKind[text(row.kind)] = (result.notLinkedByKind[text(row.kind)] ?? 0) + 1;
       continue;
     }
     const key = contentKey(text(row.date_text), text(row.collector_text));
@@ -402,7 +406,7 @@ export function describeLink(r: LinkResult): string {
     `${name}: ${s.linked} linked (${s.linkedUnderOtherNumber} under a number other than the record's, ${s.linkedByCorrection} by a correction's value, ${s.linkedByNumber} by the number among several), ` +
     `${s.matchingSeveral} matching several records (${s.severalForOneSpecimen} of them all one specimen), ${s.matchingNone} matching none, ${s.coordinatesDisagree} left unlinked because the coordinates disagree`;
   return (
-    `${r.labelsConsidered} labels, ${r.notLinked} on sheets the rule does not link. ` +
+    `${r.labelsConsidered} labels, ${r.notLinked} on sheets the rule does not link (${Object.entries(r.notLinkedByKind).map(([k, n]) => `${k} ${n}`).join(", ") || "none"}). ` +
     `${part("Active seasons", r.bySeason.active)}; ${part("settled seasons", r.bySeason.settled)}; ${part("no specimen (so no season)", r.bySeason.noSpecimen)}. ` +
     `${r.rowsWritten} link rows written (${r.withdrawn} withdrawing an earlier link), ${r.unchanged} labels already linked as this, ${r.heldByPerson} labels held by a person's row; ` +
     `${r.sampleIdCollisions} date and collector lines are shared by records with different sample ids (old Beeline removed only the first hyphen)`

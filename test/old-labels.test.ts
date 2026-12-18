@@ -241,17 +241,20 @@ describe("linking labels to old records", () => {
     expect(await rows(conn, `SELECT count(*) FROM old_printed_label_link`)).toEqual([[0n]]);
   });
 
-  test("labels on an unknown sheet, a warnings sheet or an uploaded sheet are not linked", async () => {
+  test("labels on an unknown sheet, a pulled sheet, a warnings sheet or an uploaded sheet are not linked", async () => {
     const { conn, record } = await setup();
     await record("rec-1", { day: "11", sampleId: "Q4", specimenId: "1" }, "25000020");
     const l = [label(0, `11.IV${YEAR}-Q4.1`, "A.Quillfeather", "25000020")];
     await loadLabels(conn, [
-      { hash: "a", madeAt: "2025-10-20T08:00:00", kind: "unknown", name: "labels_mystery_2025-10-20T8.0.0.pdf", labels: l },
+      { hash: "a", madeAt: "2025-10-20T08:00:00", kind: "pulled", name: "labels_OBA_MM_WaBA_2025-10-20T8.0.0.pdf", labels: l },
       { hash: "b", madeAt: "2025-10-21T08:00:00", kind: "warnings", labels: l },
       { hash: "c", madeAt: "2026-03-13T08:00:00", kind: "uploaded", labels: l },
+      { hash: "d", madeAt: "2025-10-22T08:00:00", kind: "unknown", name: "labels_mystery_2025-10-22T8.0.0.pdf", labels: l },
     ]);
     const result = await linkOldLabels(conn);
-    expect(result.notLinked).toBe(1);
+    // Pulled and unknown sheets are stored; warnings and uploaded sheets keep only their row
+    expect(result.notLinked).toBe(2);
+    expect(result.notLinkedByKind).toEqual({ pulled: 1, unknown: 1 });
     expect(result.rowsWritten).toBe(0);
     expect(await rows(conn, `SELECT count(*) FROM old_printed_label_link`)).toEqual([[0n]]);
   });

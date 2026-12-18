@@ -66,7 +66,7 @@ export interface LabelTexts {
 }
 
 export type Layout = "location_with_coordinates" | "six_fields";
-export type SheetKind = "labels" | "warnings" | "regenerated" | "uploaded" | "unknown";
+export type SheetKind = "labels" | "warnings" | "regenerated" | "uploaded" | "pulled" | "unknown";
 
 export interface Word {
   xMin: number;
@@ -199,6 +199,8 @@ export function readPage(words: Word[], layout: Layout, page: number): PlacedLab
 /** `labels_<tag>.pdf` and its relatives; the tag is the task's creation time, not always zero-padded. */
 export interface SheetName {
   prefix: "labels" | "warnings" | "other";
+  /** The name carries the sources of a task's observations, in the dates when old Beeline wrote them there. */
+  pulled?: boolean;
   tag: string | null;
   madeAt: string | null;
 }
@@ -215,13 +217,17 @@ export function parseSheetName(fileName: string): SheetName {
   const two = (n: number) => String(n).padStart(2, "0");
   // Staff's own words before `labels_` and a trailing " copy" do not change what the sheet is. A source string does, but
   // only while old Beeline put it there: from OBP-Server 8ac53b0 (2025-08-01) TaskService.createTask prefixed the tag of a
-  // task that had an observations subtask with its sources, and the labels sheet was named from the tag, so such a name is an
-  // ordinary labels sheet. The change that removed it (7ef4cb9, 2025-10-16) was not deployed at once: sheets with a source
+  // task that had an observations subtask with its sources, and the labels sheet was named from the tag. Such a task pulled
+  // observations from iNaturalist before printing and handed out fresh numbers to bees that had labels already, so the
+  // numbers on its sheets were often never kept: the sheet is kind `pulled`, stored and not linked until staff say whether
+  // they were pinned (GitHub #593). The change that removed it (7ef4cb9, 2025-10-16) was not deployed at once: sheets with a source
   // string exist until 2025-10-20. Outside those dates a source string is unexplained, and the sheet is `other`.
   const madeAt = `${y}-${two(mo)}-${two(d)}T${two(h)}:${two(mi)}:${two(s)}`;
   const sources = m[1] !== undefined && m[1] !== "warnings_";
+  const inWindow = madeAt >= SOURCES_IN_TAG_FROM && madeAt < SOURCES_IN_TAG_UNTIL;
   return {
-    prefix: m[1] === "warnings_" ? "warnings" : sources && !(madeAt >= SOURCES_IN_TAG_FROM && madeAt < SOURCES_IN_TAG_UNTIL) ? "other" : "labels",
+    prefix: m[1] === "warnings_" ? "warnings" : sources && !inWindow ? "other" : "labels",
+    pulled: sources && inWindow,
     tag,
     madeAt: `${y}-${two(mo)}-${two(d)}T${two(h)}:${two(mi)}:${two(s)}`,
   };
@@ -291,6 +297,8 @@ export function kindFor(name: SheetName, tasks: Map<string, TaskOptions>): Sheet
   if (options?.excludeOutput) return "uploaded";
   // A warnings sheet repeats labels, whatever its task regenerates, so the name is looked at before ignoreDateLabelPrint
   if (name.prefix === "warnings") return "warnings";
+  // Made by a task that pulled observations first: its numbers were often never kept, so it is not linked (GitHub #593)
+  if (name.pulled) return "pulled";
   if (options?.ignoreDateLabelPrint) return "regenerated";
   // Not silently `labels`: the task that would say what it was is missing (the extraction reports these)
   if (taskMissing(name, tasks)) return "unknown";

@@ -29,7 +29,7 @@ import { RECEIVED_DIR, readReceived } from "./received-files.js";
  * two files are not one extraction, when a sheet claims labels the labels file lacks, or when labels are on an unlisted sheet.
  */
 
-export const LOADED_KINDS = ["labels", "regenerated", "unknown"] as const;
+export const LOADED_KINDS = ["labels", "regenerated", "pulled", "unknown"] as const;
 
 export interface LoadOptions {
   labelsFile: string;
