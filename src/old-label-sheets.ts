@@ -129,6 +129,16 @@ function joinLines(words: { w: Word; ry: number }[]): string[] {
 }
 
 /**
+ * On the older layout the elevation ends the location text ("… 47.527 -122.394 1522m"), and when the text wraps the
+ * elevation can land in the date band, in front of the date line. It belongs to the location. Only a lone elevation
+ * followed by what reads as a date line is moved; anything else is left for the sheet's problems to report.
+ */
+export function moveSpilledElevation(location: string, date: string): { location: string; date: string } {
+  const m = /^(-?\d+m) (\d{1,2}\.[IVX]*(?:-\d{1,2}\.[IVX]*)?\d{4}-\S*)$/.exec(date);
+  return m ? { location: `${location} ${m[1]}`, date: m[2]! } : { location, date };
+}
+
+/**
  * The labels of one page, read by position. `layout` says whether the
  * coordinates were printed in their own box (six_fields) or inside the
  * location text (before 2025-06-30).
@@ -167,12 +177,14 @@ export function readPage(words: Word[], layout: Layout, page: number): PlacedLab
       coordinates = lastTop;
       location = top.slice(0, -1);
     }
+    // The elevation belongs to the coordinates box where there is one, and to the location text where there is not
+    const moved = moveSpilledElevation(coordinates !== "" ? coordinates : location.join(" "), date.join(" "));
     labels.push({
       page,
       cell,
-      location_text: location.join(" "),
-      coordinates_text: coordinates,
-      date_text: date.join(" "),
+      location_text: coordinates !== "" ? location.join(" ") : moved.location,
+      coordinates_text: coordinates !== "" ? moved.location : coordinates,
+      date_text: moved.date,
       collector_text: joinLines(collector).join(" "),
       method_text: joinLines(method).join(" "),
       number_text: joinLines(number).join(" "),

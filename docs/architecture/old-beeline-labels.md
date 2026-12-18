@@ -39,3 +39,5 @@ Counts are reported split by the store's own season line (`season.active_since`,
 ## A reseed
 
 `carryStaging` (`src/reseed-store.ts`) carries `old_label_sheet` and `old_printed_label` whole, and from `old_printed_label_link` only a person's rows: a rule's rows are written again by `pnpm old-labels:link` once promotion has put the records back. Run the link again after promotion, after each carry-over from old Beeline, and after the final import that follows 31 December 2026.
+
+The extractor moves an elevation that wrapped into the date band back to the location text (`moveSpilledElevation`), and reports per label, not per sheet, the labels whose date line is not a date or whose coordinates box is missing; a sheet with such labels is left out by the load. The linker reads labels in slices of 20,000 and peaks at about 1.8 GB resident at production settings, measured on the 2026-12-17 backup, most of it the DuckDB buffer pool and the staged records.

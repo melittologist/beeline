@@ -235,12 +235,22 @@ export async function linkOldLabels(conn: DuckDBConnection): Promise<LinkResult>
   };
   const pending: { sha: string; page: number; cell: number; legacyId: string | null; value: Value | null; by: string }[] = [];
 
-  const labels = await conn.runAndReadAll(
-    `SELECT l.sheet_sha256, l.page, l."cell", l.location_text, l.coordinates_text, l.date_text, l.collector_text, l.number_text, s.kind, s.layout,
-            strftime(s.made_at, '%Y-%m-%dT%H:%M:%S') AS made_at
-     FROM old_printed_label l JOIN old_label_sheet s ON s.sha256 = l.sheet_sha256`,
-  );
-  for (const row of labels.getRowObjects() as Record<string, unknown>[]) {
+  // Read in slices, so that 335,000 row objects are never alive at once (the job runs beside the app on a small machine)
+  const SLICE = 20_000;
+  const labelRows: AsyncGenerator<Record<string, unknown>> = (async function* () {
+    for (let offset = 0; ; offset += SLICE) {
+      const slice = await conn.runAndReadAll(
+        `SELECT l.sheet_sha256, l.page, l."cell", l.location_text, l.coordinates_text, l.date_text, l.collector_text, l.number_text, s.kind, s.layout,
+                strftime(s.made_at, '%Y-%m-%dT%H:%M:%S') AS made_at
+         FROM old_printed_label l JOIN old_label_sheet s ON s.sha256 = l.sheet_sha256
+         ORDER BY l.sheet_sha256, l.page, l."cell" LIMIT ${SLICE} OFFSET ${offset}`,
+      );
+      const rows = slice.getRowObjects() as Record<string, unknown>[];
+      yield* rows;
+      if (rows.length < SLICE) return;
+    }
+  })();
+  for await (const row of labelRows) {
     result.labelsConsidered++;
     if (!(LINKED_KINDS as readonly string[]).includes(text(row.kind))) {
       result.notLinked++;
@@ -376,7 +386,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const result = await linkOldLabels(conn);
     await conn.run("CHECKPOINT");
     console.log(describeLink(result));
-    console.error(`${((Date.now() - t0) / 1000).toFixed(1)} s, peak resident memory ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
+    console.error(`${((Date.now() - t0) / 1000).toFixed(1)} s, peak resident memory ${Math.round(process.resourceUsage().maxRSS / 1024)} MB, of which JavaScript heap ${Math.round(process.memoryUsage().heapUsed / 1048576)} MB and buffers ${Math.round(process.memoryUsage().external / 1048576)} MB at the end`);
   } finally {
     conn.closeSync();
   }

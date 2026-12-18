@@ -5,6 +5,7 @@ import {
   csvField,
   kindFor,
   classifySheet,
+  moveSpilledElevation,
   reclassifyExtraction,
   layoutFor,
   parseBboxPages,
@@ -174,6 +175,17 @@ describe("naming a sheet", () => {
     expect(kindFor(parseSheetName("labels_2026-03-15T10.00.00.pdf"), new Map())).toBe("unknown");
     expect(kindFor(parseSheetName("labels_2026-02-04T10.00.00.pdf"), new Map())).toBe("labels");
     expect(kind("labels_OBA_MM_WaBA_2025-10-13T15.48.4.pdf")).toBe("unknown");
+  });
+});
+
+describe("an elevation that wrapped into the date band", () => {
+  it("goes back to the location, and nothing else is moved", () => {
+    expect(moveSpilledElevation("USA:XX:Invented Co Place 47.000 -122.000", "1522m 19.IV2025-8.1")).toEqual({
+      location: "USA:XX:Invented Co Place 47.000 -122.000 1522m",
+      date: "19.IV2025-8.1",
+    });
+    expect(moveSpilledElevation("loc", "19.IV2025-8.1")).toEqual({ location: "loc", date: "19.IV2025-8.1" });
+    expect(moveSpilledElevation("loc", "somewhere else 19.IV2025-8.1")).toEqual({ location: "loc", date: "somewhere else 19.IV2025-8.1" });
   });
 });
 
