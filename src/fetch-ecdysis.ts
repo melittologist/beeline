@@ -3,7 +3,10 @@ import { unzipSync } from "fflate";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ECDYSIS_USER_AGENT as USER_AGENT, signInToEcdysis, type EcdysisCredentials } from "./ecdysis-sign-in.js";
 import { loadEcdysis, REPORTED_NAMES, type LoadEcdysisResult } from "./load-ecdysis.js";
+
+export type { EcdysisCredentials };
 
 /**
  * Fetch an Ecdysis collection's Darwin Core archive and load it (beeline-9ut.1),
@@ -122,17 +125,10 @@ async function writeReadMarker(dir: string, collection: EcdysisScope, zipPath: s
   await rename(`${path}.tmp`, path);
 }
 
-export interface EcdysisCredentials {
-  username: string;
-  password: string;
-}
-
-const LOGIN_URL = "https://ecdysis.org/profile/index.php";
 const DOWNLOAD_URL = "https://ecdysis.org/collections/download/downloadhandler.php";
 const API_URL = "https://ecdysis.org/api/v2/occurrence";
 /** The v2 API answers 500 to a lower bound on dateLastModified without an upper one. */
 const FAR_FUTURE = "2999-01-01";
-const USER_AGENT = "beeline (https://github.com/melittologist/beeline)";
 
 export interface ProbeBaseline {
   /** Which scope this was counted for; exactly one of the two, as in EcdysisScope. */
@@ -209,15 +205,6 @@ export async function probeEcdysis(
 
 const dayBefore = (now: Date) => new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
 
-/** A response's cookies as one Cookie header: Symbiota's session is a cookie set on the login reply. */
-function cookieHeader(res: Response): string {
-  return res.headers
-    .getSetCookie()
-    .map((c) => c.split(";", 1)[0]!.trim())
-    .filter((c) => c.includes("="))
-    .join("; ");
-}
-
 /** Sign in and download the archive. Throws, saying nothing of the credentials, unless the body is a zip. */
 export async function downloadArchive(
   f: typeof fetch,
@@ -225,18 +212,7 @@ export async function downloadArchive(
   scope: EcdysisScope,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  // The login form has no CSRF token; its username field is `login` and the
-  // submit is `action=login` (beeatlas, verified 2026-06-24). The reply is a
-  // redirect carrying the session cookie, so it is not followed.
-  const login = await f(LOGIN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": USER_AGENT },
-    body: new URLSearchParams({ login: credentials.username, password: credentials.password, action: "login", remember: "0" }),
-    redirect: "manual",
-    signal: within(60_000, signal),
-  });
-  const cookie = cookieHeader(login);
-  if (cookie === "") throw new Error(`Ecdysis sign-in set no session cookie (answered ${login.status})`);
+  const cookie = await signInToEcdysis(f, credentials, within(60_000, signal));
 
   // The same request Ecdysis's own download form makes for one dataset (or,
   // with `db`, one collection), with

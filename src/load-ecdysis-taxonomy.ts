@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openDuckDb } from "./db.js";
+import type { EcdysisCredentials } from "./ecdysis-sign-in.js";
 import {
   fetchEcdysisTaxonomy,
   LIVE_ECDYSIS_TAXONOMY_DIR,
@@ -278,6 +279,8 @@ export async function refreshEcdysisTaxonomy(
   conn: DuckDBConnection,
   options: {
     dir: string;
+    /** Ecdysis's sign-in, which its CAPTCHA needs (src/ecdysis-sign-in.ts). */
+    credentials?: EcdysisCredentials | null;
     signal?: AbortSignal;
     fetchTaxonomy?: typeof fetchEcdysisTaxonomy;
     /** The job's step(), which times each part; run directly otherwise. */
@@ -287,7 +290,7 @@ export async function refreshEcdysisTaxonomy(
   const step = options.step ?? (<T>(_: string, fn: () => Promise<T>) => fn());
   const rowsOf = async (sql: string) => (await conn.run(sql)).getRows();
   await step("fetch from Ecdysis", () =>
-    (options.fetchTaxonomy ?? fetchEcdysisTaxonomy)({ dir: options.dir, signal: options.signal }),
+    (options.fetchTaxonomy ?? fetchEcdysisTaxonomy)({ dir: options.dir, credentials: options.credentials, signal: options.signal }),
   );
   const [[previous]] = (await rowsOf("SELECT CAST(max(fetched_on) AS TEXT) FROM ecdysis_taxon")) as [[string | null]];
   const standing = `SELECT entity_id, rank, scientific_name,
@@ -375,7 +378,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   }
   const dbPath = args.find((a) => !a.startsWith("--")) ?? process.env.BEELINE_DB ?? DEFAULT_DB;
   if (!cached) {
-    const fetched = await fetchEcdysisTaxonomy({ progress: (m) => console.error(m) });
+    const { ECDYSIS_USERNAME: username, ECDYSIS_PASSWORD: password } = process.env;
+    const credentials = username && password ? { username, password } : null;
+    const fetched = await fetchEcdysisTaxonomy({ credentials, progress: (m) => console.error(m) });
     console.error(`fetched ${fetched.taxa} names in ${fetched.exports.length} exports to ${fetched.path}`);
     if (fetchOnly) process.exit(0);
   }

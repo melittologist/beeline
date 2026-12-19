@@ -29,15 +29,20 @@ function childExecArgv(): string[] {
 
 type Reply = { ok: true; result: FetchEcdysisTaxonomyResult } | { ok: false; message: string };
 
-/** fetchEcdysisTaxonomy, run in a child process. Only `dir` and `signal` are used. */
+/** fetchEcdysisTaxonomy, run in a child process. Only `dir`, `credentials` and `signal` are used. */
 export function fetchEcdysisTaxonomyInChild(options: FetchEcdysisTaxonomyOptions = {}): Promise<FetchEcdysisTaxonomyResult> {
   // A listener added after the abort would never hear it, and the child would fetch the lot.
   if (options.signal?.aborted) return Promise.reject(new Error("the fetch of Ecdysis's taxonomy was cancelled"));
   return new Promise((resolve, reject) => {
     const child = fork(fileURLToPath(import.meta.url), [CHILD_FLAG, options.dir ?? ""], {
       execArgv: childExecArgv(),
-      // Nothing secret is needed: Ecdysis's taxonomy exports need no sign-in.
-      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
+      // Only the Ecdysis sign-in, which its CAPTCHA has needed since
+      // December 2026 (beeline-p3gc), and none of the app's other secrets.
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: process.env.HOME ?? "",
+        ...(options.credentials ? { ECDYSIS_USERNAME: options.credentials.username, ECDYSIS_PASSWORD: options.credentials.password } : {}),
+      },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     });
     let reply: Reply | null = null;
@@ -65,13 +70,15 @@ export function fetchEcdysisTaxonomyInChild(options: FetchEcdysisTaxonomyOptions
 // The child: fetch into the folder it was given, answer, and exit.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href && process.argv[2] === CHILD_FLAG) {
   const dir = process.argv[3] || undefined;
+  const { ECDYSIS_USERNAME: username, ECDYSIS_PASSWORD: password } = process.env;
+  const credentials = username && password ? { username, password } : null;
   const send = (reply: Reply) =>
     new Promise<void>((done) => {
       if (process.send) process.send(reply, () => done());
       else done();
     });
   try {
-    await send({ ok: true, result: await fetchEcdysisTaxonomy({ dir }) });
+    await send({ ok: true, result: await fetchEcdysisTaxonomy({ dir, credentials }) });
   } catch (err) {
     await send({ ok: false, message: (err as Error).message });
   }
