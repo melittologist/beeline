@@ -146,7 +146,7 @@ each job run to Sentry (see [Errors, logs and job check-ins](#errors-logs-and-jo
 unset, it reports nothing and behaves exactly the same.
 
 `ECDYSIS_USERNAME` and `ECDYSIS_PASSWORD` are the Ecdysis login the
-`ecdysis-fetch` job signs in with ([Ecdysis](#ecdysis)); set both or neither,
+`ecdysis-fetch` and `ecdysis-taxonomy` jobs sign in with ([Ecdysis](#ecdysis)); set both or neither,
 since half a login stops the app at boot.
 
 `IDEAL_LOGIC_KEY` is the key Ideal Logic issued for its registrations API,
@@ -555,8 +555,9 @@ says so and links there.
 The curated taxonomy is matched against the taxonomic thesaurus of Ecdysis
 (beeline-7gob): `ecdysis_taxon` holds every insect name Ecdysis has at the
 ranks the tree admits, and `animal.ecdysis_tid` is read against it. The
-machine fetches it itself — Symbiota exports it without a sign-in, about three
-minutes of requests and a 72 MB CSV in `/app/data/ecdysis-taxonomy/` — so
+machine fetches it itself — Symbiota exports it to a signed-in session (the
+`ECDYSIS_USERNAME` login, since Ecdysis's CAPTCHA turns everyone else away,
+beeline-p3gc), about three minutes of requests and a 72 MB CSV in `/app/data/ecdysis-taxonomy/` — so
 fetch while the app runs and stop it only for the load, which writes the store:
 
 ```sh

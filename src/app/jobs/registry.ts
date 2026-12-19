@@ -945,6 +945,8 @@ export function buildJobs(
       async run(ctx) {
         const result = await refreshEcdysisTaxonomy(ctx.conn, {
           dir: join(config.ecdysisDir ?? deploymentPath("data/ecdysis"), "taxonomy"),
+          // Ecdysis's CAPTCHA turns away a fetch that has not signed in (beeline-p3gc).
+          credentials: config.ecdysis,
           signal: ctx.signal,
           step: ctx.step,
           // In a process of its own, so the million names it holds in memory

@@ -52,6 +52,17 @@ beforeEach(async () => {
 });
 
 describe("the weekly refresh of Ecdysis's taxonomy", () => {
+  test("hands the fetch the Ecdysis sign-in, which Ecdysis's CAPTCHA needs (beeline-p3gc)", async () => {
+    const credentials = { username: "beeline", password: "secret" };
+    let given: unknown;
+    const fetchTaxonomy: typeof fetchEcdysisTaxonomy = async (options = {}) => {
+      given = options.credentials;
+      return fetchFixture("2026-10-24")(options);
+    };
+    await refreshEcdysisTaxonomy(conn, { dir, credentials, fetchTaxonomy });
+    expect(given).toEqual(credentials);
+  });
+
   test("loads a first fetch and reports nothing as moved", async () => {
     const result = await refreshEcdysisTaxonomy(conn, { dir, fetchTaxonomy: fetchFixture("2026-10-24") });
     expect(result).toMatchObject({ previousFetchedOn: null, moved: [], curationStale: 0, draftsNoLongerOffered: { active: 0, settled: 0 } });

@@ -191,3 +191,70 @@ describe("fetching the insects", () => {
     }
   });
 });
+
+describe("signing in, since Ecdysis's CAPTCHA (beeline-p3gc)", () => {
+  /**
+   * A stand-in for Ecdysis behind its CAPTCHA: the pages send any request
+   * without the signed-in session to the sign-in page, as Symbiota's
+   * config/symbbase.php does, and the API answers anyone.
+   */
+  function captcha(password: string) {
+    const asked: string[] = [];
+    const f: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/v2/taxonomy?taxon=Insecta")) {
+        asked.push("api Insecta");
+        return Response.json({ results: [{ tid: 6, rankID: 60, kingdomName: "Animalia" }] });
+      }
+      if (url.endsWith("/profile/index.php")) {
+        const form = new URLSearchParams(String(init?.body));
+        asked.push(`sign in as ${form.get("login")}`);
+        expect(init?.redirect).toBe("manual");
+        // A session cookie comes back whether or not the password is right.
+        const session = form.get("password") === password ? "signed-in" : "anonymous";
+        return new Response(null, { status: 302, headers: { Location: "/index.php", "Set-Cookie": `PHPSESSID=${session}; path=/; secure; HttpOnly` } });
+      }
+      const cookie = new Headers(init?.headers).get("cookie");
+      if (cookie !== "PHPSESSID=signed-in") {
+        asked.push(`turned away ${url.includes("getdynamicchildren") ? "children" : "export"}`);
+        // Node's fetch follows a redirect unless told not to: the fetch must not, or it reads the sign-in page as the export.
+        expect(init?.redirect).toBe("manual");
+        return new Response(null, { status: 302, headers: { Location: "/profile/index.php" } });
+      }
+      if (url.includes("getdynamicchildren.php")) {
+        asked.push("children 6");
+        return Response.json({ id: 6, children: [{ id: 82681, label: "2-100-Order-Hymenoptera" }] });
+      }
+      const target = Number(new URLSearchParams(String(init?.body)).get("target"));
+      asked.push(`export ${target}`);
+      return target === 6 ? new Response("", { status: 500 }) : new Response([HEADER, ANIMALIA, row(82681, "Hymenoptera", 100, 35)].join("\n"));
+    };
+    return { f, asked };
+  }
+
+  test("the fetch signs in once and sends the session with every export and every request for children", async () => {
+    const { f, asked } = captcha("right");
+    const dir = await mkdtemp(join(tmpdir(), "beeline-ecdysis-taxonomy-"));
+    const result = await fetchEcdysisTaxonomy({ dir, fetch: f, retryDelayMs: 0, credentials: { username: "beeline", password: "right" } });
+    expect(asked).toEqual(["sign in as beeline", "api Insecta", "export 6", "export 6", "children 6", "export 82681"]);
+    expect(result.exports.map((e) => e.name)).toEqual(["Hymenoptera"]);
+  });
+
+  test("without a sign-in, being sent to the sign-in page fails the fetch saying what to set, and writes nothing", async () => {
+    const { f, asked } = captcha("right");
+    const dir = await mkdtemp(join(tmpdir(), "beeline-ecdysis-taxonomy-"));
+    await expect(fetchEcdysisTaxonomy({ dir, fetch: f, retryDelayMs: 0 })).rejects.toThrow(
+      "Ecdysis sent the export of taxon 6 to its sign-in page: it asks anyone not signed in to pass a CAPTCHA, so set ECDYSIS_USERNAME and ECDYSIS_PASSWORD",
+    );
+    expect(asked).toEqual(["api Insecta", "turned away export"]);
+    await expect(readFile(join(dir, "ecdysis-taxa.csv"), "utf8")).rejects.toThrow(/ENOENT/);
+  });
+
+  test("a refused sign-in fails the fetch as a refused sign-in, not as a bad export", async () => {
+    const { f } = captcha("right");
+    const dir = await mkdtemp(join(tmpdir(), "beeline-ecdysis-taxonomy-"));
+    await expect(
+      fetchEcdysisTaxonomy({ dir, fetch: f, retryDelayMs: 0, credentials: { username: "beeline", password: "wrong" } }),
+    ).rejects.toThrow(/sign-in page although the fetch had signed in: the sign-in was refused \(check ECDYSIS_USERNAME/);
+  });
+});

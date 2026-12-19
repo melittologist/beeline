@@ -1,6 +1,7 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { ECDYSIS_USER_AGENT as USER_AGENT, sentToSignIn, signInToEcdysis, type EcdysisCredentials } from "./ecdysis-sign-in.js";
 
 /**
  * Fetch the insects of Ecdysis's taxonomic thesaurus (beeline-7gob): the
@@ -12,8 +13,11 @@ import { setTimeout as wait } from "node:timers/promises";
  * does not (beeline-45v.1.2). Symbiota exports a branch of the thesaurus as
  * CSV from its taxonomy display page (TaxonomyDisplayManager::exportCsv): every
  * name in the branch with its rank, author, parent, and whether it is accepted
- * or a synonym of which name, plus the chain of names above the branch. No
- * sign-in is needed.
+ * or a synonym of which name, plus the chain of names above the branch. It
+ * needed no sign-in until Ecdysis turned on Symbiota's site-wide CAPTCHA in
+ * December 2026 (beeline-p3gc): now the export and the tree browser send a
+ * visitor who is not signed in to the sign-in page, so the fetch signs in
+ * first, as the record download does (src/ecdysis-sign-in.ts).
  *
  * Insecta in one export fails, as does Coleoptera — Ecdysis answers 500, or
  * an empty body, a limit on the server's side, presumably time or memory — so
@@ -40,7 +44,6 @@ import { setTimeout as wait } from "node:timers/promises";
 const EXPORT_URL = "https://ecdysis.org/taxa/taxonomy/taxonomydisplay.php";
 const CHILDREN_URL = "https://ecdysis.org/taxa/taxonomy/rpc/getdynamicchildren.php";
 const API_URL = "https://ecdysis.org/api/v2/taxonomy";
-const USER_AGENT = "beeline (https://github.com/melittologist/beeline)";
 
 /** Where `pnpm ecdysis:taxonomy` keeps the fetch, relative to the working directory like every other data/ input. */
 export const LIVE_ECDYSIS_TAXONOMY_DIR = "data/ecdysis-taxonomy";
@@ -68,6 +71,8 @@ export interface FetchEcdysisTaxonomyResult {
 
 export interface FetchEcdysisTaxonomyOptions {
   dir?: string;
+  /** Ecdysis's sign-in (ECDYSIS_USERNAME and ECDYSIS_PASSWORD): without it, Ecdysis's CAPTCHA turns the export away. */
+  credentials?: EcdysisCredentials | null;
   /** Injected in tests; the global fetch otherwise. */
   fetch?: typeof fetch;
   signal?: AbortSignal;
@@ -203,12 +208,30 @@ export function retryAfterMs(header: string | null, now: number = Date.now()): n
   return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 600_000) : 60_000;
 }
 
+/** The session the fetch asks with: the headers every request to Ecdysis's pages carries, and whether they include a sign-in. */
+interface Session {
+  headers: Record<string, string>;
+  signedIn: boolean;
+}
+
+/** What to say when Ecdysis sends a request to its sign-in page, which its CAPTCHA does to anyone not signed in. */
+function refusedBySignIn(what: string, session: Session): string {
+  return session.signedIn
+    ? `Ecdysis sent ${what} to its sign-in page although the fetch had signed in: the sign-in was refused (check ECDYSIS_USERNAME / ECDYSIS_PASSWORD)`
+    : `Ecdysis sent ${what} to its sign-in page: it asks anyone not signed in to pass a CAPTCHA, so set ECDYSIS_USERNAME and ECDYSIS_PASSWORD`;
+}
+
 /**
  * One request for an export: the CSV, `too large` for a 500 or an empty
  * body, `unavailable` for a gateway's 502, 503 or 504, or how long to wait
  * for a 429.
  */
-async function askForExport(f: typeof fetch, tid: number, signal?: AbortSignal): Promise<string | "too large" | "unavailable" | RateLimited> {
+async function askForExport(
+  f: typeof fetch,
+  tid: number,
+  session: Session,
+  signal?: AbortSignal,
+): Promise<string | "too large" | "unavailable" | RateLimited> {
   const body = new URLSearchParams({
     target: String(tid),
     displayauthor: "1",
@@ -221,14 +244,16 @@ async function askForExport(f: typeof fetch, tid: number, signal?: AbortSignal):
   try {
     res = await f(EXPORT_URL, {
       method: "POST",
-      headers: { "User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { ...session.headers, "Content-Type": "application/x-www-form-urlencoded" },
       body,
+      redirect: "manual",
       signal: within(300_000, signal),
     });
   } catch (err) {
     if ((err as Error).name === "TimeoutError") throw new Error(`Ecdysis took more than five minutes to export taxon ${tid}`);
     throw err;
   }
+  if (sentToSignIn(res)) throw new Error(refusedBySignIn(`the export of taxon ${tid}`, session));
   if (res.status === 500) return "too large";
   if ([502, 503, 504].includes(res.status)) return "unavailable";
   if (res.status === 429) return { waitMs: retryAfterMs(res.headers.get("retry-after")) };
@@ -246,6 +271,7 @@ async function askForExport(f: typeof fetch, tid: number, signal?: AbortSignal):
 async function exportBranch(
   f: typeof fetch,
   tid: number,
+  session: Session,
   retryDelayMs: number,
   signal: AbortSignal | undefined,
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
@@ -254,10 +280,10 @@ async function exportBranch(
   // three more times. The weekly job meets this when the fetch has been run
   // by hand the same day (2026-11-16, the third fetch of the day).
   const ask = async () => {
-    let answer = await askForExport(f, tid, signal);
+    let answer = await askForExport(f, tid, session, signal);
     for (let tries = 0; typeof answer === "object" && tries < 3; tries++) {
       await sleep(answer.waitMs, signal);
-      answer = await askForExport(f, tid, signal);
+      answer = await askForExport(f, tid, session, signal);
     }
     if (typeof answer === "object") throw new Error(`Ecdysis kept answering 429 (too many requests) to the export of taxon ${tid}`);
     return answer;
@@ -277,8 +303,9 @@ interface Child {
 }
 
 /** A taxon's accepted children, as the tree browser lists them. */
-async function children(f: typeof fetch, tid: number, signal?: AbortSignal): Promise<Child[]> {
-  const res = await f(`${CHILDREN_URL}?id=${tid}`, { headers: { "User-Agent": USER_AGENT }, signal: within(60_000, signal) });
+async function children(f: typeof fetch, tid: number, session: Session, signal?: AbortSignal): Promise<Child[]> {
+  const res = await f(`${CHILDREN_URL}?id=${tid}`, { headers: session.headers, redirect: "manual", signal: within(60_000, signal) });
+  if (sentToSignIn(res)) throw new Error(refusedBySignIn(`the request for the children of taxon ${tid}`, session));
   if (!res.ok) throw new Error(`Ecdysis answered ${res.status} for the children of taxon ${tid}`);
   const json = (await res.json()) as { children?: { id: number | string; label?: string }[] };
   // The label is `<taxauthid>-<rankid>-<rank name>-<scientific name>`.
@@ -303,10 +330,17 @@ export async function fetchEcdysisTaxonomy(options: FetchEcdysisTaxonomyOptions 
   const say = options.progress ?? (() => {});
   const fetchedAt = (options.now ?? new Date()).toISOString();
 
+  const session: Session = options.credentials
+    ? {
+        headers: { "User-Agent": USER_AGENT, Cookie: await signInToEcdysis(f, options.credentials, within(60_000, options.signal)) },
+        signedIn: true,
+      }
+    : { headers: { "User-Agent": USER_AGENT }, signedIn: false };
+
   const taxa = new Map<string, TaxonRow>();
   const exports: FetchedExport[] = [];
   const visit = async (target: Child): Promise<void> => {
-    const text = await exportBranch(f, target.tid, options.retryDelayMs ?? 15_000, options.signal, options.sleep ?? sleep);
+    const text = await exportBranch(f, target.tid, session, options.retryDelayMs ?? 15_000, options.signal, options.sleep ?? sleep);
     if (text !== null) {
       const rows = readExport(text, `the export of ${target.name} (${target.tid})`);
       // A branch's export repeats the chain above it, so the same name
@@ -321,7 +355,7 @@ export async function fetchEcdysisTaxonomy(options: FetchEcdysisTaxonomyOptions 
     // synonym directly below a split taxon (Thysanura under Insecta) could in
     // principle fall between the two. Ateluridae, below Thysanura, is in the
     // fetch of 2026-10-23, because the index files it under the accepted name.
-    const below = await children(f, target.tid, options.signal);
+    const below = await children(f, target.tid, session, options.signal);
     if (below.length === 0) throw new Error(`Ecdysis could not export ${target.name} (${target.tid}), which has no children to split it into`);
     say(`${target.name}: too large to export whole, splitting into ${below.length}`);
     for (const child of below) await visit(child);
