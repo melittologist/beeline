@@ -9,7 +9,10 @@ import { recordSampleChanges } from "../src/sample-change.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildTestGazetteer, createMemoryDb, CURRENT_SEASON, insertCleanSample, rows, scratchPaths, SETTLED_SEASON, storedSampleChanges } from "./helpers.js";
+import { buildTestGazetteer, createMemoryDb, CURRENT_SEASON, insertCleanSample, rows, scratchPaths, SETTLED_SEASON, storedSampleChanges, useLateInSeason } from "./helpers.js";
+
+// The trap form refuses a day after today, and these fixtures date samples in the middle of the season (beeline-3vs.13).
+useLateInSeason();
 
 /**
  * Entering and editing a trap sample through the app (beeline-3vs.2): who
@@ -276,6 +279,33 @@ describe("entering a trap sample", () => {
       ["OBAS-00658", "trap_count", "6", "8", "staffer"],
       ["OBAS-00658", "sample_number", "OBAS-00658", "OBAS-00659", "staffer"],
     ]);
+  });
+
+  it("credits the entry and a later save to the person who typed them, by id as well as by login (beeline-3vs.13)", async () => {
+    const { as, conn, paths } = await trapApp();
+    await conn.run("INSERT INTO schema_migration (name) VALUES ('0001-a-store-that-was-built.sql')");
+    await recordSampleChanges(duckdbReader(conn), { log: paths.sampleChangesPath, state: paths.sampleStatePath }, { source: "reconcile" });
+    const made = await as("trapper").post("/trap-samples/new", entry());
+    const id = Number(made.headers.get("location")!.split("/")[2]);
+    const [trapper, staffer] = (await rows(conn, `SELECT entity_id FROM person WHERE display_name IN ('Tess Trapper', 'Sam Staff') ORDER BY display_name DESC`)).map((r) => r[0] as number);
+    const entered = await storedSampleChanges(conn);
+    expect(entered.length).toBeGreaterThan(0);
+    expect(entered.every((e) => e.author === "trapper" && e.author_person_id === trapper)).toBe(true);
+    expect((await as("staffer").post(`/samples/${id}/trap`, entry({ trap_count: "8" }))).status).toBe(302);
+    const saved = (await storedSampleChanges(conn)).slice(entered.length);
+    expect(saved.length).toBeGreaterThan(0);
+    expect(saved.every((e) => e.author === "staffer" && e.author_person_id === staffer)).toBe(true);
+  });
+
+  it("refuses a day after today on the form and keeps what was typed (beeline-3vs.13)", async () => {
+    const { as, conn } = await trapApp();
+    const sooner = await as("trapper").post("/trap-samples/new", entry({ sample_number: "OBAS-00700", date_start: "2999-06-16", date_end: "2999-07-12" }));
+    expect(sooner.status).toBe(400);
+    const html = await sooner.text();
+    expect(html).toContain("The traps cannot have been set after today.");
+    expect(html).toContain("The traps cannot have been collected after today.");
+    expect(html).toContain(`value="OBAS-00700"`);
+    expect(await rows(conn, `SELECT count(*)::INTEGER FROM sample WHERE sample_number = 'OBAS-00700'`)).toEqual([[0]]);
   });
 
   it("links an entered sample's row to its own form, and changes its place directly", async () => {

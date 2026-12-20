@@ -11,7 +11,11 @@ import {
   updateTrapSample,
   type TrapSampleForm,
 } from "../src/trap-sample.js";
-import { createMemoryDb, CURRENT_SEASON, insertCleanSample, rows, SETTLED_SEASON } from "./helpers.js";
+import { oregonToday } from "../src/oregon-today.js";
+import { createMemoryDb, CURRENT_SEASON, insertCleanSample, rows, SETTLED_SEASON, useLateInSeason } from "./helpers.js";
+
+// The trap form refuses a day after today, and these fixtures date samples in the middle of the season (beeline-3vs.13).
+useLateInSeason();
 
 let conn: DuckDBConnection;
 
@@ -312,5 +316,70 @@ describe("the method of an entered sample (beeline-ni5m.15)", () => {
     const staff = await personId("Dan O'Loughlin");
     expect(await deleteTrapSample(conn, id, staff)).toEqual({ deleted: "OBAS-20300" });
     expect(await rows(conn, `SELECT count(*) FROM sample_method`)).toEqual([[0n]]);
+  });
+});
+
+// The form holds the rules the method setter and the place setter hold (beeline-3vs.13).
+describe("the rules shared with the setters", () => {
+  const problemsOf = async (over: Partial<TrapSampleForm>, options: { today?: string } = {}) => {
+    const checked = await checkTrapSample(conn, form(over), null, options);
+    return "problems" in checked ? checked.problems : {};
+  };
+  const dayAfter = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+  it("refuses a day the traps were set, or collected, after today, and allows today", async () => {
+    const today = oregonToday();
+    const tomorrow = dayAfter(today);
+    expect(await problemsOf({ date_start: tomorrow, date_end: "" })).toEqual({ date_start: "The traps cannot have been set after today." });
+    expect(await problemsOf({ date_start: today, date_end: tomorrow })).toEqual({ date_end: "The traps cannot have been collected after today." });
+    expect(await problemsOf({ date_start: today, date_end: today })).toEqual({});
+    expect(await problemsOf({ date_start: today, date_end: "" })).toEqual({});
+  });
+
+  it("judges the days against the day it is told is today", async () => {
+    const june = `${CURRENT_SEASON}-06-20`;
+    expect(await problemsOf({ date_start: `${CURRENT_SEASON}-06-16`, date_end: `${CURRENT_SEASON}-07-12` }, { today: june })).toEqual({ date_end: "The traps cannot have been collected after today." });
+    expect(await problemsOf({ date_start: `${CURRENT_SEASON}-06-16`, date_end: june }, { today: june })).toEqual({});
+  });
+
+  it("keeps its other date problems in the same words", async () => {
+    expect(await problemsOf({ date_start: "" })).toEqual({ date_start: "The day the traps were set is needed." });
+    expect(await problemsOf({ date_end: "30 June" })).toEqual({ date_end: "The day the traps were collected is not a date." });
+    expect(await problemsOf({ date_end: `${CURRENT_SEASON}-06-01` })).toEqual({ date_end: "The traps were collected before they were set." });
+  });
+
+  it("refuses a country, a state and a county the place setter would refuse, in its words", async () => {
+    expect(await problemsOf({ country: "US" })).toEqual({ country: "The country is the three-letter code Beeline keeps, such as USA or CAN." });
+    expect(await problemsOf({ state_province: "O" })).toEqual({ state_province: "The state or province is its two-letter code, such as OR, WA or BC." });
+    expect(await problemsOf({ state_province: "ZZ" })).toEqual({ state_province: "ZZ is not a state or province of USA." });
+    expect(await problemsOf({ country: "CAN", state_province: "OR" })).toEqual({ state_province: "OR is in USA, not CAN." });
+    expect(await problemsOf({ county: "Malheur County" })).toEqual({ county: 'Write the county\'s name alone, as Malheur: the label adds "Co".' });
+    expect(await problemsOf({ county: "Malheur, OR" })).toEqual({ county: "Write the county's name alone, with no state or country after it." });
+    expect(await problemsOf({ county: "x".repeat(101) })).toEqual({ county: "The county is a name of at most 100 characters." });
+    expect(await problemsOf({ county: "Mal\u0007heur" })).toEqual({ county: "The county is a name of at most 100 characters." });
+  });
+
+  it("still asks for a country and a state, allows a county left empty, and puts the country in capitals as the state is", async () => {
+    expect(await problemsOf({ country: "", state_province: "" })).toEqual({ country: "A country is needed.", state_province: "A state or province is needed." });
+    const checked = await checkTrapSample(conn, form({ country: "usa", county: "  " }));
+    if (!("sample" in checked)) throw new Error(JSON.stringify(checked.problems));
+    expect([checked.sample.country, checked.sample.state_province, checked.sample.county]).toEqual(["USA", "OR", null]);
+  });
+
+  it("leaves exactly one first collector, however the collectors are entered or reordered", async () => {
+    const dan = await personId("Dan O'Loughlin");
+    const michael = await personId("Michael O'Loughlin");
+    const checked = await checkTrapSample(conn, form());
+    if (!("sample" in checked)) throw new Error("unexpected problems");
+    const id = (await createTrapSample(conn, checked.sample, dan)) as number;
+    expect(await rows(conn, `SELECT count(*)::INTEGER FROM sample_primary_collector_invalid`)).toEqual([[0]]);
+    for (const collectors of [["Michael O'Loughlin", "Dan O'Loughlin"], ["Net Only"], ["Dan O'Loughlin", "Net Only", "Michael O'Loughlin"]]) {
+      const again = await checkTrapSample(conn, form({ collectors }), id);
+      if (!("sample" in again)) throw new Error(JSON.stringify(again.problems));
+      expect(await updateTrapSample(conn, id, again.sample)).toBe("saved");
+      expect(await rows(conn, `SELECT count(*)::INTEGER FROM sample_collector WHERE sample_id = ${id} AND position = 1`)).toEqual([[1]]);
+      expect(await rows(conn, `SELECT count(*)::INTEGER FROM sample_primary_collector_invalid`)).toEqual([[0]]);
+    }
+    expect(michael).toBeGreaterThan(0);
   });
 });

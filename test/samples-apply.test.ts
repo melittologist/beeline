@@ -11,9 +11,12 @@ import { SAMPLES_LAYOUT, parseUpload } from "../src/app/upload-plan.js";
 import { checkTrapSample, findLookalikes, createTrapSample, deleteTrapSample, mayEditTrapSample, seriesNumberProblem, DELETED_WITH_SAMPLE, NEVER_DELETED, deletable, highestSeriesNumber, findNumberHolder } from "../src/trap-sample.js";
 import { recordSampleChanges } from "../src/sample-change.js";
 import { duckdbReader } from "../src/person-change.js";
-import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample, rows, storedSampleChanges } from "./helpers.js";
+import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample, rows, storedSampleChanges, useLateInSeason } from "./helpers.js";
 import { UPLOAD_TODAY, edited, everyProgramConfirmed, matrixOf, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 import type { TestCell } from "./workbook.js";
+
+// The trap form refuses a day after today, and these fixtures date samples in the middle of the season (beeline-3vs.13).
+useLateInSeason();
 
 /** The tests run at the same time: each has a store of its own, copied from one made once. */
 const describe = describeInOrder.concurrent;

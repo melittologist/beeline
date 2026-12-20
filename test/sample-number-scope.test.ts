@@ -1,7 +1,10 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { beforeEach, describe, expect, it } from "vitest";
 import { checkTrapSample, createTrapSample, findNumberHolder, readNumberHolders, startMoveHolder, type NumberScope, type TrapSampleForm } from "../src/trap-sample.js";
-import { createMemoryDb, CURRENT_SEASON, insertCleanSample, rows } from "./helpers.js";
+import { createMemoryDb, CURRENT_SEASON, insertCleanSample, rows, useLateInSeason } from "./helpers.js";
+
+// The trap form refuses a day after today, and these fixtures date samples in the middle of the season (beeline-3vs.13).
+useLateInSeason();
 
 // A sample number is unique by what it is held to (beeline-ni5m.16): a series number within its program, a plain
 // number for its primary collector on the start day. Neither reads the sample's kind or method.

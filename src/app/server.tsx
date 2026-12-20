@@ -436,7 +436,7 @@ export interface AppDeps {
   uploadArchive?: UploadArchive | null;
   /** For tests only: awaited when saving an upload, after what saving depends on is read and before the plan is worked out, and when adding a samples file's collectors or applying one, after the plan and before the turn, so a test can act in between. */
   uploadApplyPause?: (uploadId: number) => Promise<void>;
-  /** For tests only: the day a samples upload is planned on, so a test does not depend on the date it runs on. Absent ⇒ today in Oregon. */
+  /** For tests only: the day a samples upload is planned on, and the trap-sample form is checked on, so a test does not depend on the date it runs on. Absent ⇒ today in Oregon. */
   uploadToday?: () => string;
   /** The registry mark each print run raises (config.registryMarkPath, src/registry-mark.ts). */
   registryMarkPath?: string;
@@ -1716,7 +1716,8 @@ export function createApp({
       />,
     );
   const recordTrapChange = (c: Context<AppEnv>, sampleId: number, made: { created?: boolean } = {}) =>
-    recordTrapSampleChange(corrective, c.get("session").login, sampleId, made);
+    // Credited to whoever typed it, not the person they act for, as every other correction is (`actorOf`).
+    recordTrapSampleChange(corrective, c.get("session").login, sampleId, { ...made, authorPersonId: c.get("session").personId });
 
   app.get("/trap-samples/new", async (c) => {
     const refused = await trapGate(c, false);
@@ -1746,7 +1747,7 @@ export function createApp({
     const refused = await trapGate(c, true);
     if (refused !== null) return refused;
     const form = trapFormFrom(await c.req.parseBody({ all: true }));
-    const checked = await checkTrapSample(conn!, form, null, { staff: c.get("admin") });
+    const checked = await checkTrapSample(conn!, form, null, { staff: c.get("admin"), today: uploadToday?.() });
     if ("problems" in checked) {
       return c.html(await trapPage(c, c.get("m").trapSample.newTitle, form, checked.problems, "/trap-samples/new"), 400);
     }
@@ -1786,7 +1787,7 @@ export function createApp({
       return errorResponse(c, "notFound");
     }
     const form = trapFormFrom(await c.req.parseBody({ all: true }));
-    const checked = await checkTrapSample(conn!, form, id, { staff: c.get("admin") });
+    const checked = await checkTrapSample(conn!, form, id, { staff: c.get("admin"), today: uploadToday?.() });
     if ("problems" in checked) {
       return c.html(await trapPage(c, m.trapSample.editTitle, form, checked.problems, `/samples/${id}/trap`, id), 400);
     }

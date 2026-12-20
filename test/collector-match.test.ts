@@ -2,7 +2,10 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { beforeEach, describe, expect, it } from "vitest";
 import { foldName, matchCollectors } from "../src/collector-match.js";
 import { checkTrapSample, type TrapSampleForm } from "../src/trap-sample.js";
-import { createMemoryDb, CURRENT_SEASON, rows } from "./helpers.js";
+import { createMemoryDb, CURRENT_SEASON, rows, useLateInSeason } from "./helpers.js";
+
+// The trap form refuses a day after today, and these fixtures date samples in the middle of the season (beeline-3vs.13).
+useLateInSeason();
 
 /**
  * Naming collectors (beeline-kgyd.4.5). The spellings are the ones AGENTS.md

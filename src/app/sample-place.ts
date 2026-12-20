@@ -6,6 +6,7 @@ import { isWriteConflict } from "../write-conflict.js";
 import { applySampleEdit } from "./sample-edit.js";
 import { fromOldRecords } from "./sample-method.js";
 import { countyFollowsDistrict } from "../county-follows-district.js";
+import { placeCode, placeCounty, problemWithPlace } from "../place-rules.js";
 
 /**
  * Staff correcting the country, state and county a sample was collected in
@@ -85,9 +86,6 @@ export type PlaceResult =
   /** The corrections file holds the change, but the store write lost a write conflict. */
   | { outcome: "not_applied" };
 
-/** Countries whose states and provinces atlas_region lists in full, so a code it does not list is a mistake. */
-const LISTED_COUNTRIES = new Set(["USA", "CAN"]);
-
 /** The value a field will hold, from the input or the sample as it is. A blank county is none. */
 function nextValues(current: Record<PlaceField, string | null>, values: PlaceInput["values"]): Record<PlaceField, string | null> {
   const given = (f: PlaceField) => values[f];
@@ -95,41 +93,19 @@ function nextValues(current: Record<PlaceField, string | null>, values: PlaceInp
   const state = given("state_province");
   const county = given("county");
   return {
-    country: country === undefined ? current.country : country.trim().toUpperCase(),
-    state_province: state === undefined ? current.state_province : state.trim().toUpperCase(),
-    county: county === undefined ? current.county : county.trim() === "" ? null : county.trim(),
+    country: country === undefined ? current.country : placeCode(country),
+    state_province: state === undefined ? current.state_province : placeCode(state),
+    county: county === undefined ? current.county : placeCounty(county),
   };
 }
 
-/** Why these values would be wrong on a label, or null. */
+/** Why these values would be wrong on a label, or null. The rules are shared with the trap-sample form (src/place-rules.ts). */
 async function problemWith(db: Kysely<Database>, next: Record<PlaceField, string | null>, observed: boolean): Promise<string | null> {
-  const country = next.country ?? "";
-  const state = next.state_province ?? "";
-  if (!/^[A-Z]{3}$/.test(country)) return "The country is the three-letter code Beeline keeps, such as USA or CAN.";
-  if (!/^[A-Z]{2,3}$/.test(state)) return "The state or province is its two-letter code, such as OR, WA or BC.";
-  // A state's code is unique within its country, not across countries: WA is
-  // Washington in the USA and Western Australia in AUS (CodeRabbit). So the
-  // code is checked only where atlas_region lists the country's states, which
-  // it does in full for the USA and Canada.
-  if (LISTED_COUNTRIES.has(country)) {
-    const regions = (await sql<{ country: string }>`SELECT country FROM atlas_region WHERE state_province = ${state}`.execute(db)).rows;
-    if (!regions.some((r) => r.country === country)) {
-      const elsewhere = regions.find((r) => LISTED_COUNTRIES.has(r.country));
-      return elsewhere === undefined ? `${state} is not a state or province of ${country}.` : `${state} is in ${elsewhere.country}, not ${country}.`;
-    }
+  const wrong = await problemWithPlace(next, async (state) => (await sql<{ country: string }>`SELECT country FROM atlas_region WHERE state_province = ${state}`.execute(db)).rows.map((r) => r.country));
+  if (wrong !== null) return wrong.problem;
+  if (next.county === null && observed) {
+    return "A sample with an iNaturalist observation takes its county from the observation whenever it has none, so a blank county would be filled again tonight. Give the county.";
   }
-  const county = next.county;
-  if (county === null) {
-    if (observed) {
-      return "A sample with an iNaturalist observation takes its county from the observation whenever it has none, so a blank county would be filled again tonight. Give the county.";
-    }
-    return null;
-  }
-  // A label prints the county as `USA:OR:BentonCo`, so a name with a comma or
-  // its own "County" would print wrong (src/label-text.ts, locationText).
-  if (county.includes(",")) return "Write the county's name alone, with no state or country after it.";
-  if (country === "USA" && /\scounty$/i.test(county)) return `Write the county's name alone, as ${county.replace(/\s+county$/i, "")}: the label adds "Co".`;
-  if (/[\u0000-\u001f\u007f]/.test(county) || county.length > 100) return "The county is a name of at most 100 characters.";
   return null;
 }
 

@@ -1,3 +1,4 @@
+import { afterEach, beforeEach, vi } from "vitest";
 import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -104,6 +105,22 @@ export const CURRENT_SEASON = Number(todayInOregon.slice(0, 4));
  * which is active for two months of the year.
  */
 export const SETTLED_SEASON = CURRENT_SEASON - (Number(todayInOregon.slice(5, 7)) < 3 ? 2 : 1);
+
+/**
+ * Makes JavaScript's clock read the last day of the current year, for the tests in this file. The trap-sample form and
+ * the method setter refuse a day after today (beeline-3vs.13), and the fixtures date a sample on a summer day of
+ * `CURRENT_SEASON`, which is still ahead from January to June. Only `Date` is faked, so the store's own clock and
+ * every timer run as they do. Call it once at the top of a test file.
+ */
+export function useLateInSeason(): void {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${CURRENT_SEASON}-12-31T20:00:00Z`));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+}
 
 /**
  * A day in the current season as `YYYY-MM-DD`, from its month and day. The
