@@ -993,7 +993,10 @@ export function buildJobs(
         const result = await loadPendingBatches(ctx.conn, {
           dir: join(config.ecdysisDir ?? deploymentPath("data/ecdysis"), "old-label-sheets"),
           step: ctx.step,
+          signal: ctx.signal,
         });
+        // A batch that failed does not stop the others, but the run is red
+        if (result.failed.length > 0) throw new Error(describeBatches(result));
         return describeBatches(result);
       },
     },

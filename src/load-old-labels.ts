@@ -32,9 +32,10 @@ import { RECEIVED_DIR, readReceived } from "./received-files.js";
 export const LOADED_KINDS = ["labels", "regenerated", "pulled", "unknown"] as const;
 
 export interface LoadOptions {
-  labelsFile: string;
+  /** Null where the batch holds no labels at all (every sheet blank), since such a file has no row to carry an extraction id. */
+  labelsFile: string | null;
   sheetsFile: string;
-  /** The Drive id of the stored labels CSV: where these rows came from. */
+  /** The Drive id of the stored labels CSV: where these rows came from; of the sheets CSV where there is no labels file. */
   sourceFileId: string;
   /** The Drive id of the stored sheets CSV, where it has one. */
   sheetsFileId?: string | null;
@@ -63,22 +64,33 @@ const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 const SHEET_SOURCE = (file: string) => `read_csv(${quote(file)}, header = true, all_varchar = true)`;
 
+const NO_LABELS = `(SELECT CAST(NULL AS VARCHAR) AS source_sha256, CAST(NULL AS VARCHAR) AS page, CAST(NULL AS VARCHAR) AS "cell", CAST(NULL AS VARCHAR) AS location_text,
+  CAST(NULL AS VARCHAR) AS coordinates_text, CAST(NULL AS VARCHAR) AS date_text, CAST(NULL AS VARCHAR) AS collector_text, CAST(NULL AS VARCHAR) AS method_text,
+  CAST(NULL AS VARCHAR) AS number_text, CAST(NULL AS VARCHAR) AS extraction_id WHERE false)`;
+const labelsSource = (file: string | null) => (file === null ? NO_LABELS : SHEET_SOURCE(file));
+
 /**
- * The extraction ids a file carries (none, for a labels file with a header and no rows) and, for a sheets file, how many
- * labels its sheets claim in all. Used to pair the two files of a batch before loading. A file that cannot be read this way has no ids.
+ * What a file says about its extraction, to pair the two files of a batch before loading: the ids it carries (none, for a labels
+ * file with a header and no rows), how many rows it has and, for a sheets file, how many labels its sheets claim in all. A file that
+ * is not a labels or sheets file at all, such as one without the `extraction_id` column, is not readable, which is not the same as
+ * having no rows.
  */
-export async function extractionIdsOf(conn: DuckDBConnection, file: string): Promise<{ ids: string[]; claimed: number | null }> {
+export async function extractionIdsOf(
+  conn: DuckDBConnection,
+  file: string,
+): Promise<{ ok: true; ids: string[]; rows: number; claimed: number | null } | { ok: false; why: string }> {
   try {
     const ids = (await conn.runAndReadAll(`SELECT DISTINCT extraction_id FROM ${SHEET_SOURCE(file)}`)).getRows().map((r) => String(r[0] ?? ""));
+    const rows = Number((await conn.runAndReadAll(`SELECT count(*) FROM ${SHEET_SOURCE(file)}`)).getRows()[0]?.[0] ?? 0);
     let claimed: number | null = null;
     try {
       claimed = Number((await conn.runAndReadAll(`SELECT coalesce(sum(CAST(labels AS INTEGER)), 0) FROM ${SHEET_SOURCE(file)}`)).getRows()[0]?.[0] ?? 0);
     } catch {
       // a labels file has no such column
     }
-    return { ids, claimed };
-  } catch {
-    return { ids: [], claimed: null };
+    return { ok: true, ids, rows, claimed };
+  } catch (e) {
+    return { ok: false, why: (e as Error).message.split("\n")[0]! };
   }
 }
 
@@ -92,9 +104,9 @@ export async function loadOldLabels(conn: DuckDBConnection, opts: LoadOptions): 
   try {
     // Both files must be one extraction: a labels file from one run with a sheets file from another would store sheets
     // without the labels they claim, and the sheet is never loaded again
-    const ids = async (file: string) => (await rows(`SELECT DISTINCT extraction_id FROM ${SHEET_SOURCE(file)}`)).map((r) => String(r[0] ?? ""));
-    const sheetIds = await ids(opts.sheetsFile);
-    const labelIds = await ids(opts.labelsFile);
+    const ids = async (source: string) => (await rows(`SELECT DISTINCT extraction_id FROM ${source}`)).map((r) => String(r[0] ?? ""));
+    const sheetIds = await ids(SHEET_SOURCE(opts.sheetsFile));
+    const labelIds = await ids(labelsSource(opts.labelsFile));
     // A batch of only blank sheets has a labels file with a header and no rows, so no row can carry the id; the sheets
     // file's claims then stand in, and none claims a label, so nothing can be stored without labels it should have
     const claimedInFile = Number((await rows(`SELECT coalesce(sum(CAST(labels AS INTEGER)), 0) FROM ${SHEET_SOURCE(opts.sheetsFile)}`))[0]?.[0] ?? 0);
@@ -111,9 +123,11 @@ export async function loadOldLabels(conn: DuckDBConnection, opts: LoadOptions): 
              TRY_CAST(nullif(made_at, '') AS TIMESTAMP) AS made_at, kind, layout, status, CAST(labels AS INTEGER) AS claimed,
              coalesce(problems, '') AS problems
       FROM ${SHEET_SOURCE(opts.sheetsFile)}`);
-    await conn.run(`CREATE OR REPLACE TEMP TABLE old_label_count_in AS SELECT source_sha256 AS sha256, count(*) AS n FROM ${SHEET_SOURCE(opts.labelsFile)} GROUP BY 1`);
+    await conn.run(`CREATE OR REPLACE TEMP TABLE old_label_count_in AS SELECT source_sha256 AS sha256, count(*) AS n FROM ${labelsSource(opts.labelsFile)} GROUP BY 1`);
     const inFile = await count(`SELECT count(*) FROM old_label_sheet_in`);
-    const strays = await rows(`SELECT sha256 FROM old_label_count_in WHERE sha256 NOT IN (SELECT sha256 FROM old_label_sheet_in) LIMIT 3`);
+    const unnamed = await count(`SELECT count(*) FROM ${labelsSource(opts.labelsFile)} WHERE coalesce(source_sha256, '') = ''`);
+    if (unnamed > 0) throw new Error(`the labels file has ${unnamed} labels that name no sheet; nothing was loaded`);
+    const strays = await rows(`SELECT c.sha256 FROM old_label_count_in c WHERE NOT EXISTS (SELECT 1 FROM old_label_sheet_in i WHERE i.sha256 = c.sha256) LIMIT 3`);
     if (strays.length > 0) throw new Error(`the labels file has labels on a sheet the sheets file does not list (${strays.map((r) => String(r[0]).slice(0, 12)).join(", ")}); nothing was loaded`);
 
     // What is left out, so that a later extraction can load it: a read that failed or found nothing on a file that is
@@ -156,7 +170,7 @@ export async function loadOldLabels(conn: DuckDBConnection, opts: LoadOptions): 
              coalesce(l.location_text, '') AS location_text, coalesce(l.coordinates_text, '') AS coordinates_text, coalesce(l.date_text, '') AS date_text,
              coalesce(l.collector_text, '') AS collector_text, coalesce(l.method_text, '') AS method_text, coalesce(l.number_text, '') AS number_text,
              s.kind, year(s.made_at) AS made_year
-      FROM ${SHEET_SOURCE(opts.labelsFile)} l JOIN old_label_sheet_new s ON s.sha256 = l.source_sha256`);
+      FROM ${labelsSource(opts.labelsFile)} l JOIN old_label_sheet_new s ON s.sha256 = l.source_sha256`);
     const leftOutByKind: Record<string, number> = {};
     for (const [kind, n] of await rows(`SELECT kind, count(*) FROM old_label_in WHERE kind NOT IN (${kinds}) GROUP BY kind ORDER BY kind`)) {
       leftOutByKind[String(kind)] = Number(n);

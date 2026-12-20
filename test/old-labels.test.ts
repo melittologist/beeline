@@ -6,7 +6,7 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { dateLine, collectorLine } from "../src/old-label-text.js";
 import { loadOldLabels } from "../src/load-old-labels.js";
 import { carriesCoordinates, linkOldLabels } from "../src/link-old-labels.js";
-import { groupBatches, loadPendingBatches } from "../src/old-label-batches.js";
+import { describeBatches, loadPendingBatches } from "../src/old-label-batches.js";
 import type { DriveFile } from "../src/drive-service-account.js";
 import { migrate, MIGRATIONS_DIR, schemaDrift } from "../src/migrate.js";
 import { CURRENT_SEASON, createMemoryDb, insertCleanSample, rows, SETTLED_SEASON } from "./helpers.js";
@@ -576,21 +576,6 @@ describe("migrations 0156 and 0157", () => {
 describe("the batches in the received-files folder", () => {
   const file = (id: string, name: string, createdTime = "2026-12-17T10:00:00Z"): DriveFile => ({ id, name, size: 1, md5Checksum: null, createdTime });
 
-  test("groups the files of a day, newest first, and ignores other names", () => {
-    const days = groupBatches([
-      file("l2", "old-label-sheets-2026-12-18.csv"),
-      file("s1", "old-label-sheets-2026-12-17.sheets.csv", "2026-12-17T09:00:00Z"),
-      file("s1b", "old-label-sheets-2026-12-17.sheets.csv", "2026-12-17T11:00:00Z"),
-      file("l1", "old-label-sheets-2026-12-17.csv"),
-      file("x", "old-label-sheets-2026-12-17.csv.bak"),
-      file("y", "determinations.xlsx"),
-    ]);
-    expect([...days.keys()]).toEqual(["2026-12-17", "2026-12-18"]);
-    expect(days.get("2026-12-17")!.sheets.map((f) => f.id)).toEqual(["s1b", "s1"]);
-    expect(days.get("2026-12-17")!.labels.map((f) => f.id)).toEqual(["l1"]);
-    expect(days.get("2026-12-18")!.sheets).toEqual([]);
-  });
-
   /** A stubbed Drive holding the given files, each id's folder getting the file under its own name, as fetchReceived writes it. */
   const drive = (held: Record<string, { path: string; name: string }>, log: string[] = []) => async (id: string, to: string) => {
     log.push(id);
@@ -606,65 +591,89 @@ describe("the batches in the received-files folder", () => {
     labels: [{ cell: 0, date: "5.IV2026-1.1", collector, number: "26000001" }],
   });
 
-  test("pairs by extraction id: a replacement with no partner does not hold up the complete pair or a later day", async () => {
+  const name = (day: string, sheets: boolean) => `old-label-sheets-${day}${sheets ? ".sheets" : ""}.csv`;
+
+  test("loads every complete batch not yet loaded, oldest first, even two extractions of one day", async () => {
     const { conn } = await createMemoryDb();
     const dir = await mkdtemp(join(tmpdir(), "old-label-batches-"));
-    const day1 = await writeExtraction([sheet("a", "A.Quillfeather")], { sheets: "ex-1", labels: "ex-1" });
-    const replacement = await writeExtraction([sheet("b", "B.Thistlewood")], { sheets: "ex-2", labels: "ex-2" });
-    const day2 = await writeExtraction([sheet("c", "C.Marrowby")], { sheets: "ex-3", labels: "ex-3" });
-    const name = (day: string, sheets: boolean) => `old-label-sheets-${day}${sheets ? ".sheets" : ""}.csv`;
-    const log: string[] = [];
-    const fetch = drive(
-      {
-        L1: { path: day1.labelsFile, name: name("2026-12-17", false) },
-        S1: { path: day1.sheetsFile, name: name("2026-12-17", true) },
-        // Uploaded later, but its labels file has not come yet
-        S1new: { path: replacement.sheetsFile, name: name("2026-12-17", true) },
-        L2: { path: day2.labelsFile, name: name("2026-12-18", false) },
-        S2: { path: day2.sheetsFile, name: name("2026-12-18", true) },
-      },
-      log,
-    );
+    const one = await writeExtraction([sheet("a", "A.Quillfeather")], { sheets: "ex-1", labels: "ex-1" });
+    const two = await writeExtraction([sheet("b", "B.Thistlewood")], { sheets: "ex-2", labels: "ex-2" });
+    const fetch = drive({
+      L1: { path: one.labelsFile, name: name("2026-12-17", false) },
+      S1: { path: one.sheetsFile, name: name("2026-12-17", true) },
+      L2: { path: two.labelsFile, name: name("2026-12-17", false) },
+      S2: { path: two.sheetsFile, name: name("2026-12-17", true) },
+    });
+    // The second extraction was stored later, on the same day: both names are the same
     const list = async () => [
-      file("L1", name("2026-12-17", false)),
-      file("S1", name("2026-12-17", true), "2026-12-17T10:00:00Z"),
-      file("S1new", name("2026-12-17", true), "2026-12-17T12:00:00Z"),
-      file("L2", name("2026-12-18", false)),
-      file("S2", name("2026-12-18", true)),
+      file("L2", name("2026-12-17", false), "2026-12-17T12:00:00Z"),
+      file("S2", name("2026-12-17", true), "2026-12-17T12:00:01Z"),
+      file("L1", name("2026-12-17", false), "2026-12-17T10:00:00Z"),
+      file("S1", name("2026-12-17", true), "2026-12-17T10:00:01Z"),
     ];
     const r = await loadPendingBatches(conn, { dir, list, fetch });
-    expect(r.loaded.map((l) => l.date)).toEqual(["2026-12-17", "2026-12-18"]);
-    expect(r.unpaired).toEqual(["2026-12-17"]);
+    expect(r.failed).toEqual([]);
+    expect(r.loaded.map((l) => l.result.extractionId)).toEqual(["ex-1", "ex-2"]);
     expect(await rows(conn, `SELECT labels_file_id, sheets_file_id FROM old_label_batch ORDER BY 1`)).toEqual([["L1", "S1"], ["L2", "S2"]]);
+    expect(await rows(conn, `SELECT count(*) FROM old_printed_label`)).toEqual([[2n]]);
   });
 
-  test("a batch of only blank sheets, whose labels file has no rows, loads alone", async () => {
+  test("a file with no partner is reported and holds nothing up", async () => {
     const { conn } = await createMemoryDb();
-    const files = await writeExtraction([{ hash: "a", madeAt: "2025-05-02T08:00:00", kind: "labels", status: "blank" }]);
-    const result = await loadOldLabels(conn, { ...files, sourceFileId: "blank-only" });
-    expect(result.sheets).toEqual({ inFile: 1, loaded: 1, alreadyHeld: 0, refused: 0 });
-    // It still refuses a sheets file that claims labels the empty file lacks
-    const claiming = await writeExtraction([{ hash: "b", madeAt: "2025-05-02T08:00:00", kind: "labels", status: "blank", claims: 2 }]);
-    await expect(loadOldLabels(conn, { ...claiming, sourceFileId: "bad" })).rejects.toThrow(/not one extraction/);
-    // And the job pairs such a batch
     const dir = await mkdtemp(join(tmpdir(), "old-label-batches-"));
-    const other = await writeExtraction([{ hash: "c", madeAt: "2025-05-03T08:00:00", kind: "labels", status: "blank" }]);
-    const fetch = drive({ L: { path: other.labelsFile, name: "old-label-sheets-2026-12-19.csv" }, S: { path: other.sheetsFile, name: "old-label-sheets-2026-12-19.sheets.csv" } });
-    const r = await loadPendingBatches(conn, { dir, list: async () => [file("L", "old-label-sheets-2026-12-19.csv"), file("S", "old-label-sheets-2026-12-19.sheets.csv")], fetch });
-    expect(r.loaded.map((l) => l.date)).toEqual(["2026-12-19"]);
+    const one = await writeExtraction([sheet("a", "A.Quillfeather")], { sheets: "ex-1", labels: "ex-1" });
+    const lone = await writeExtraction([sheet("b", "B.Thistlewood")], { sheets: "ex-2", labels: "ex-2" });
+    const fetch = drive({
+      L1: { path: one.labelsFile, name: name("2026-12-17", false) },
+      S1: { path: one.sheetsFile, name: name("2026-12-17", true) },
+      S2: { path: lone.sheetsFile, name: name("2026-12-18", true) },
+      L3: { path: lone.labelsFile, name: name("2026-12-19", false) },
+    });
+    const list = async () => [file("L1", name("2026-12-17", false)), file("S1", name("2026-12-17", true)), file("S2", name("2026-12-18", true)), file("L3", name("2026-12-19", false))];
+    const r = await loadPendingBatches(conn, { dir, list, fetch });
+    // The lone sheets file goes with the lone labels file here, by their id, whatever their days: they are one extraction
+    expect(r.loaded.map((l) => l.result.extractionId)).toEqual(["ex-1", "ex-2"]);
+    const alone = await loadPendingBatches((await createMemoryDb()).conn, {
+      dir,
+      list: async () => [file("S2", name("2026-12-18", true)), file("L1", name("2026-12-17", false)), file("S1", name("2026-12-17", true))],
+      fetch,
+    });
+    expect(alone.loaded.map((l) => l.result.extractionId)).toEqual(["ex-1"]);
+    expect(alone.unpaired).toEqual([name("2026-12-18", true)]);
+    expect(alone.failed).toEqual([]);
   });
 
-  test("a sheet with no time in its name is refused without aborting the batch", async () => {
+  test("a failing batch is reported and the next one still loads", async () => {
     const { conn } = await createMemoryDb();
-    const files = await writeExtraction([
-      { hash: "a", madeAt: "", kind: "unknown", status: "failed", problems: "no time in its name" },
-      sheet("b", "B.Thistlewood"),
-    ]);
-    const result = await loadOldLabels(conn, { ...files, sourceFileId: "no-time" });
-    expect(result.sheets).toMatchObject({ inFile: 2, loaded: 1, refused: 1 });
+    const dir = await mkdtemp(join(tmpdir(), "old-label-batches-"));
+    const good = await writeExtraction([sheet("a", "A.Quillfeather")], { sheets: "ex-1", labels: "ex-1" });
+    const bad = await writeExtraction([sheet("b", "B.Thistlewood")], { sheets: "ex-2", labels: "ex-2" });
+    // The labels file claims nothing the sheets file lists: the load refuses it
+    const other = await writeExtraction([sheet("c", "C.Marrowby")], { sheets: "ex-2", labels: "ex-2" });
+    const real = drive({
+      L1: { path: good.labelsFile, name: name("2026-12-17", false) },
+      S1: { path: good.sheetsFile, name: name("2026-12-17", true) },
+      L2: { path: other.labelsFile, name: name("2026-12-18", false) },
+      S2: { path: bad.sheetsFile, name: name("2026-12-18", true) },
+      L3: { path: good.labelsFile, name: name("2026-12-19", false) },
+    });
+    const list = async () => [
+      file("S2", name("2026-12-18", true), "2026-12-18T10:00:00Z"),
+      file("L2", name("2026-12-18", false), "2026-12-18T10:00:01Z"),
+      file("L1", name("2026-12-17", false), "2026-12-19T10:00:00Z"),
+      file("S1", name("2026-12-17", true), "2026-12-19T10:00:01Z"),
+    ];
+    const r = await loadPendingBatches(conn, { dir, list, fetch: real });
+    expect(r.loaded.map((l) => l.result.extractionId)).toEqual(["ex-1"]);
+    expect(r.failed).toHaveLength(1);
+    expect(r.failed[0]!.why).toMatch(/the load of .* failed/);
+    expect(describeBatches(r)).toMatch(/FAILED/);
+    // Nothing of the failed batch was stored, and its files are gone from the machine
+    expect(await rows(conn, `SELECT labels_file_id FROM old_label_batch`)).toEqual([["L1"]]);
+    await expect(access(join(dir, "L2"))).rejects.toThrow();
   });
 
-  test("removes every fetched folder even when the second download fails", async () => {
+  test("a download that fails is that batch's failure, not the run's, and every fetched folder is removed", async () => {
     const { conn } = await createMemoryDb();
     const dir = await mkdtemp(join(tmpdir(), "old-label-batches-"));
     const files = await writeExtraction([sheet("a", "A.Quillfeather")]);
@@ -678,9 +687,98 @@ describe("the batches in the received-files folder", () => {
       await real(id, to);
     };
     const list = async () => [file("L", "old-label-sheets-2026-12-17.csv"), file("S", "old-label-sheets-2026-12-17.sheets.csv")];
-    await expect(loadPendingBatches(conn, { dir, list, fetch })).rejects.toThrow(/download failed/);
-    await expect(access(join(dir, "L"))).rejects.toThrow();
+    const r = await loadPendingBatches(conn, { dir, list, fetch });
+    expect(r.failed.map((f) => f.why)).toEqual([expect.stringMatching(/could not be fetched: the download failed/)]);
     await expect(access(join(dir, "S"))).rejects.toThrow();
+  });
+
+  test("a labels file without the extraction_id column is a failure; one with a header and no rows is not", async () => {
+    const { conn } = await createMemoryDb();
+    const dir = await mkdtemp(join(tmpdir(), "old-label-batches-"));
+    const blank = await writeExtraction([{ hash: "a", madeAt: "2025-05-02T08:00:00", kind: "labels", status: "blank" }], { sheets: "ex-b", labels: "ex-b" });
+    const old = join(await mkdtemp(join(tmpdir(), "old-labels-")), "labels.csv");
+    await writeFile(old, "source_file,source_sha256,page,cell\nx.pdf,abc,1,0\n");
+    const fetch = drive({
+      LB: { path: blank.labelsFile, name: name("2026-12-17", false) },
+      SB: { path: blank.sheetsFile, name: name("2026-12-17", true) },
+      LX: { path: old, name: name("2026-12-18", false) },
+    });
+    const list = async () => [file("LB", name("2026-12-17", false)), file("SB", name("2026-12-17", true)), file("LX", name("2026-12-18", false))];
+    const r = await loadPendingBatches(conn, { dir, list, fetch });
+    expect(r.loaded.map((l) => l.result.extractionId)).toEqual(["ex-b"]);
+    expect(r.failed.map((f) => f.files)).toEqual([[name("2026-12-18", false)]]);
+    expect(r.failed[0]!.why).toMatch(/cannot be read/);
+    expect(r.unpaired).toEqual([]);
+  });
+
+  test("two batches of blank sheets on one day are two batches, each with its sheets file alone", async () => {
+    const { conn } = await createMemoryDb();
+    const dir = await mkdtemp(join(tmpdir(), "old-label-batches-"));
+    const a = await writeExtraction([{ hash: "a", madeAt: "2025-05-02T08:00:00", kind: "labels", status: "blank" }], { sheets: "ex-a", labels: "ex-a" });
+    const b = await writeExtraction([{ hash: "b", madeAt: "2025-05-03T08:00:00", kind: "labels", status: "blank" }], { sheets: "ex-b", labels: "ex-b" });
+    const fetch = drive({
+      LA: { path: a.labelsFile, name: name("2026-12-17", false) },
+      SA: { path: a.sheetsFile, name: name("2026-12-17", true) },
+      LB: { path: b.labelsFile, name: name("2026-12-17", false) },
+      SB: { path: b.sheetsFile, name: name("2026-12-17", true) },
+    });
+    const list = async () => [
+      file("LA", name("2026-12-17", false), "2026-12-17T10:00:00Z"),
+      file("SA", name("2026-12-17", true), "2026-12-17T10:00:01Z"),
+      file("LB", name("2026-12-17", false), "2026-12-17T11:00:00Z"),
+      file("SB", name("2026-12-17", true), "2026-12-17T11:00:01Z"),
+    ];
+    const r = await loadPendingBatches(conn, { dir, list, fetch });
+    expect(r.failed).toEqual([]);
+    expect(r.loaded.map((l) => l.result.extractionId)).toEqual(["ex-a", "ex-b"]);
+    // Each is recorded under its sheets file's id, since an empty labels file has nothing to tell it from the other's
+    expect(await rows(conn, `SELECT labels_file_id, sheets_file_id FROM old_label_batch ORDER BY 1`)).toEqual([["SA", "SA"], ["SB", "SB"]]);
+    const again = await loadPendingBatches(conn, { dir, list, fetch });
+    expect(again.loaded).toEqual([]);
+    expect(again.alreadyLoaded).toHaveLength(2);
+  });
+
+  test("stops at the shutdown signal", async () => {
+    const { conn } = await createMemoryDb();
+    const dir = await mkdtemp(join(tmpdir(), "old-label-batches-"));
+    const one = await writeExtraction([sheet("a", "A.Quillfeather")], { sheets: "ex-1", labels: "ex-1" });
+    const fetch = drive({ L1: { path: one.labelsFile, name: name("2026-12-17", false) }, S1: { path: one.sheetsFile, name: name("2026-12-17", true) } });
+    const list = async () => [file("L1", name("2026-12-17", false)), file("S1", name("2026-12-17", true))];
+    await expect(loadPendingBatches(conn, { dir, list, fetch, signal: AbortSignal.abort() })).rejects.toThrow();
+    expect(await rows(conn, `SELECT count(*) FROM old_label_batch`)).toEqual([[0n]]);
+  });
+
+  test("a batch of only blank sheets loads with no labels file", async () => {
+    const { conn } = await createMemoryDb();
+    const files = await writeExtraction([{ hash: "a", madeAt: "2025-05-02T08:00:00", kind: "labels", status: "blank" }]);
+    const result = await loadOldLabels(conn, { labelsFile: null, sheetsFile: files.sheetsFile, sourceFileId: "blank-only" });
+    expect(result.sheets).toEqual({ inFile: 1, loaded: 1, alreadyHeld: 0, refused: 0 });
+    // It still refuses a sheets file that claims labels nothing holds
+    const claiming = await writeExtraction([{ hash: "b", madeAt: "2025-05-02T08:00:00", kind: "labels", status: "blank", claims: 2 }]);
+    await expect(loadOldLabels(conn, { labelsFile: null, sheetsFile: claiming.sheetsFile, sourceFileId: "bad" })).rejects.toThrow(/not one extraction/);
+  });
+
+  test("the load refuses a label that names no sheet, and one that names a sheet the sheets file lacks", async () => {
+    const { conn } = await createMemoryDb();
+    const files = await writeExtraction([sheet("a", "A.Quillfeather")]);
+    const text = await readFile(files.labelsFile, "utf8");
+    const lines = text.trimEnd().split("\n");
+    const head = lines[0]!.split(",");
+    const cells = lines[1]!.split(",");
+    cells[head.indexOf("source_sha256")] = "";
+    await writeFile(files.labelsFile, [lines[0], cells.join(",")].join("\n") + "\n");
+    await expect(loadOldLabels(conn, { ...files, sourceFileId: "no-sha" })).rejects.toThrow(/name no sheet/);
+    expect(await rows(conn, `SELECT count(*) FROM old_label_sheet`)).toEqual([[0n]]);
+  });
+
+  test("a sheet with no time in its name is refused without aborting the batch", async () => {
+    const { conn } = await createMemoryDb();
+    const files = await writeExtraction([
+      { hash: "a", madeAt: "", kind: "unknown", status: "failed", problems: "no time in its name" },
+      sheet("b", "B.Thistlewood"),
+    ]);
+    const result = await loadOldLabels(conn, { ...files, sourceFileId: "no-time" });
+    expect(result.sheets).toMatchObject({ inFile: 2, loaded: 1, refused: 1 });
   });
 
   test("loads a pair not yet loaded, with the Drive id as its source, and skips it the next time", async () => {
@@ -703,14 +801,14 @@ describe("the batches in the received-files folder", () => {
     const first = await loadPendingBatches(conn, { dir, list, fetch });
     expect(first.loaded.map((l) => l.date)).toEqual(["2026-12-17"]);
     expect(first.alreadyLoaded).toEqual([]);
-    expect(fetched).toEqual(["L", "S"]);
+    expect(fetched).toEqual(["S", "L"]);
     expect(await rows(conn, `SELECT source_file_id, reference FROM old_label_sheet`)).toEqual([["L", "loaded by the old-label-sheets job from the files of 2026-12-17"]]);
     expect(await rows(conn, `SELECT count(*) FROM old_printed_label`)).toEqual([[1n]]);
 
     const second = await loadPendingBatches(conn, { dir, list, fetch });
     expect(second.loaded).toEqual([]);
-    expect(second.alreadyLoaded).toEqual(["2026-12-17"]);
-    expect(fetched).toEqual(["L", "S"]);
+    expect(second.alreadyLoaded).toEqual(["old-label-sheets-2026-12-17.sheets.csv"]);
+    expect(fetched).toEqual(["S", "L"]);
     // The fetched files hold names and coordinates: none is left on the machine
     await expect(access(join(dir, "L"))).rejects.toThrow();
     await expect(access(join(dir, "S"))).rejects.toThrow();

@@ -100,7 +100,7 @@ CREATE TABLE old_label_batch (
   reference      TEXT
 );
 COMMENT ON TABLE old_label_batch IS 'One row for each extraction loaded (beeline-pmze.3): the pair of files the old-label-sheets job or old-labels:load read. A pair with a row here is not fetched or read again, even if every sheet in it was already held and nothing was added. Never changed after it is written.';
-COMMENT ON COLUMN old_label_batch.labels_file_id IS 'The Drive id of the stored labels CSV, as old_label_sheet.source_file_id holds it.';
+COMMENT ON COLUMN old_label_batch.labels_file_id IS 'The Drive id of the stored labels CSV, as old_label_sheet.source_file_id holds it; of the sheets CSV for a batch with no labels at all, since a labels file with no rows has nothing to tell it from another''s.';
 COMMENT ON COLUMN old_label_batch.sheets_file_id IS 'The Drive id of the stored sheets CSV, empty where the load was given files by path.';
 COMMENT ON COLUMN old_label_batch.extraction_id IS 'The id the extractor wrote into both files; a load refuses two files whose ids differ.';
 COMMENT ON COLUMN old_label_batch.sheets_in_file IS 'How many sheets the extraction held.';
