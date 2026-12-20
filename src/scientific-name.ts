@@ -65,7 +65,7 @@ const SP_NUMBERED = /^(sp|spp)\.?\s*[0-9]+[a-z]?$/i;
 const INFRA_MARKER = /^(ssp\.?|subsp\.?|subspecies)$/i;
 /** A variety or a form: only these markers as written in lower case, and followed by a lower-case epithet (a capital "F." is an author's initial). */
 const OTHER_MARKER = /^(var\.?|variety|f\.?|forma|form|morph|aberr\.?)$/;
-const SEX_OR_CASTE = /^(females?|males?|workers?|queens?|gynes?|drones?)$/;
+const SEX_OR_CASTE = /^(females?|males?|workers?|queens?|gynes?|drones?)$/i;
 /** Lower-case words that belong to an author's name: "de Geer", "van der Zanden", "d'Orbigny". */
 const PARTICLE = /^(de|van|von|le|la|du|der|den|di|et|and|in|ex|d['’]\p{Lu}\p{L}*)$/u;
 /** One word of authorship: a capitalised name or initials, a particle, "&", a year, with brackets and commas around it. */
@@ -105,6 +105,10 @@ export function readScientificName(text: string): NameReading {
 
   // Non-breaking spaces, tabs and runs of spaces are one space.
   let s = verbatim.replace(/[\s\u00a0]+/g, " ");
+  // Text in capitals throughout says nothing by its case, and this reader tells an epithet from an author by case,
+  // so it is read in lower case: "DIADASIA AUSTRALIS OR RINCONIS" is then held as either-or rather than read as
+  // australis with an author "OR RINCONIS". Its authorship then reads as a lower-case word and is held, never dropped.
+  if (!/\p{Ll}/u.test(s)) s = s.toLowerCase();
 
   if (s.includes("?")) return hold("uncertain", verbatim);
   if (s.endsWith(".") && !STOPS_KEPT.test(s)) s = s.slice(0, -1).trimEnd();
@@ -165,7 +169,7 @@ export function readScientificName(text: string): NameReading {
   // Either-or and hybrid are tested within the name, before authorship starts, so "Smith and Jones" is not either-or.
   const second = tokens[1];
   if (/^[xX]$/.test(head) || (second !== undefined && /^[xX]$/.test(second) && !startsCapital(second))) return hold("hybrid", verbatim);
-  if (head.includes("/") || (second !== undefined && (second === "/" || /^(or|and)$/.test(second) || second.startsWith("/")))) return hold("either_or", verbatim);
+  if (head.includes("/") || (second !== undefined && (second === "/" || /^(or|and)$/i.test(second) || second.startsWith("/")))) return hold("either_or", verbatim);
 
   if (!WORD.test(head)) return hold("unreadable", verbatim);
   const epithet = head.toLowerCase();

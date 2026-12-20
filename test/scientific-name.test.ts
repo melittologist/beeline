@@ -152,6 +152,14 @@ describe("reading a written scientific name", () => {
     expect(read("Lasioglossum zephyrum Smith and Jones")).toEqual(["Lasioglossum", null, "zephyrum", null, "species", null]);
     expect(read("Lasioglossum zephyrum Smith & Jones, 1920")[2]).toBe("zephyrum");
     expect(held("Lasioglossum zephyrum or sisymbrii")).toBe("either_or");
+    expect(held("DIADASIA AUSTRALIS OR RINCONIS")).toBe("either_or");
+    expect(held("Diadasia australis Or rinconis")).toBe("either_or");
+  });
+
+  test("text in capitals throughout is read in lower case, so its authorship is held rather than dropped", () => {
+    expect(read("BOMBUS VOSNESENSKII")).toEqual(["Bombus", null, "vosnesenskii", null, "species", null]);
+    expect(held("BOMBUS VOSNESENSKII FEMALE")).toBe("sex_or_caste");
+    expect(read("BOMBUS VOSNESENSKII RADOSZKOWSKI")[4]).toBe("subspecies");
   });
 
   test("a capital F. after the epithet is authorship; a form marker is lower case and followed by a lower-case epithet", () => {
@@ -164,6 +172,8 @@ describe("reading a written scientific name", () => {
     for (const w of ["female", "male", "worker", "queen", "gyne", "drone", "females", "males", "workers", "queens", "gynes", "drones"]) {
       expect(held(`Bombus vosnesenskii ${w}`)).toBe("sex_or_caste");
     }
+    expect(held("Bombus vosnesenskii Queen")).toBe("sex_or_caste");
+    expect(held("Bombus vosnesenskii FEMALE")).toBe("sex_or_caste");
   });
 
   test("a lower-case particle before a capitalised word is authorship", () => {
