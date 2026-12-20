@@ -42,12 +42,12 @@ const KNOWN_DIFFERENCES: Record<string, string> = {
 };
 
 describe("the uploaded-file reader against the legacy parser", () => {
-  test("agree on genus, subgenus and epithet wherever both read a name", async () => {
-    const legacy = await rows(conn, "SELECT sci, base_genus, sub, epithet, qualifier FROM legacy_det_taxa");
+  test("agree on genus, subgenus, epithet and rank wherever both read a name", async () => {
+    const legacy = await rows(conn, "SELECT sci, base_genus, sub, epithet, qualifier, trinomial FROM legacy_det_taxa");
     expect(legacy.length).toBeGreaterThan(10);
     const disagreements: string[] = [];
     let compared = 0;
-    for (const [sci, genus, sub, epithet, qualifier] of legacy as Array<[string, string | null, string | null, string | null, string | null]>) {
+    for (const [sci, genus, sub, epithet, qualifier, trinomial] of legacy as Array<[string, string | null, string | null, string | null, string | null, string | null]>) {
       if (genus === null) continue; // legacy does not read it
       if (qualifier !== null) continue; // legacy leaves the epithet of a qualified name to qualified_epithet: checked below
       const r = readScientificName(sci);
@@ -57,7 +57,9 @@ describe("the uploaded-file reader against the legacy parser", () => {
       }
       const p = r.parts;
       // legacy base_genus for a name with a subgenus in the genus column is the genus alone
-      const same = p.genus === genus && (p.subgenus ?? null) === (sub ?? null) && (p.epithet ?? null) === (epithet ?? null);
+      // legacy has no rank column: a trinomial is a subspecies, an epithet a species, a bare subgenus a subgenus
+      const rank = trinomial !== null ? "subspecies" : epithet !== null ? "species" : sub !== null ? "subgenus" : "genus";
+      const same = p.genus === genus && (p.subgenus ?? null) === (sub ?? null) && (p.epithet ?? null) === (epithet ?? null) && p.rank === rank;
       compared++;
       if (!same) disagreements.push(sci);
     }

@@ -3,10 +3,11 @@
  *
  * This is the reader for names in files people upload. It looks at text only: it never touches the database, so it cannot say
  * whether the tree has the name. The caller resolves the parts to a node (and applies ingest/taxon-aliases.csv). The legacy
- * corpus is read by ingest/parse-names.sql instead; test/scientific-name.test.ts checks that the two agree where both read a name.
+ * corpus is read by ingest/parse-names.sql instead; test/scientific-name-legacy.test.ts checks that the two agree where both read a name.
  *
  * It never drops text silently. What it cannot express as one name (a trailing "?", either-or epithets, a species group, a numbered
- * undescribed species, a hybrid, a word that is not a bee name) comes back as a hold, with words a person can act on.
+ * undescribed species, a hybrid, a word that is not a bee name) comes back as a hold with a code; the words a person reads for each code
+ * live in src/app/messages/en.ts, the one place.
  * Authorship after a name is not part of the name: it is left out of the parts and stays in `verbatim`.
  */
 
@@ -36,27 +37,15 @@ export type NameHoldCode =
   | "qualifier_alone"
   | "qualifier_misplaced"
   | "unsupported_marker"
+  | "sex_or_caste"
   | "unreadable";
 
 export type NameReading =
   | { kind: "none" }
   | { kind: "name"; parts: NameParts }
-  | { kind: "hold"; code: NameHoldCode; words: string; verbatim: string };
+  | { kind: "hold"; code: NameHoldCode; verbatim: string };
 
-const WORDS: Record<NameHoldCode, string> = {
-  uncertain: "the name has a question mark, so it doesn't say which animal. Write the name you are sure of, such as the genus, and put the doubt in a note.",
-  either_or: "the name gives two epithets, so it doesn't say which animal. Write the genus alone, or the one name you are sure of.",
-  species_group: "a species group isn't a name Beeline can record. Write the genus, or one species of the group.",
-  morphospecies: "an undescribed species with a number or letter isn't a name Beeline can record yet. Write the genus alone, such as Andrena sp.",
-  hybrid: "a hybrid isn't a name Beeline can record. Write the genus alone.",
-  not_a_bee: "that isn't the scientific name of a bee. Leave the name blank, or write a bee's name.",
-  qualifier_alone: "cf., aff. or nr. needs a species after it, such as Bombus cf. vosnesenskii. Write the species, or remove the qualifier.",
-  qualifier_misplaced: "cf., aff. or nr. goes just before the species epithet, such as Bombus cf. vosnesenskii.",
-  unsupported_marker: "Beeline records a subspecies, not a variety or a form. Write the species, or the subspecies with ssp.",
-  unreadable: "Beeline can't read this as a scientific name. Write a name as the names tab does, such as Bombus vosnesenskii.",
-};
-
-const hold = (code: NameHoldCode, verbatim: string): NameReading => ({ kind: "hold", code, words: WORDS[code], verbatim });
+const hold = (code: NameHoldCode, verbatim: string): NameReading => ({ kind: "hold", code, verbatim });
 
 /** Words that are plainly not a bee's name: capitalised, so the single-word rule would take them for a genus. */
 const NOT_A_BEE_WORDS = new Set([
@@ -71,10 +60,16 @@ const QUALIFIERS: ReadonlyArray<[RegExp, NameQualifier]> = [
 ];
 const qualifierOf = (token: string): NameQualifier | null => QUALIFIERS.find(([re]) => re.test(token))?.[1] ?? null;
 
-const SP = /^(sp|spp)\.?$/i;
+const SP = /^(sp|spp|species)\.?$/i;
 const SP_NUMBERED = /^(sp|spp)\.?\s*[0-9]+[a-z]?$/i;
 const INFRA_MARKER = /^(ssp\.?|subsp\.?|subspecies)$/i;
-const OTHER_MARKER = /^(var\.?|variety|f\.?|forma|form|morph|aberr\.?)$/i;
+/** A variety or a form: only these markers as written in lower case, and followed by a lower-case epithet (a capital "F." is an author's initial). */
+const OTHER_MARKER = /^(var\.?|variety|f\.?|forma|form|morph|aberr\.?)$/;
+const SEX_OR_CASTE = /^(females?|males?|workers?|queens?|gynes?|drones?)$/;
+/** Lower-case words that belong to an author's name: "de Geer", "van der Zanden", "d'Orbigny". */
+const PARTICLE = /^(de|van|von|le|la|du|der|den|di|et|and|in|ex|d['’]\p{Lu}\p{L}*)$/u;
+/** One word of authorship: a capitalised name or initials, a particle, "&", a year, with brackets and commas around it. */
+const AUTHOR_WORD = /^(\p{Lu}[\p{L}.'’-]*|&|\[?[0-9]{4}[a-z]?\]?)$/u;
 const WORD = /^\p{L}+(?:-\p{L}+)*$/u;
 
 const capitalise = (w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
@@ -84,6 +79,26 @@ const startsCapital = (w: string) => /^\p{Lu}/u.test(w);
 /** Where a full stop belongs to the word before it: sp., spp., cf. and the others. */
 const STOPS_KEPT = /(^|\s)(sp|spp|cf|c\.f|cfr|aff|nr|ssp|subsp)\.$/i;
 
+/** Whether tokens, from the first, are authorship: "Say", "Say, 1837", "(Say, 1837)", "de Geer", "Smith & Jones", and nothing else. */
+function isAuthorship(tokens: readonly string[]): boolean {
+  const word = (t: string) => t.replace(/^\(+/, "").replace(/[),;]+$/, "");
+  if (tokens.length === 0) return false;
+  const first = word(tokens[0]!);
+  // It starts with a capital, a bracket, or a particle that a name follows ("de Geer").
+  if (!(startsCapital(first) || /^d['’]\p{Lu}/u.test(first) || (tokens.length > 1 && PARTICLE.test(first) && !/^(et|and|in|ex)$/.test(first)))) return false;
+  return tokens.every((t) => {
+    const w = word(t);
+    return AUTHOR_WORD.test(w) || PARTICLE.test(w);
+  });
+}
+
+/** Lower-case particles and then a capitalised word: "de Geer", "van der Zanden". */
+function particleThenName(tokens: readonly string[]): boolean {
+  let i = 0;
+  while (i < tokens.length && PARTICLE.test(tokens[i]!)) i++;
+  return i > 0 && i < tokens.length && startsCapital(tokens[i]!);
+}
+
 export function readScientificName(text: string): NameReading {
   const verbatim = text.trim();
   if (verbatim === "") return { kind: "none" };
@@ -92,21 +107,19 @@ export function readScientificName(text: string): NameReading {
   let s = verbatim.replace(/[\s\u00a0]+/g, " ");
 
   if (s.includes("?")) return hold("uncertain", verbatim);
-  if (NOT_A_BEE_PHRASE.test(s)) return hold("not_a_bee", verbatim);
-  if (/×/.test(s) || /\s[xX]\s/.test(s)) return hold("hybrid", verbatim);
-  if (/\//.test(s) || /\s(or|and)\s/i.test(s)) return hold("either_or", verbatim);
-  if (/\bgroup\b/i.test(s) || /(^|\s)gr\.?(\s|$)/i.test(s) || /\bcomplex\b/i.test(s)) return hold("species_group", verbatim);
-
   if (s.endsWith(".") && !STOPS_KEPT.test(s)) s = s.slice(0, -1).trimEnd();
+  if (NOT_A_BEE_PHRASE.test(s)) return hold("not_a_bee", verbatim);
+  if (/×/.test(s)) return hold("hybrid", verbatim);
+  if (/\bgroup\b/i.test(s) || /(^|\s)gr\.?(\s|$)/i.test(s) || /\bcomplex\b/i.test(s)) return hold("species_group", verbatim);
 
   // "Genus(Subgenus)" with no space, then "Genus (Subgenus)": the bracket straight after the genus is a subgenus.
   s = s.replace(/^(\S+?)\(/, "$1 (");
   const tokens = s.split(" ");
   const first = tokens.shift()!;
 
-  if (!WORD.test(first)) return hold("unreadable", verbatim);
+  if (!/^\p{L}+(?:-\p{L}+)*$/u.test(first)) return hold("unreadable", verbatim);
   const bare = tokens.length === 0;
-  if (bare && (isLowerWord(first) || NOT_A_BEE_WORDS.has(first.toLowerCase()))) return hold("not_a_bee", verbatim);
+  if (bare && NOT_A_BEE_WORDS.has(first.toLowerCase())) return hold("not_a_bee", verbatim);
 
   const genus = capitalise(first);
   const out = (rank: NameRank, extra: Partial<NameParts>): NameReading => ({
@@ -142,34 +155,42 @@ export function readScientificName(text: string): NameReading {
   if (SP.test(head)) {
     const more = tokens.slice(1);
     if (more.length > 0) {
-      // "sp. 3", "sp. A": an undescribed entity. Anything else after sp. is text this reader doesn't understand.
-      return /^([0-9]+[a-z]?|[A-Za-z])$/.test(more[0]!) && more.length === 1 ? hold("morphospecies", verbatim) : hold("unreadable", verbatim);
+      // "sp. 3", "sp. A", "sp. nov.": an undescribed entity. Anything else after sp. is text this reader doesn't understand.
+      const one = more.length === 1 ? more[0]! : "";
+      return /^([0-9]+[a-z]?|[A-Za-z]|nov)$/.test(one) ? hold("morphospecies", verbatim) : hold("unreadable", verbatim);
     }
     return subgenus === null ? out("genus", {}) : out("subgenus", { subgenus });
   }
 
+  // Either-or and hybrid are tested within the name, before authorship starts, so "Smith and Jones" is not either-or.
+  const second = tokens[1];
+  if (/^[xX]$/.test(head) || (second !== undefined && /^[xX]$/.test(second) && !startsCapital(second))) return hold("hybrid", verbatim);
+  if (head.includes("/") || (second !== undefined && (second === "/" || /^(or|and)$/.test(second) || second.startsWith("/")))) return hold("either_or", verbatim);
+
   if (!WORD.test(head)) return hold("unreadable", verbatim);
-  if (OTHER_MARKER.test(head)) return hold("unsupported_marker", verbatim);
   const epithet = head.toLowerCase();
   let rest = tokens.slice(1);
 
   let infra: string | null = null;
   if (rest.length > 0) {
-    if (qualifierOf(rest[0]!) !== null) return hold("qualifier_misplaced", verbatim);
-    if (OTHER_MARKER.test(rest[0]!)) return hold("unsupported_marker", verbatim);
-    if (INFRA_MARKER.test(rest[0]!)) {
+    const next = rest[0]!;
+    if (qualifierOf(next) !== null) return hold("qualifier_misplaced", verbatim);
+    if (OTHER_MARKER.test(next) && rest[1] !== undefined && isLowerWord(rest[1])) return hold("unsupported_marker", verbatim);
+    if (INFRA_MARKER.test(next)) {
       const name = rest[1];
       if (name === undefined || !WORD.test(name)) return hold("unreadable", verbatim);
       infra = name.toLowerCase();
       rest = rest.slice(2);
-    } else if (WORD.test(rest[0]!) && isLowerWord(rest[0]!)) {
-      infra = rest[0]!.toLowerCase();
+    } else if (SEX_OR_CASTE.test(next)) {
+      return hold("sex_or_caste", verbatim);
+    } else if (WORD.test(next) && isLowerWord(next) && !particleThenName(rest)) {
+      infra = next.toLowerCase();
       rest = rest.slice(1);
     }
   }
 
-  // Whatever is left must look like authorship: it starts with a capital or a bracket. Otherwise it is text we don't understand.
-  if (rest.length > 0 && !(startsCapital(rest[0]!) || rest[0]!.startsWith("("))) return hold("unreadable", verbatim);
+  // Whatever is left must be authorship, all of it. Otherwise it is text we don't understand, and it is held, not dropped.
+  if (rest.length > 0 && !isAuthorship(rest)) return hold("unreadable", verbatim);
 
   // A qualifier goes on a species only (determination.qualifier).
   if (qualifier !== null && infra !== null) return hold("qualifier_misplaced", verbatim);

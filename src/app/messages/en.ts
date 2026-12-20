@@ -3533,7 +3533,7 @@ export const en = {
           "the name columns say {parts} and scientificName says {name}, which are different names. Change one so they agree, or put one back as it was.",
         name_parts_without_genus: "the name columns give an epithet with no genus. Fill in the genus, or edit scientificName instead.",
         qualifier_unclear:
-          "this name has a qualifier (cf., aff. or nr.) in Beeline, and the name in your file is written without it. Beeline can't tell whether you meant to remove it. To change a qualifier, use the Excel file from Specimens.",
+          "this name has a qualifier (cf., aff. or nr.) in Beeline, and the name in your file is written with no qualifier. Beeline can't tell whether you meant to remove it. To remove a qualifier, use the Excel file from Specimens.",
         name_parts_alone:
           "a name is made of the genus and the epithet, so changing only the subgenus or the family doesn't change it. Edit scientificName instead.",
         history_unreadable:
@@ -3557,7 +3557,9 @@ export const en = {
         staff_name_morphospecies:
           "an undescribed species with a number or letter isn't a name Beeline can record yet. Write the genus alone, such as Andrena sp.",
         staff_name_hybrid: "a hybrid isn't a name Beeline can record. Write the genus alone.",
-        staff_name_not_a_bee: "that isn't the scientific name of a bee. Leave the name as it was, or write a bee's name.",
+        staff_name_not_a_bee:
+          "that isn't the scientific name of a bee. If the specimen isn't a bee, write its order or family instead, such as Diptera or Vespidae. If you don't know, leave the name as it was.",
+        staff_name_sex_or_caste: "a sex or a caste isn't part of a name. Put it in the sex or caste column, and write only the name here.",
         staff_name_qualifier_alone: "cf., aff. or nr. needs a species after it, such as Bombus cf. vosnesenskii. Write the species, or remove the qualifier.",
         staff_name_qualifier_misplaced:
           "cf., aff. or nr. goes just before the species, such as Bombus cf. vosnesenskii, and goes only on a species, not on a subspecies.",
@@ -3565,6 +3567,8 @@ export const en = {
         staff_name_unreadable: "Beeline can't read this as a scientific name. Write a name as the names tab does, such as Bombus vosnesenskii.",
         staff_subspecies_unknown:
           "Beeline's taxonomy doesn't have this subspecies, and recording it as its species would change what you wrote. Write the species, or ask for the subspecies to be added.",
+        staff_qualifier_above_species:
+          "cf., aff. and nr. go only on a species, and this name is a genus or a higher group. Remove the qualifier, or write the species it qualifies.",
         staff_qualifier_disagrees:
           "the name has one qualifier (cf., aff. or nr.) and the identificationQualifier cell says another, so Beeline can't tell which you meant. Make them the same, or write the qualifier in one place.",
         determiner_unknown: "Beeline doesn't know the person named in identifiedBy. Type a name as the identifiers tab spells it.",

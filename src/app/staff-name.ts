@@ -24,6 +24,7 @@ const HOLD_FOR: Record<NameHoldCode, HoldReason> = {
   qualifier_alone: "staff_name_qualifier_alone",
   qualifier_misplaced: "staff_name_qualifier_misplaced",
   unsupported_marker: "staff_name_unsupported_marker",
+  sex_or_caste: "staff_name_sex_or_caste",
   unreadable: "staff_name_unreadable",
 };
 

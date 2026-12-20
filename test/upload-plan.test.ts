@@ -1370,11 +1370,13 @@ describe("a staff member's determinations are held for their own reasons", () =>
       ["Bombus vosnesenskii var. pallidus", "staff_name_unsupported_marker"],
       ["Bombus 12", "staff_name_unreadable"],
       ["Bombus vosnesenskii pallidus", "staff_subspecies_unknown"],
+      ["Bombus vosnesenskii queen", "staff_name_sex_or_caste"],
       ["Bombus cf. vosnesenskii", "staff_qualifier_disagrees"],
+      ["Bombus", "staff_qualifier_above_species"],
     ];
     for (const [i, [name, reason]] of names.entries()) {
       // The qualifier disagrees with the column, which says aff.
-      const set: Record<string, string> = reason === "staff_qualifier_disagrees" ? { scientificName: name, identificationQualifier: "aff.", identifiedBy: "Sam Staff", dateIdentified: `${CURRENT_SEASON}-08` } : { scientificName: name };
+      const set: Record<string, string> = reason === "staff_qualifier_above_species" ? { scientificName: name, identificationQualifier: "cf.", identifiedBy: "Sam Staff", dateIdentified: `${CURRENT_SEASON}-08` } : reason === "staff_qualifier_disagrees" ? { scientificName: name, identificationQualifier: "aff.", identifiedBy: "Sam Staff", dateIdentified: `${CURRENT_SEASON}-08` } : { scientificName: name };
       const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a2, set }]));
       expect(reasons(dets), `${i}: ${name}`).toEqual([[3, reason]]);
     }

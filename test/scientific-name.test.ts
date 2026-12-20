@@ -124,7 +124,7 @@ describe("reading a written scientific name", () => {
   });
 
   test("words that are not a bee's name are held, a lone capitalised word is a genus", () => {
-    for (const t of ["Wasp", "wasp", "Fly", "fly", "Not a bee", "not a bee", "unknown"]) expect(held(t)).toBe("not_a_bee");
+    for (const t of ["Wasp", "wasp", "Fly", "fly", "Not a bee", "not a bee", "unknown", "Not a bee."]) expect(held(t)).toBe("not_a_bee");
     expect(read("Andrena")).toEqual(["Andrena", null, null, null, "genus", null]);
   });
 
@@ -135,8 +135,53 @@ describe("reading a written scientific name", () => {
     expect(held("Osmia lignaria ssp.")).toBe("unreadable");
   });
 
-  test("every hold has words a person can act on", () => {
+  test("a hold carries a code and no words: the words are in src/app/messages/en.ts", () => {
     const r = readScientificName("Coelioxys edita?");
-    expect(r.kind === "hold" && r.words).toMatch(/question mark/);
+    expect(r).toEqual({ kind: "hold", code: "uncertain", verbatim: "Coelioxys edita?" });
+  });
+
+  test("a single word of any case is a genus, or a family ending -idae; only the listed words and phrases are not bee names", () => {
+    expect(read("andrena")).toEqual(["Andrena", null, null, null, "genus", null]);
+    expect(read("ANDRENA")).toEqual(["Andrena", null, null, null, "genus", null]);
+    expect(read("apidae")).toEqual(["Apidae", null, null, null, "family", null]);
+    expect(held("Not a bee.")).toBe("not_a_bee");
+    expect(held("wasp.")).toBe("not_a_bee");
+  });
+
+  test("either-or is tested only within the name, so authorship with 'and' is authorship", () => {
+    expect(read("Lasioglossum zephyrum Smith and Jones")).toEqual(["Lasioglossum", null, "zephyrum", null, "species", null]);
+    expect(read("Lasioglossum zephyrum Smith & Jones, 1920")[2]).toBe("zephyrum");
+    expect(held("Lasioglossum zephyrum or sisymbrii")).toBe("either_or");
+  });
+
+  test("a capital F. after the epithet is authorship; a form marker is lower case and followed by a lower-case epithet", () => {
+    expect(read("Bombus terrestris F.")).toEqual(["Bombus", null, "terrestris", null, "species", null]);
+    expect(held("Bombus terrestris f. alba")).toBe("unsupported_marker");
+    expect(held("Bombus terrestris forma alba")).toBe("unsupported_marker");
+  });
+
+  test("a sex or caste word is held with its own code, pointing at the sex and caste columns", () => {
+    for (const w of ["female", "male", "worker", "queen", "gyne", "drone", "females", "males", "workers", "queens", "gynes", "drones"]) {
+      expect(held(`Bombus vosnesenskii ${w}`)).toBe("sex_or_caste");
+    }
+  });
+
+  test("a lower-case particle before a capitalised word is authorship", () => {
+    expect(read("Osmia lignaria de Geer")).toEqual(["Osmia", null, "lignaria", null, "species", null]);
+    expect(read("Osmia lignaria van der Zanden, 1990")[4]).toBe("species");
+    expect(read("Osmia lignaria d'Orbigny")[4]).toBe("species");
+  });
+
+  test("'species' reads as sp., and 'sp. nov.' is a morphospecies", () => {
+    expect(read("Andrena species")).toEqual(["Andrena", null, null, null, "genus", null]);
+    expect(held("Andrena sp. nov.")).toBe("morphospecies");
+    expect(held("Andrena sp. nov")).toBe("morphospecies");
+  });
+
+  test("the whole remainder must be authorship: a qualifier or other word after it is held, not dropped", () => {
+    expect(held("Osmia lignaria (Say, 1837) cf.")).toBe("unreadable");
+    expect(held("Osmia lignaria Say, 1837 queen")).toBe("unreadable");
+    expect(read("Osmia lignaria (Say, 1837)")[4]).toBe("species");
+    expect(read("Osmia lignaria H.S.Smith, 1907")[4]).toBe("species");
   });
 });

@@ -348,6 +348,23 @@ describe("review round 3", () => {
     expect(dets.plan.held.filter((h) => h.row === rowOf(matrix, A1)).map((h) => h.reason)).toEqual(["qualifier_unclear"]);
   });
 
+  it("records a qualifier the file adds to a name Beeline holds without one, as a new determination (and does not count it as the same)", async () => {
+    const f = await uploadFixture();
+    const matrix = await exportMatrix(f);
+    const dets = await determinationPlan(f.db, await plan(f, edit(matrix, { [A1]: { scientificName: "Bombus cf. vosnesenskii" } })));
+    expect(dets.plan.held.filter((h) => h.row === rowOf(matrix, A1))).toEqual([]);
+    expect(dets.lines.map((l) => [l.specimenId, l.name, l.qualifier])).toEqual([[f.ids.a1, "Bombus vosnesenskii", "cf."]]);
+  });
+
+  it("counts the name as the same when the file writes the qualifier Beeline holds, and records another one as a new determination", async () => {
+    const { f, matrix } = await qualified();
+    const same = await determinationPlan(f.db, await plan(f, edit(matrix, { [A1]: { scientificName: "Bombus nr. vosnesenskii" } })));
+    expect(same.lines).toEqual([]);
+    expect(same.plan.held.filter((h) => h.row === rowOf(matrix, A1))).toEqual([]);
+    const other = await determinationPlan(f.db, await plan(f, edit(matrix, { [A1]: { scientificName: "Bombus aff. vosnesenskii" } })));
+    expect(other.lines.map((l) => [l.specimenId, l.qualifier])).toEqual([[f.ids.a1, "aff."]]);
+  });
+
   it("holds a row Ecdysis identified before the download but loaded after the file's latest time", async () => {
     const f = await uploadFixture();
     const matrix = await exportMatrix(f);
