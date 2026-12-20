@@ -598,6 +598,8 @@ export interface SpecimenDifference {
    * recorded as a volunteer's and so displaces the volunteer block's name: it must not, if the editor never saw that name.
    */
   volunteerStale?: boolean;
+  /** The volunteer block's determination when the comparison read the specimen: what the recording expects to still stand. */
+  volunteerBlockId?: number | null;
   /**
    * In a file in old Beeline's format only: the expert determination whose name and determiner the export showed for the row,
    * or null where it showed the old record's own text or nothing. It is what an edit to the name or the identifier is an edit of,
@@ -1421,10 +1423,16 @@ export async function comparePlan(
     const blankAtDownload = (blockColumns: readonly string[], versionMatches: boolean) =>
       !legacyFile && versionMatches && blockColumns.every((c) => !columns.has(c) || text(cells, c) === "");
     const expertColumns = columnsOfUnit("determination");
+    // The version of an empty expert block, made from the disposition and remarks as they are now and as the file's own cells say (what
+    // was downloaded, unless staff edited them): a disposition changed since the download must not make an untouched block look edited.
+    const emptyExpertVersions = (row: SpecimenRow): string[] => {
+      const fromFile = { ...row, disposition: columns.has("disposition") ? text(cells, "disposition") || null : row.disposition, occurrence_remarks: columns.has("occurrenceRemarks") ? text(cells, "occurrenceRemarks") || null : row.occurrence_remarks };
+      return [staffSpecimenVersion(row, undefined), staffSpecimenVersion(fromFile, undefined)];
+    };
     const unsaid = new Set<string>([
       ...(blankAtDownload(STAFF_VOLUNTEER_COLUMNS, columns.has(STAFF_VOLUNTEER_VERSION) && text(cells, STAFF_VOLUNTEER_VERSION) === volunteerVersion(specimenId, null)) ? STAFF_VOLUNTEER_COLUMNS : []),
       // The specimen's version is of the expert block and the disposition together, so it says the block was empty only if the disposition is as it was too.
-      ...(specimen.blocks !== undefined && blankAtDownload(expertColumns, columns.has("specimenVersion") && text(cells, "specimenVersion") === staffSpecimenVersion(specimen.row, undefined)) ? expertColumns : []),
+      ...(specimen.blocks !== undefined && blankAtDownload(expertColumns, columns.has("specimenVersion") && emptyExpertVersions(specimen.row).includes(text(cells, "specimenVersion"))) ? expertColumns : []),
     ]);
     // Every compared column the file has, for this row; Beeline's own for the rest.
     const results = new Map<string, Evaluated>();
@@ -1515,7 +1523,7 @@ export async function comparePlan(
         determinationId: legacyFile || specimen.blocks === undefined ? (specimen.row.determination_id ?? null) : ((unit === "volunteer_determination" ? specimen.blocks.volunteer : specimen.blocks.expert)?.id ?? null),
         ...(legacyFile ? { shownDeterminationId: exported.get(specimenId)?.shownDetermination ?? null } : {}),
         ...(unit === "determination" && !legacyFile && specimen.blocks !== undefined
-          ? { volunteerStale: !columns.has(STAFF_VOLUNTEER_VERSION) || text(cells, STAFF_VOLUNTEER_VERSION) !== specimen.volunteerVersion }
+          ? { volunteerBlockId: specimen.blocks.volunteer?.id ?? null, volunteerStale: !columns.has(STAFF_VOLUNTEER_VERSION) || text(cells, STAFF_VOLUNTEER_VERSION) !== specimen.volunteerVersion }
           : {}),
         fieldNumber,
         cells: own.map((c) => ({ column: c, was: results.get(c)!.nowText, fileSays: results.get(c)!.fileText, value: results.get(c)!.value, differs: results.get(c)!.differs })),

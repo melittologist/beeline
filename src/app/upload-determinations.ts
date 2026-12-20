@@ -495,7 +495,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       verbatim: rawName,
       standingId: d.determinationId,
       ...(legacy ? {} : { block: d.unit === "volunteer_determination" ? ("volunteer" as const) : ("expert" as const) }),
-      ...(!legacy && d.unit === "determination" ? { volunteerStandingId: blockIds.get(d.specimenId)?.volunteer ?? null } : {}),
+      ...(!legacy && d.unit === "determination" ? { volunteerStandingId: d.volunteerBlockId ?? null } : {}),
       settled: settled.has(d.sampleId),
     });
     wanted.push(animalId);

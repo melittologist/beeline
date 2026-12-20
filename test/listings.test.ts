@@ -2361,16 +2361,23 @@ describe("the specimens Excel download (beeline-kgyd)", () => {
       const csvAt = (heading: string) => csv[0]!.indexOf(heading);
       const idAt = csvAt("specimenId");
       const csvOf = new Map(csv.slice(1).map((r) => [r[idAt], r]));
+      const tiered = await rows(
+        conn,
+        `SELECT specimen_id FROM determination_of_record WHERE counts_as_expert OR (channel = 'ecdysis_import' AND source_said_expert)`,
+      );
+      const firstTier = new Set(tiered.map((r) => String(r[0])));
       sheet.rows.slice(1).forEach((row, i) => {
         expect(row.row).toBe(i + 2);
-        const mine = csvOf.get(row.cells.get(heads.indexOf("specimenId"))!.text)!;
+        const specimenIdOf = row.cells.get(heads.indexOf("specimenId"))!.text;
+        const mine = csvOf.get(specimenIdOf)!;
         expect(mine, `${query} row ${i + 2}`).toBeDefined();
         heads.forEach((heading, at) => {
           // The volunteer's columns and the versions are the staff file's own, and the expert's block is the record only where the
           // record is an expert's (test/staff-two-determinations.test.ts): the CSV has none of them to compare.
           if (heading.startsWith("volunteer") || heading === "specimenVersion") return;
-          // The expert's block is blank where the record is a volunteer's; where it has a value, it is the record's.
-          if (["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified"].includes(heading) && (row.cells.get(at)?.text ?? "") === "") return;
+          // The expert's block is blank where the specimen's record is not in the first tier (an expert's, or Ecdysis's own call); where it is,
+          // every cell of the block is the record's, blanks included.
+          if (["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified"].includes(heading) && !firstTier.has(specimenIdOf)) return;
           // Null is a cell left out, and the row says it as nothing.
           expect(row.cells.get(at)?.text ?? "", `${query} row ${i + 2} ${heading}`).toBe(mine[csvAt(heading)]!);
         });

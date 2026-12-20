@@ -376,6 +376,22 @@ describe("a block that was empty when the file was downloaded", () => {
     expect(plan.lines.map((l) => [l.specimenId, l.block, l.sex])).toEqual([[f.ids.a3, "volunteer", "male"]]);
   });
 
+  it("is still not an edit when the disposition changed too since the download", async () => {
+    const f = await uploadFixture();
+    const ed = await person(f, "Ed Expert", true);
+    const file = await f.file();
+    await determine(f, f.ids.a3, { channel: "worksheet_import", expert: true, by: "Ed Expert", person: ed, name: "Bombus", at: "2030-01-01 00:00:00Z" });
+    await f.conn.run(
+      `INSERT INTO specimen_disposition (specimen_id, disposition, remarks, stated_by, stated_on, source) VALUES (${f.ids.a3}, 'in collection', 'Pin in box 7.', 'Inez Inventory', DATE '2026-11-03', 'inventory.xlsx')`,
+    );
+    const bytes = edited(file, [{ id: f.ids.a3, set: { volunteerSex: "male" } }]);
+    const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    expect(parsed.plan.held.map((h) => h.reason)).not.toContain("name_blank");
+    const plan = await determinationPlan(f.db, parsed.plan);
+    expect(plan.lines.map((l) => [l.specimenId, l.block, l.sex])).toEqual([[f.ids.a3, "volunteer", "male"]]);
+  });
+
   it("still holds a file that clears a block that had a name", async () => {
     const f = await uploadFixture();
     const cleared = { scientificName: "", sex: "", identifiedBy: "", dateIdentified: "" };
