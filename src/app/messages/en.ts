@@ -3550,6 +3550,23 @@ export const en = {
         name_ambiguous: "Beeline has this name at more than one rank. Name it on Identify specimens.",
         staff_name_unknown: "{name} isn't a name in Beeline's taxonomy. Type a name from the names tab.",
         staff_name_ambiguous: "{name} matches more than one name in Beeline's taxonomy, so Beeline can't tell which is meant. Type the name as the names tab has it.",
+        staff_name_uncertain:
+          "the name has a question mark, so it doesn't say which animal. Write the name you are sure of, such as the genus, and put the doubt in the notes.",
+        staff_name_either_or: "the name gives two epithets, so it doesn't say which animal. Write the genus alone, or the one name you are sure of.",
+        staff_name_species_group: "a species group isn't a name Beeline can record. Write the genus, or one species of the group.",
+        staff_name_morphospecies:
+          "an undescribed species with a number or letter isn't a name Beeline can record yet. Write the genus alone, such as Andrena sp.",
+        staff_name_hybrid: "a hybrid isn't a name Beeline can record. Write the genus alone.",
+        staff_name_not_a_bee: "that isn't the scientific name of a bee. Leave the name as it was, or write a bee's name.",
+        staff_name_qualifier_alone: "cf., aff. or nr. needs a species after it, such as Bombus cf. vosnesenskii. Write the species, or remove the qualifier.",
+        staff_name_qualifier_misplaced:
+          "cf., aff. or nr. goes just before the species, such as Bombus cf. vosnesenskii, and goes only on a species, not on a subspecies.",
+        staff_name_unsupported_marker: "Beeline records a subspecies, not a variety or a form. Write the species, or the subspecies with ssp.",
+        staff_name_unreadable: "Beeline can't read this as a scientific name. Write a name as the names tab does, such as Bombus vosnesenskii.",
+        staff_subspecies_unknown:
+          "Beeline's taxonomy doesn't have this subspecies, and recording it as its species would change what you wrote. Write the species, or ask for the subspecies to be added.",
+        staff_qualifier_disagrees:
+          "the name has one qualifier (cf., aff. or nr.) and the identificationQualifier cell says another, so Beeline can't tell which you meant. Make them the same, or write the qualifier in one place.",
         determiner_unknown: "Beeline doesn't know the person named in identifiedBy. Type a name as the identifiers tab spells it.",
         determiner_ambiguous: "More than one person in Beeline is named {name}, so Beeline can't tell which is meant.",
         determiner_unsaid: "identifiedBy is blank, so Beeline can't tell who identified it under the new name. Type who identified it.",

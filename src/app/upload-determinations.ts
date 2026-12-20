@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
 import { linesCountingAsExpert } from "../expert-determiners.js";
+import { namesToLookUp, resolveStaffName } from "./staff-name.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
 /**
@@ -39,7 +40,7 @@ interface Aliases {
   determiner: Map<string, string>;
 }
 let aliases: Aliases | null = null;
-function loadAliases(): Aliases {
+export function loadAliases(): Aliases {
   if (aliases !== null) return aliases;
   const taxa = readAliases("taxon-aliases.csv");
   const by = (rank: string) => new Map(taxa.filter((r) => r.rank === rank).map((r) => [r.alias!, r.name!]));
@@ -244,7 +245,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   // (In the old format, also those of a row that showed no determination, whose name and identifier are the file's whole.)
   const unshown = (d: SpecimenDifference) => legacy && wasOf(d) === undefined;
   const nameTexts = [...new Set(mine.filter((d) => changed(d, "scientificName") || unshown(d)).map((d) => textOf(cellOf(d, "scientificName")?.value)))].filter((t) => t !== "");
-  const nodes = await nodesNamed(db, [...new Set(nameTexts.flatMap(nameCandidates))]);
+  const nodes = await nodesNamed(db, [...new Set(nameTexts.flatMap((t) => namesToLookUp(t, nameCandidates(t), loadAliases())))]);
   const byName = [...new Set(mine.filter((d) => changed(d, "identifiedBy") || unshown(d)).map((d) => textOf(cellOf(d, "identifiedBy")?.value)))].filter((t) => t !== "");
   const people = await peopleNamed(db, byName);
   const nodeNames = new Map<number, string>();
@@ -293,20 +294,18 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     let nameChanged = changed(d, "scientificName");
     let byChanged = changed(d, "identifiedBy");
     let animalId: number;
+    // A qualifier written inside the name ("Bombus cf. vosnesenskii"), which fills the qualifier unless the file says otherwise.
+    let inlineQualifier: string | null = null;
     if (was !== undefined && !nameChanged) animalId = was.animalId;
     else {
       const text = textOf(nameCell?.value);
-      const seen = new Map<number, string>();
-      for (const candidate of nameCandidates(text)) for (const n of nodes.get(candidate) ?? []) seen.set(n.id, n.name);
-      if (seen.size === 0) {
-        hold(d, "staff_name_unknown", "scientificName", text);
+      const resolved = resolveStaffName(text, nameCandidates(text), loadAliases(), nodes);
+      if (!resolved.ok) {
+        hold(d, resolved.reason, "scientificName", resolved.detail);
         continue;
       }
-      if (seen.size > 1) {
-        hold(d, "staff_name_ambiguous", "scientificName", text);
-        continue;
-      }
-      animalId = [...seen.keys()][0]!;
+      animalId = resolved.animalId;
+      inlineQualifier = resolved.qualifier;
       if (legacy && was !== undefined && animalId === was.animalId) {
         // The export writes a qualifier inside the name ("Lasioglossum nr. tenax"): a name written without it names the same animal, and
         // Beeline cannot tell whether the qualifier was meant to go, so the row is held and not recorded with it.
@@ -353,7 +352,15 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     };
     const sex = keep("sex", was?.sex ?? null);
     // In old Beeline's format a qualifier is written inside the name ("Lasioglossum nr. tenax"), so a new name has none of the earlier one's.
-    const qualifier = legacy && nameChanged ? null : keep("identificationQualifier", was?.qualifier ?? null);
+    let qualifier = legacy && nameChanged ? null : keep("identificationQualifier", was?.qualifier ?? null);
+    if (inlineQualifier !== null) {
+      // The file says it twice, in the name and in the column: if they differ, Beeline can't tell which was meant.
+      if (!legacy && cellOf(d, "identificationQualifier") !== undefined && qualifier !== null && qualifier.toLowerCase().replace(/\.$/, "") !== inlineQualifier.replace(/\.$/, "")) {
+        hold(d, "staff_qualifier_disagrees", "identificationQualifier", `${inlineQualifier}\n${qualifier}`);
+        continue;
+      }
+      qualifier = inlineQualifier;
+    }
     // With the caste column, the file's cell. Without it, the standing caste is carried over only while the bee is the same name and sex.
     const caste = cellOf(d, "caste") !== undefined ? textOf(cellOf(d, "caste")!.value) || null : was !== undefined && !nameChanged && !changed(d, "sex") ? was.caste : null;
     const dateCell = cellOf(d, "dateIdentified");
