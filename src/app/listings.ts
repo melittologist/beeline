@@ -3629,7 +3629,6 @@ const eventDate = (start: Date | string, end: Date | string) => {
 
 /** dwc:countryCode is ISO 3166-1 alpha-2; the store keeps alpha-3. */
 const countryCode = (country: string | null) => (country === null ? null : alpha2FromAlpha3(country));
-/** The store's alpha-3 for an alpha-2 code the download writes, the inverse of the table above; undefined for a code the download never writes. */
 
 /**
  * dwc:associatedTaxa: the floral host, in the term's own quoted form
