@@ -1,6 +1,7 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { alpha3FromLegacySql } from "./country-codes.js";
 import { parseCsv } from "./corrections.js";
 import { fillEffortFromStored } from "./sample-method-row.js";
 
@@ -225,7 +226,7 @@ export async function carryOverLegacyRecords(
         `INSERT INTO sample (kind, sample_number, date_start, date_end, specimen_count, inat_observation_id,
                              country, state_province, county, locality, protocol)
          SELECT 'net', sid, p_date_start, coalesce(max(p_date_end), p_date_start), count(*), arg_min(p_inat_obs_id, _id),
-                CASE nullif(arg_min(country, _id), '') WHEN 'CA' THEN 'CAN' WHEN 'NZ' THEN 'NZL' ELSE nullif(arg_min(country, _id), '') END,
+                ${alpha3FromLegacySql("nullif(arg_min(country, _id), '')")},
                 nullif(arg_min("stateProvince", _id), ''), nullif(arg_min(county, _id), ''),
                 nullif(arg_min(locality, _id), ''), nullif(arg_min("samplingProtocol", _id), '')
          FROM temp.carry_record WHERE person_id = $1 AND sid = $2 AND p_date_start = $3::DATE
