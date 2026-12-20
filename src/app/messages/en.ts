@@ -2971,13 +2971,20 @@ export const en = {
       headingText: "What to know",
       purposeTopic: "What this file is for",
       purpose:
-        "This file is for editing specimens: giving them their names, and recording what became of them. Fill in the white columns. When you upload it with the Upload button on Specimens, Beeline counts what differs from what it has and gives the file back with a note on each row. When you apply the file, each row whose name, qualifier, sex, caste, identifier or date identified differs is recorded as a new determination, and the earlier ones are left as they are. Nothing else in it changes a record yet. The grey columns are there to help you recognise each bee.",
+        "This file is for editing specimens: giving them their names, and recording what became of them. Fill in the white columns. When you upload it with the Upload button on Specimens, Beeline counts what differs from what it has and gives the file back with a note on each row. When you apply the file, each row whose name, qualifier, sex, caste, identifier or date identified differs, in either of its two sets of columns (see Two determinations), is recorded as a new determination, and the earlier ones are left as they are. Nothing else in it changes a record yet. The grey columns are there to help you recognise each bee.",
       columnsTopic: "White and grey columns",
       columns:
         "Beeline reads the white columns when the file is uploaded, and their headings are in bold. The grey columns are for reference: Beeline ignores what is in them, and tells you if you changed one, apart from fieldNumber and the two named below. Leave fieldNumber as it is: Beeline checks it against the specimen the row is for, and sets the whole row aside if the two disagree. Nothing is locked, so you can still sort and filter on any column. Every cell is kept as text, so Excel leaves it as it is: keep the cells you edit as text, and type a date as YYYY-MM-DD.",
-      leaveTopic: "specimenId and specimenVersion",
+      leaveTopic: "specimenId, specimenVersion and volunteerVersion",
       leave:
-        "These two are grey, but Beeline does read them: it finds each row by them and uses them to see whether the record changed since you downloaded the file. Leave them as they are.",
+        "These three are grey, but Beeline does read them: it finds each row by specimenId, and uses specimenVersion and volunteerVersion to see whether the expert's or the volunteer's determination changed since you downloaded the file. Leave them as they are.",
+      determinationsTopic: "Two determinations",
+      determinations:
+        "Each specimen shows two determinations. scientificName, identificationQualifier, sex, caste, identifiedBy and dateIdentified hold the expert's: the best one that counts as an expert's, which is one by a person you have marked as an expert for that name, or one Ecdysis called an expert's. They are blank where the specimen has none. The columns that begin with volunteer hold the newest of the others, that is, any determination that does not count as an expert's, whatever it was called where it came from. A change in the expert columns is recorded as a new determination that counts as an expert's only if the person in identifiedBy is marked as an expert for that name: otherwise it is recorded, and counts, as a volunteer's, and the preview says so. A change in the volunteer columns is always recorded as a volunteer's, credited to the person in volunteerIdentifiedBy, and a row naming someone who is marked as an expert for that name is not recorded: put that name in the expert columns.",
+      volunteerScientificName:
+        "The volunteer's name, as scientificName is: a scientific name from the names tab, which lists those in Beeline's taxonomy. A row with a name that is not there is not recorded. There is no qualifier column for a volunteer's name.",
+      volunteerIdentifiedBy:
+        "The person who made the volunteer's determination, as the identifiers tab spells the name. A row naming someone Beeline doesn't know is not recorded. If you change this or the name, give the date of the new identification in volunteerDateIdentified, or clear it: a row that keeps the old date is not recorded.",
       lookupTopic: "The names and identifiers tabs",
       lookup:
         "These tabs are for looking things up, and Beeline does not read them when the file is uploaded, so changing them changes nothing. The scientificName column offers the names as you type; a name that is not on the names tab may be marked by your spreadsheet, and you may still type it. The identifiers tab is there to check how a person's name is spelled.",
@@ -2989,7 +2996,7 @@ export const en = {
       oneOf: (words: string) => `One of ${words}, or leave it blank.`,
       momentRule: "A date written as YYYY-MM-DD, YYYY-MM or YYYY. A cell that the spreadsheet made a date is read as that day.",
       scientificName:
-        "A scientific name from the names tab, which lists those in Beeline's taxonomy. A row with a name that is not there is not recorded.",
+        "The expert's name: a scientific name from the names tab, which lists those in Beeline's taxonomy. A row with a name that is not there is not recorded. The volunteer's name is in volunteerScientificName.",
       occurrenceRemarks:
         "The remark that says what became of the specimen. Beeline keeps a disposition with its remark, so a disposition needs one.",
       identifiedBy:
@@ -3094,7 +3101,11 @@ export const en = {
       specimens: [
         {
           columns: "scientificName, identificationQualifier, sex, caste, identifiedBy, dateIdentified",
-          text: "Each row whose determination differs is recorded as a new determination. The earlier ones stay as they are.",
+          text: "The expert's determination. Each row whose determination differs is recorded as a new determination, which counts as an expert's only if the person in identifiedBy is marked as an expert for that name. The earlier ones stay as they are.",
+        },
+        {
+          columns: "volunteerScientificName, volunteerSex, volunteerCaste, volunteerIdentifiedBy, volunteerDateIdentified",
+          text: "The volunteer's determination. Each row where they differ is recorded as a new determination that does not count as an expert's, credited to the person in volunteerIdentifiedBy. A person who is marked as an expert for the name can't be put here.",
         },
         { columns: "disposition, occurrenceRemarks", text: "Shown on the next page, and not changed." },
       ] as ReadonlyArray<{ columns: string; text: string }>,
@@ -3444,6 +3455,9 @@ export const en = {
       detail: (by: string, expert: boolean, date: string) =>
         `${by === "" ? "no determiner" : `${by}, ${expert ? "an expert" : "not an expert"}`}${date === "" ? ", no date identified" : `, identified ${date}`}`,
       willRecord: (name: string, detail: string) => `Will be recorded as a new determination: ${name}, by ${detail}.`,
+      /** Added to willRecord for a change in the expert columns whose determiner is not marked as an expert for the name. */
+      willCountAsVolunteers: (by: string) =>
+        `${by === "" ? "It has no determiner" : `${by} is not marked as an expert for this name`}, so it will count as a volunteer's determination, not an expert's.`,
       recorded: (name: string, detail: string) => `Recorded: ${name}, by ${detail}.`,
       notRecordedNow: "Not recorded: this row was not among those recorded when the file was applied.",
       notRecorded: (why: string) => `Not recorded: ${why}`,
@@ -3557,6 +3571,8 @@ export const en = {
           "the date identified is still the one from the download, which was for the earlier name or identifier. Give the date of this identification, or clear the cell.",
         date_before_collection: "the date identified, {name}, is before the specimen was collected. Correct it, or clear the cell.",
         determination_changed_since: "this bee was identified again in Beeline after the file was downloaded. Download a new file.",
+        volunteer_named_expert:
+          "{name} is marked as an expert for this name, so a determination by them would count as an expert's and not as a volunteer's. Put it in the expert columns, or name someone else.",
         sex_not_draft: "sex must be female or male, or blank.",
         caste_not_taken: "this kind of bee has no castes. Clear the caste.",
         caste_no_sex: "give the sex too: a gyne or worker is female, and a drone is male.",

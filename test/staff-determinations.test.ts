@@ -54,6 +54,13 @@ const determinations = async (f: UploadFixture) =>
 
 const IN = (month: string) => `${CURRENT_SEASON}-${month}`;
 
+/**
+ * The same cells in the volunteer's columns. a3 and b1 hold a determination that does not count as an expert's, so the file shows
+ * it there and not in the Darwin Core block (beeline-rzpu).
+ */
+const VOLUNTEER_HEADING: Record<string, string> = { scientificName: "volunteerScientificName", sex: "volunteerSex", caste: "volunteerCaste", identifiedBy: "volunteerIdentifiedBy", dateIdentified: "volunteerDateIdentified" };
+const vol = <T>(set: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(set).map(([k, v]) => [VOLUNTEER_HEADING[k] ?? k, v]));
+
 /** A person, and with `expert` a specimen of their own (in the settled sample) holding an expert determination of theirs. */
 async function person(f: UploadFixture, name: string, expert = false): Promise<number> {
   const [given, family] = name.split(" ");
@@ -73,8 +80,8 @@ const aFile = async (f: UploadFixture) =>
   edited(await f.file(), [
     { id: f.ids.a1, set: { scientificName: "Bombus", dateIdentified: IN("08-01") } },
     { id: f.ids.a2, set: { scientificName: "Bombus vosnesenskii", sex: "male", identifiedBy: "Sam Staff", dateIdentified: IN("08") } },
-    { id: f.ids.a3, set: { scientificName: "Not a bee" } },
-    { id: f.ids.b1, set: { identifiedBy: "Nobody Known" } },
+    { id: f.ids.a3, set: vol({ scientificName: "Not a bee" }) },
+    { id: f.ids.b1, set: vol({ identifiedBy: "Nobody Known" }) },
   ]);
 
 const written = async (f: UploadFixture) =>
@@ -238,8 +245,8 @@ describe("a staff member's determinations", () => {
     const f = await uploadFixture();
     const bytes = edited(await f.file(), [
       { id: f.ids.a1, set: { scientificName: "Bombus" } },
-      { id: f.ids.a3, set: { identifiedBy: "Sam Staff" } },
-      { id: f.ids.b1, set: { scientificName: "Bombus", dateIdentified: "" } },
+      { id: f.ids.a3, set: vol({ identifiedBy: "Sam Staff" }) },
+      { id: f.ids.b1, set: vol({ scientificName: "Bombus", dateIdentified: "" }) },
     ]);
     const { href, digest, html } = await preview(f, bytes);
     expect(html).toContain(p.determinationsRecord(1));
@@ -265,14 +272,14 @@ describe("a staff member's determinations", () => {
   it("holds a changed name when the standing determination has nobody to say who identified it", async () => {
     const f = await uploadFixture();
     await f.conn.run(`UPDATE determination SET determiner_name = NULL WHERE specimen_id = ${f.ids.a3}`);
-    const bytes = edited(await f.file(), [{ id: f.ids.a3, set: { scientificName: "Bombus", dateIdentified: IN("08") } }]);
+    const bytes = edited(await f.file(), [{ id: f.ids.a3, set: vol({ scientificName: "Bombus", dateIdentified: IN("08") }) }]);
     const { href } = await preview(f, bytes);
     expect((await notesOf(f, href)).get(String(f.ids.a3))).toContain(n.reason.determiner_unsaid!);
   });
 
   it("carries an untouched identifier that names no person over as written", async () => {
     const f = await uploadFixture();
-    const bytes = edited(await f.file(), [{ id: f.ids.a3, set: { scientificName: "Bombus", dateIdentified: IN("08") } }]);
+    const bytes = edited(await f.file(), [{ id: f.ids.a3, set: vol({ scientificName: "Bombus", dateIdentified: IN("08") }) }]);
     const { href, digest } = await preview(f, bytes);
     await record(f, href, digest!);
     expect((await written(f)).map((r) => r[2])).toEqual(["A Volunteer"]);
@@ -282,19 +289,20 @@ describe("a staff member's determinations", () => {
     const f = await uploadFixture();
     await f.conn.run(`UPDATE determination SET caste = 'worker', qualifier = 'cf.' WHERE specimen_id = ${f.ids.a3}`);
     // Without a dateIdentified column, a new identifier would take the standing date, so the row is held.
-    const undated = edited(await f.file(), [{ id: f.ids.a3, set: { identifiedBy: "Sam Staff" } }], { dropColumns: ["dateIdentified"] });
+    const undated = edited(await f.file(), [{ id: f.ids.a3, set: vol({ identifiedBy: "Sam Staff" }) }], { dropColumns: ["volunteerDateIdentified"] });
     const held = await preview(f, undated);
     expect((await notesOf(f, held.href)).get(String(f.ids.a3))).toContain(n.cantUse(n.reason.date_unsaid!));
-    const lacking = edited(await f.file(), [{ id: f.ids.a3, set: { identifiedBy: "Sam Staff", dateIdentified: IN("08-01") } }], { dropColumns: ["sex", "identificationQualifier", "caste"] });
+    const lacking = edited(await f.file(), [{ id: f.ids.a3, set: vol({ identifiedBy: "Sam Staff", dateIdentified: IN("08-01") }) }], { dropColumns: ["volunteerSex", "volunteerCaste"] });
     const first = await preview(f, lacking);
     await record(f, first.href, first.digest!);
     expect(await written(f)).toEqual([[String(f.ids.a3), "false", "Sam Staff", "female", "worker", "cf.", IN("08-01"), "null"]]);
     const f2 = await uploadFixture();
-    await f2.conn.run(`UPDATE determination SET qualifier = 'cf.' WHERE specimen_id = ${f2.ids.a3}`);
-    const blank = edited(await f2.file(), [{ id: f2.ids.a3, set: { identificationQualifier: "", sex: "" } }]);
+    // The expert's block has a qualifier column, so a blank one there is a qualifier taken away.
+    await f2.conn.run(`UPDATE determination SET qualifier = 'cf.' WHERE specimen_id = ${f2.ids.a1}`);
+    const blank = edited(await f2.file(), [{ id: f2.ids.a1, set: { identificationQualifier: "", sex: "" } }]);
     const second = await preview(f2, blank);
     await record(f2, second.href, second.digest!);
-    expect(await written(f2)).toEqual([[String(f2.ids.a3), "false", "A Volunteer", "null", "null", "null", "2024-05-03", "null"]]);
+    expect(await written(f2)).toEqual([[String(f2.ids.a1), "false", "Dee Determiner", "null", "null", "null", "2024-05-03", "null"]]);
   });
 
   it("never gives a new name the earlier determination's date, when the file's dateIdentified column was deleted (beeline-e9pl)", async () => {
@@ -316,13 +324,13 @@ describe("a staff member's determinations", () => {
     const f = await uploadFixture();
     await f.conn.run(`UPDATE determination SET caste = 'worker' WHERE specimen_id IN (${f.ids.a3}, ${f.ids.b1})`);
     // a3 changes its name and leaves caste alone; b1 changes its name and drops the caste column below, in another file.
-    const has = edited(await f.file(), [{ id: f.ids.a3, set: { scientificName: "Bombus", dateIdentified: IN("08") } }]);
+    const has = edited(await f.file(), [{ id: f.ids.a3, set: vol({ scientificName: "Bombus", dateIdentified: IN("08") }) }]);
     const first = await preview(f, has);
     await record(f, first.href, first.digest!);
     expect((await written(f)).map((r) => r[4])).toEqual(["worker"]);
     const f2 = await uploadFixture();
     await f2.conn.run(`UPDATE determination SET caste = 'worker' WHERE specimen_id = ${f2.ids.a3}`);
-    const lacks = edited(await f2.file(), [{ id: f2.ids.a3, set: { scientificName: "Bombus", dateIdentified: IN("08") } }], { dropColumns: ["caste"] });
+    const lacks = edited(await f2.file(), [{ id: f2.ids.a3, set: vol({ scientificName: "Bombus", dateIdentified: IN("08") }) }], { dropColumns: ["volunteerCaste"] });
     const second = await preview(f2, lacks);
     await record(f2, second.href, second.digest!);
     expect((await written(f2)).map((r) => r[4])).toEqual(["null"]);
@@ -352,7 +360,7 @@ describe("a staff member's determinations", () => {
       { id: f.ids.a1, set: { scientificName: "Bombus", identifiedBy: "lincoln best", dateIdentified: IN("08") } },
       { id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "LR  Best", dateIdentified: IN("08") } },
       { id: f.ids.a3, set: { scientificName: "Bombus", identifiedBy: "  Lincoln   Best ", dateIdentified: IN("08") } },
-      { id: f.ids.b1, set: { identifiedBy: "Mae Twin" } },
+      { id: f.ids.b1, set: vol({ identifiedBy: "Mae Twin" }) },
     ]);
     const { href, digest } = await preview(f, bytes);
     expect((await notesOf(f, href)).get(String(f.ids.b1))).toContain(n.reason.determiner_ambiguous!.replace("{name}", "Mae Twin"));

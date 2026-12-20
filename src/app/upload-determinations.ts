@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
 import { linesCountingAsExpert } from "../expert-determiners.js";
+import { nameStaffBlocks } from "./listings.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
 /**
@@ -84,8 +85,13 @@ export interface DeterminationLine {
   determinedOn: string | null;
   precision: "month" | "year" | null;
   verbatim: string;
-  /** The determination of record when the plan was worked out, which the recording checks is still the one. */
+  /** The determination the row was read from when the plan was worked out, which the recording checks is still the one. */
   standingId: number | null;
+  /**
+   * Which standing determination `standingId` is: the staff file's `expert` block or its `volunteer` block (`nameStaffBlocks`),
+   * each checked on its own; absent in a file in old Beeline's format, where it is the determination of record.
+   */
+  block?: "expert" | "volunteer";
   settled: boolean;
 }
 
@@ -159,7 +165,16 @@ async function standingOf(db: Kysely<Database>, where: "entity_id" | "specimen_i
   return out;
 }
 
-/** The determination of record of each specimen: what recording checks is still standing. */
+/** The ids of the determinations the staff file's two blocks show for each specimen: what recording checks is still standing. */
+async function blockIdsOf(db: Kysely<Database> | Transaction<Database>, ids: readonly number[]): Promise<Map<number, { expert: number | null; volunteer: number | null }>> {
+  const out = new Map<number, { expert: number | null; volunteer: number | null }>();
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    for (const [specimen, b] of await nameStaffBlocks(db as Kysely<Database>, ids.slice(i, i + CHUNK))) out.set(specimen, { expert: b.expert?.id ?? null, volunteer: b.volunteer?.id ?? null });
+  }
+  return out;
+}
+
+/** The determination of record of each specimen: what recording checks is still standing, in a file in old Beeline's format. */
 async function recordOf(db: Kysely<Database> | Transaction<Database>, ids: readonly number[]): Promise<Map<number, number>> {
   const out = new Map<number, number>();
   for (let i = 0; i < ids.length; i += CHUNK) {
@@ -211,12 +226,24 @@ const sameDeterminer = (a: { determinerId: number | null; determinerName: string
 
 /** Whether a determination already says what a line would record. The expert flag is not compared: a row that matches in everything else is already recorded, whoever is marked an expert since (Peter, 2026-12-14). */
 const saysAlready = (e: Standing, l: DeterminationLine) =>
-  e.animalId === l.animalId && e.qualifier === l.qualifier && e.sex === l.sex && e.caste === l.caste && sameDeterminer(e, l) &&
+  // The volunteer's columns have no qualifier, so a volunteer line says nothing about one.
+  e.animalId === l.animalId && (l.block === "volunteer" || e.qualifier === l.qualifier) && e.sex === l.sex && e.caste === l.caste && sameDeterminer(e, l) &&
   e.determinedOn === l.determinedOn && e.precision === l.precision;
 
 export async function determinationPlan(db: Kysely<Database>, compared: UploadPlan): Promise<DeterminationPlan> {
-  const mine = compared.differences.filter((d) => d.unit === "determination");
-  const cellOf = (d: SpecimenDifference, column: string) => d.cells.find((c) => c.column === column);
+  const isDetermination = (d: SpecimenDifference) => d.unit === "determination" || d.unit === "volunteer_determination";
+  // Rows held only because the file's version is not the specimen's now: worked out too, so that one that says nothing new is not held (UploadPlan.stale).
+  const stale = new Map((compared.stale ?? []).map((x) => [x.difference, x.held]));
+  const mine = [...compared.differences.filter(isDetermination), ...stale.keys()];
+  // A volunteer block's cells are the expert block's by another heading, and it has no qualifier.
+  const volunteerColumn: Record<string, string> = {
+    scientificName: "volunteerScientificName",
+    sex: "volunteerSex",
+    caste: "volunteerCaste",
+    identifiedBy: "volunteerIdentifiedBy",
+    dateIdentified: "volunteerDateIdentified",
+  };
+  const cellOf = (d: SpecimenDifference, column: string) => d.cells.find((c) => c.column === (d.unit === "volunteer_determination" ? (volunteerColumn[column] ?? column) : column));
   const changed = (d: SpecimenDifference, column: string) => cellOf(d, column)?.differs === true;
   // What a row's identification is an edit of. In a file in old Beeline's format it is the expert determination the export showed
   // (`shownDeterminationId`), never the determination of record, which may be a volunteer's the file did not show: an edit to a
@@ -230,6 +257,10 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   const everyDetermination = new Map<number, Standing[]>();
   for (const s of await standingOf(db, "specimen_id", specimenIds)) (everyDetermination.get(s.specimenId) ?? everyDetermination.set(s.specimenId, []).get(s.specimenId)!).push(s);
   const record = await recordOf(db, specimenIds);
+  // Each block of the staff file is checked against its own standing determination: a new volunteer name does not hold an expert's edit.
+  const blockIds = legacy ? new Map() : await blockIdsOf(db, specimenIds);
+  const currentOf = (d: SpecimenDifference): number | null =>
+    legacy ? (record.get(d.specimenId) ?? null) : (blockIds.get(d.specimenId)?.[d.unit === "volunteer_determination" ? "volunteer" : "expert"] ?? null);
   const settled = new Set<number>();
   const started = new Map<number, string>();
   const sampleIds = [...new Set(mine.map((d) => d.sampleId))];
@@ -255,10 +286,13 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     }
   };
 
-  const held: HeldItem[] = [...compared.held];
-  const lines: DeterminationLine[] = [];
+  let held: HeldItem[] = [...compared.held];
+  let lines: DeterminationLine[] = [];
+  const staleLines: DeterminationLine[] = [];
   const dropped = new Set<SpecimenDifference>();
   const hold = (d: SpecimenDifference, reason: HoldReason, column: string, detail: string) => {
+    // A stale row keeps the hold the comparison gave it, whatever else is wrong with it.
+    if (stale.has(d)) return;
     dropped.add(d);
     held.push({
       reason,
@@ -270,7 +304,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       fieldNumber: d.fieldNumber,
       sampleNumber: null,
       sample: null,
-      unit: "determination",
+      unit: d.unit,
       column,
       columns: d.cells.filter((c) => c.differs).map((c) => c.column),
       cells: d.cells.filter((c) => c.differs).map(({ column: c, was, fileSays }) => ({ column: c, was, fileSays })),
@@ -284,7 +318,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   for (const d of mine) {
     const was = wasOf(d);
     // The determination of record read now is the one the comparison read: otherwise the row was made against a determination that has been superseded.
-    if ((record.get(d.specimenId) ?? null) !== d.determinationId) {
+    if (!stale.has(d) && currentOf(d) !== d.determinationId) {
       hold(d, "determination_changed_since", "scientificName", "");
       continue;
     }
@@ -353,7 +387,8 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     };
     const sex = keep("sex", was?.sex ?? null);
     // In old Beeline's format a qualifier is written inside the name ("Lasioglossum nr. tenax"), so a new name has none of the earlier one's.
-    const qualifier = legacy && nameChanged ? null : keep("identificationQualifier", was?.qualifier ?? null);
+    // A volunteer's name has no qualifier column: the earlier one's goes only with the earlier name.
+    const qualifier = (legacy || d.unit === "volunteer_determination") && nameChanged ? null : keep("identificationQualifier", was?.qualifier ?? null);
     // With the caste column, the file's cell. Without it, the standing caste is carried over only while the bee is the same name and sex.
     const caste = cellOf(d, "caste") !== undefined ? textOf(cellOf(d, "caste")!.value) || null : was !== undefined && !nameChanged && !changed(d, "sex") ? was.caste : null;
     const dateCell = cellOf(d, "dateIdentified");
@@ -385,7 +420,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       }
     }
     const rawName = textOf(nameCell?.value);
-    lines.push({
+    (stale.has(d) ? staleLines : lines).push({
       difference: d,
       row: d.row,
       specimenId: d.specimenId,
@@ -401,6 +436,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       precision,
       verbatim: rawName,
       standingId: d.determinationId,
+      ...(legacy ? {} : { block: d.unit === "volunteer_determination" ? ("volunteer" as const) : ("expert" as const) }),
       settled: settled.has(d.sampleId),
     });
     wanted.push(animalId);
@@ -413,10 +449,20 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   lines.forEach((l, i) => {
     l.isExpert = counting.has(i);
   });
+  // A volunteer's determination by someone marked for the name would count as an expert's: held, so that it is put in the expert columns.
+  for (const l of lines) if (l.block === "volunteer" && l.isExpert) hold(l.difference, "volunteer_named_expert", "volunteerIdentifiedBy", l.determinerName ?? "");
+  lines = lines.filter((l) => !(l.block === "volunteer" && l.isExpert));
 
   // A row that says what any determination of the specimen already says (a determiner written as an alias of the person Beeline names, say) is the same as Beeline has.
   const counts = structuredClone(compared.counts);
   const same: SpecimenDifference[] = [...resolvedSame];
+  // Checked before the version hold, so that uploading the same file again records nothing instead of holding: a stale row that says
+  // what a determination already says is the same as Beeline has, and loses the hold the comparison gave it.
+  for (const l of staleLines) {
+    if (!(everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l))) continue;
+    same.push(l.difference);
+    held = held.filter((h) => h !== stale.get(l.difference));
+  }
   const kept = lines.filter((l) => {
     const already = (everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l));
     if (already) same.push(l.difference);
@@ -459,7 +505,7 @@ export const digestOf = (lines: readonly DeterminationLine[]): string =>
   createHash("sha256")
     .update(
       JSON.stringify(
-        lines.map((l) => [l.row, l.specimenId, l.standingId, l.animalId, l.qualifier, l.sex, l.caste, l.determinerId, l.determinerName, l.isExpert, l.determinedOn, l.precision, l.verbatim]),
+        lines.map((l) => [l.row, l.specimenId, l.block ?? null, l.standingId, l.animalId, l.qualifier, l.sex, l.caste, l.determinerId, l.determinerName, l.isExpert, l.determinedOn, l.precision, l.verbatim]),
       ),
     )
     .digest("hex")
@@ -479,15 +525,19 @@ export const provenanceId = (uploadId: number) => `upload:${uploadId}`;
 
 /**
  * Records each line as a new determination and its provenance, in the caller's transaction. Returns false, writing
- * nothing, when a specimen's determination of record is not the one the plan was worked out against: something was
+ * nothing, when the determination a line was read from (its block's, or the one of record) is not the one the plan was worked out against: something was
  * recorded on it since the page was shown, when a specimen already has a determination saying what a line would record,
  * or when a determiner's marks no longer give what the plan used for the name a line gives (staff marked or unmarked them since).
  */
 export async function recordDeterminations(trx: Transaction<Database>, lines: readonly DeterminationLine[], rec: Recording): Promise<boolean> {
   const counting = await linesCountingAsExpert(trx, lines);
   if (lines.some((l, i) => counting.has(i) !== l.isExpert)) return false;
-  const now = await recordOf(trx, lines.map((l) => l.specimenId));
-  if (lines.some((l) => (now.get(l.specimenId) ?? null) !== l.standingId)) return false;
+  const specimenIds = [...new Set(lines.map((l) => l.specimenId))];
+  const now = await recordOf(trx, specimenIds);
+  const blocks = lines.some((l) => l.block !== undefined) ? await blockIdsOf(trx, specimenIds) : new Map<number, { expert: number | null; volunteer: number | null }>();
+  // Each line is checked against the determination it was read from: its block's, or in old Beeline's format the one of record.
+  const standing = (l: DeterminationLine): number | null => (l.block === undefined ? (now.get(l.specimenId) ?? null) : (blocks.get(l.specimenId)?.[l.block] ?? null));
+  if (lines.some((l) => standing(l) !== l.standingId)) return false;
   // Another upload may have recorded the same thing without changing the record (a non-expert row under an expert one).
   const existing = await standingOf(trx as unknown as Kysely<Database>, "specimen_id", [...new Set(lines.map((l) => l.specimenId))]);
   if (lines.some((l) => existing.some((e) => e.specimenId === l.specimenId && saysAlready(e, l)))) return false;
@@ -508,7 +558,7 @@ export async function recordDeterminations(trx: Transaction<Database>, lines: re
   return true;
 }
 
-/** What each row of an applied upload became: the name and determiner recorded, whether expert, the date, and the sample's season, by the row's number in the file. */
+/** What each row of an applied upload became: the name and determiner recorded, whether expert, the date, and the sample's season, by the row's number in the file (a row can have two). */
 export interface RecordedRow {
   name: string;
   by: string | null;
@@ -516,7 +566,7 @@ export interface RecordedRow {
   date: string;
   settled: boolean;
 }
-export async function recordedRows(db: Kysely<Database>, uploadId: number): Promise<Map<number, RecordedRow>> {
+export async function recordedRows(db: Kysely<Database>, uploadId: number): Promise<Map<number, RecordedRow[]>> {
   const r = await sql<{ row_number: number; name: string; by: string | null; expert: boolean; on: Date | string | null; precision: "month" | "year" | null; settled: boolean }>`
     SELECT w.row_number, a.scientific_name AS name, coalesce(p.display_name, d.determiner_name) AS by, d.counts_as_expert AS expert,
            d.determined_on AS "on", d.determined_on_precision AS precision,
@@ -526,5 +576,11 @@ export async function recordedRows(db: Kysely<Database>, uploadId: number): Prom
     JOIN animal a ON a.entity_id = d.animal_id
     LEFT JOIN person p ON p.entity_id = d.determiner_id
     WHERE w.file_id = ${provenanceId(uploadId)}`.execute(db);
-  return new Map(r.rows.map((x) => [Number(x.row_number), { name: x.name, by: x.by, expert: x.expert === true, date: dateText(day(x.on), x.precision), settled: x.settled === true }]));
+  // A row of the file can have recorded two determinations, one from each block.
+  const out = new Map<number, RecordedRow[]>();
+  for (const x of r.rows) {
+    const row = Number(x.row_number);
+    (out.get(row) ?? out.set(row, []).get(row)!).push({ name: x.name, by: x.by, expert: x.expert === true, date: dateText(day(x.on), x.precision), settled: x.settled === true });
+  }
+  return out;
 }

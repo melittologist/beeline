@@ -6,14 +6,19 @@ import {
   EMPTY_QUERY,
   STAFF_READER,
   SPECIMEN_CSV_HEADER,
+  STAFF_FILE_KNOWN,
+  STAFF_VOLUNTEER_COLUMNS,
+  STAFF_VOLUNTEER_VERSION,
   hostNamesOnce,
   listSpecimens,
   sampleVersion,
   specimenCsvRow,
-  specimenVersion,
+  specimensFileCells,
   textCell,
   type Reader,
   type SpecimenRow,
+  type StaffBlocks,
+  volunteerVersion,
 } from "./listings.js";
 import { otherPrograms, type ChangedRecord, type OtherProgram } from "./upload-atlases.js";
 import { ownIdentifications, ownVersion, withOwnIdentification } from "./own-identification.js";
@@ -34,6 +39,8 @@ export const SPECIMEN_CHOICES = {
   identificationQualifier: DETERMINATION_QUALIFIERS,
   sex: DETERMINATION_SEXES,
   caste: DETERMINATION_CASTES,
+  volunteerSex: DETERMINATION_SEXES,
+  volunteerCaste: DETERMINATION_CASTES,
 } as const;
 
 /**
@@ -170,6 +177,7 @@ export const HOLD_REASONS = [
   "date_unsaid",
   "date_before_collection",
   "determination_changed_since",
+  "volunteer_named_expert",
 ] as const;
 export type HoldReason = (typeof HOLD_REASONS)[number];
 /** The reasons only a file in old Beeline's format holds for (src/app/legacy-upload.ts), never the specimens file. */
@@ -206,16 +214,17 @@ export const DETERMINATION_HOLDS: readonly HoldReason[] = [
   "date_unsaid",
   "date_before_collection",
   "determination_changed_since",
+  "volunteer_named_expert",
 ];
 const ROW_HOLDS: readonly HoldReason[] = ["no_id", "repeated", "no_specimen", "number_disagrees", "no_field_number", "field_number_unknown", "field_number_shared"];
 
 /** What kind of change a cell is, which decides what a later slice may do with it. */
-export const CHANGE_KINDS = ["determination", "method_dates", "place", "coordinates", "disposition", "not_applied"] as const;
+export const CHANGE_KINDS = ["determination", "volunteer_determination", "method_dates", "place", "coordinates", "disposition", "not_applied"] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
-export type SpecimenUnit = "determination" | "disposition";
+export type SpecimenUnit = "determination" | "volunteer_determination" | "disposition";
 export type SampleUnit = "method_dates" | "place" | "coordinates";
 export type Unit = SpecimenUnit | SampleUnit;
-const SPECIMEN_UNITS: readonly SpecimenUnit[] = ["determination", "disposition"];
+const SPECIMEN_UNITS: readonly SpecimenUnit[] = ["determination", "volunteer_determination", "disposition"];
 const SAMPLE_UNITS: readonly SampleUnit[] = ["method_dates", "place", "coordinates"];
 
 /** How a column's cell is read when its text is not Beeline's text. */
@@ -251,6 +260,12 @@ rule("sex", "determination", "word");
 rule("caste", "determination", "word");
 rule("identifiedBy", "determination", "text");
 rule("dateIdentified", "determination", "moment");
+// The staff file's second determination: the volunteer's (beeline-rzpu). Not columns of the CSV, so they are ruled here and not above.
+rule("volunteerScientificName", "volunteer_determination", "text");
+rule("volunteerSex", "volunteer_determination", "word");
+rule("volunteerCaste", "volunteer_determination", "word");
+rule("volunteerIdentifiedBy", "volunteer_determination", "text");
+rule("volunteerDateIdentified", "volunteer_determination", "moment");
 rule("samplingProtocol", "method_dates", "text");
 rule("eventDate", "method_dates", "days");
 rule("locality", "place", "text");
@@ -325,16 +340,22 @@ export interface Layout {
   legacy?: true;
 }
 
-const layout = (recognise: readonly string[], read: readonly string[], refuses: readonly string[] = []): Layout => ({
+const layout = (
+  recognise: readonly string[],
+  read: readonly string[],
+  refuses: readonly string[] = [],
+  /** The staff file's own: its extra bookkeeping column, and the headings it knows by name (`STAFF_FILE_KNOWN`). */
+  own: { bookkeeping: readonly string[]; known: readonly string[] } = { bookkeeping: BOOKKEEPING_COLUMNS, known: SPECIMEN_CSV_HEADER },
+): Layout => ({
   kind: "specimens",
   idColumn: "specimenId",
   sheetName: SHEET_NAME,
-  known: SPECIMEN_CSV_HEADER,
+  known: own.known,
   recognise,
   read,
   refuses,
-  headings: [...recognise, ...read, ...BOOKKEEPING_COLUMNS],
-  shaded: [...recognise, ...BOOKKEEPING_COLUMNS],
+  headings: [...recognise, ...read, ...own.bookkeeping],
+  shaded: [...recognise, ...own.bookkeeping],
 });
 
 const RECOGNISE = [
@@ -356,16 +377,23 @@ const RECOGNISE = [
   "hostFamily",
 ];
 
-export const SPECIMENS_LAYOUT: Layout = layout(RECOGNISE, [
-  "scientificName",
-  "identificationQualifier",
-  "sex",
-  "caste",
-  "identifiedBy",
-  "dateIdentified",
-  "disposition",
-  "occurrenceRemarks",
-]);
+export const SPECIMENS_LAYOUT: Layout = layout(
+  RECOGNISE,
+  [
+    // The expert's determination (the Darwin Core block), then the volunteer's (beeline-rzpu).
+    "scientificName",
+    "identificationQualifier",
+    "sex",
+    "caste",
+    "identifiedBy",
+    "dateIdentified",
+    ...STAFF_VOLUNTEER_COLUMNS,
+    "disposition",
+    "occurrenceRemarks",
+  ],
+  [],
+  { bookkeeping: [...BOOKKEEPING_COLUMNS, STAFF_VOLUNTEER_VERSION], known: STAFF_FILE_KNOWN },
+);
 
 /**
  * The file of someone who is not staff (Peter, 2026-11-18): the same columns to
@@ -455,20 +483,20 @@ const isLegacyHeadings = (headings: ReadonlySet<string>): boolean =>
 
 // A layout cannot say a column is read that the comparison has no unit for, or that the download does not have.
 for (const [name, l] of [["specimens", SPECIMENS_LAYOUT], ["volunteer", VOLUNTEER_LAYOUT]] as const) {
-  const known = new Set<string>(SPECIMEN_CSV_HEADER);
+  const known = new Set<string>(l.known);
   for (const c of l.headings) if (!known.has(c)) throw new Error(`the ${name} layout has a heading that is not a column of the download: ${c}`);
   for (const c of l.read) if (RULES.get(c) === undefined || RULES.get(c)!.kind === "not_applied") throw new Error(`the ${name} layout reads ${c}, which the comparison does not take`);
 }
 
 /** What the comparison can read, for tests of the rules the samples file shares: every column that belongs to a unit. */
-export const UNIT_COLUMNS: readonly string[] = SPECIMEN_CSV_HEADER.filter((c) => RULES.get(c) !== undefined && RULES.get(c)!.kind !== "not_applied");
+export const UNIT_COLUMNS: readonly string[] = [...SPECIMEN_CSV_HEADER, ...STAFF_VOLUNTEER_COLUMNS].filter((c) => RULES.get(c) !== undefined && RULES.get(c)!.kind !== "not_applied");
 
 /** The most row numbers an item names; a count says how many more there are. A file of thousands of rows of one sample must not print them all. */
 export const ROWS_NAMED = 10;
 const firstRows = (rows: readonly number[]): { rows: number[]; moreRows: number } => ({ rows: rows.slice(0, ROWS_NAMED), moreRows: Math.max(0, rows.length - ROWS_NAMED) });
 
 /** The columns of the download a plan can say something about, in the download's order. */
-export const COMPARED_COLUMNS: readonly string[] = SPECIMEN_CSV_HEADER.filter((c) => RULES.has(c));
+export const COMPARED_COLUMNS: readonly string[] = [...SPECIMEN_CSV_HEADER, ...STAFF_VOLUNTEER_COLUMNS].filter((c) => RULES.has(c));
 const columnsOfUnit = (unit: ChangeKind): string[] => COMPARED_COLUMNS.filter((c) => RULES.get(c)!.kind === unit);
 
 export interface SeasonSplit {
@@ -526,7 +554,12 @@ export interface SpecimenDifference {
   row: number;
   specimenId: number;
   sampleId: number;
-  /** The determination the row was read from, the one of record when the file was downloaded; null for a specimen with none. */
+  /**
+   * The determination this unit's cells were read from when the file was downloaded; null for a specimen with none. For the
+   * `determination` unit of the staff file it is the expert block's (the first tier of schema/110), and for
+   * `volunteer_determination` the volunteer block's (`nameStaffBlocks`), so each unit is checked against its own. For a volunteer's
+   * file and a file in old Beeline's format it is the determination of record.
+   */
   determinationId: number | null;
   /**
    * In a file in old Beeline's format only: the expert determination whose name and determiner the export showed for the row,
@@ -649,6 +682,13 @@ export interface UploadPlan {
    * no date, where the specimens file's is held until the person gives one (src/app/upload-determinations.ts).
    */
   legacyFormat: boolean;
+  /**
+   * Determination units that are complete and were held only because the row's version is not the specimen's now
+   * (`specimen_changed_since`), each with the hold it was given. The staff upload works out what each would record: one that
+   * says what a determination of the specimen already says, as a file uploaded twice does, is not held, since it records
+   * nothing (src/app/upload-determinations.ts). Everything else about them stays a hold.
+   */
+  stale?: Array<{ difference: SpecimenDifference; held: HeldItem }>;
 }
 
 /**
@@ -971,25 +1011,39 @@ const textOf = (cells: UnitCells, column: string): string => {
  * taxonomy, or a determiner being a known person, is not checked: that comes
  * when changes can be applied.
  */
+/** The columns a determination's cells are in: the expert block's, or the volunteer block's, which has no qualifier. */
+interface DeterminationColumns {
+  name: string;
+  qualifier: string | null;
+  sex: string;
+  caste: string;
+  when: string;
+}
+const EXPERT_BLOCK: DeterminationColumns = { name: "scientificName", qualifier: "identificationQualifier", sex: "sex", caste: "caste", when: "dateIdentified" };
+export const VOLUNTEER_BLOCK: DeterminationColumns = { name: "volunteerScientificName", qualifier: null, sex: "volunteerSex", caste: "volunteerCaste", when: "volunteerDateIdentified" };
+
+function determinationComplete(cells: UnitCells, today: string, c: DeterminationColumns): Incomplete | null {
+  if (blank(cells, c.name)) return { reason: "name_blank", column: c.name };
+  const qualifier = c.qualifier === null ? null : wordOf(cells, c.qualifier);
+  if (c.qualifier !== null && qualifier !== null && !(DETERMINATION_QUALIFIERS as readonly string[]).includes(qualifier)) return { reason: "qualifier_unknown", column: c.qualifier };
+  const sex = wordOf(cells, c.sex);
+  if (sex !== null && !(DETERMINATION_SEXES as readonly string[]).includes(sex)) return { reason: "sex_unknown", column: c.sex };
+  const caste = wordOf(cells, c.caste);
+  if (caste !== null && !(DETERMINATION_CASTES as readonly string[]).includes(caste)) return { reason: "caste_unknown", column: c.caste };
+  // The CHECK on determination: a drone is male and a male is a drone, where both are said.
+  if (caste !== null && sex !== null && (caste === "drone") !== (sex === "male")) return { reason: "caste_sex", column: c.caste };
+  const when = cells.get(c.when)!.value;
+  if (when.kind === "moment") {
+    // The first day of the period said: a year or month that has begun is not in the future.
+    const first = when.precision === "year" ? `${when.date}-01-01` : when.precision === "month" ? `${when.date}-01` : when.date;
+    if (first > today) return { reason: "date_identified_future", column: c.when };
+  }
+  return null;
+}
+
 export const UNIT_RULES: Record<Unit, (cells: UnitCells, today: string) => Incomplete | null> = {
-  determination(cells, today) {
-    if (blank(cells, "scientificName")) return { reason: "name_blank", column: "scientificName" };
-    const qualifier = wordOf(cells, "identificationQualifier");
-    if (qualifier !== null && !(DETERMINATION_QUALIFIERS as readonly string[]).includes(qualifier)) return { reason: "qualifier_unknown", column: "identificationQualifier" };
-    const sex = wordOf(cells, "sex");
-    if (sex !== null && !(DETERMINATION_SEXES as readonly string[]).includes(sex)) return { reason: "sex_unknown", column: "sex" };
-    const caste = wordOf(cells, "caste");
-    if (caste !== null && !(DETERMINATION_CASTES as readonly string[]).includes(caste)) return { reason: "caste_unknown", column: "caste" };
-    // The CHECK on determination: a drone is male and a male is a drone, where both are said.
-    if (caste !== null && sex !== null && (caste === "drone") !== (sex === "male")) return { reason: "caste_sex", column: "caste" };
-    const when = cells.get("dateIdentified")!.value;
-    if (when.kind === "moment") {
-      // The first day of the period said: a year or month that has begun is not in the future.
-      const first = when.precision === "year" ? `${when.date}-01-01` : when.precision === "month" ? `${when.date}-01` : when.date;
-      if (first > today) return { reason: "date_identified_future", column: "dateIdentified" };
-    }
-    return null;
-  },
+  determination: (cells, today) => determinationComplete(cells, today, EXPERT_BLOCK),
+  volunteer_determination: (cells, today) => determinationComplete(cells, today, VOLUNTEER_BLOCK),
   disposition(cells) {
     const disposition = textOf(cells, "disposition");
     if (disposition !== "" && !(DISPOSITIONS as readonly string[]).includes(disposition)) return { reason: "disposition_unknown", column: "disposition" };
@@ -1035,9 +1089,13 @@ function incomplete(unit: Unit, cells: UnitCells, today: string): Incomplete | n
 
 interface Now {
   row: SpecimenRow;
+  /** The expert block's and the volunteer block's determinations: staff's file only (`withStaffBlocks`). */
+  blocks?: StaffBlocks;
   /** The download's cells for this specimen, as text, trimmed, by column name. */
   cells: Map<string, string>;
   specimenVersion: string;
+  /** What the volunteer block said: staff's file only. */
+  volunteerVersion?: string;
   sampleVersion: string;
   sample: SampleLabel;
 }
@@ -1056,18 +1114,29 @@ async function readNow(db: Kysely<Database>, ids: number[], view: Viewpoint): Pr
       offset: 0,
       withTotal: false,
       hostNames: await hostNames(),
+      // Staff's file says two determinations; a volunteer's own is read as their own (below).
+      withStaffBlocks: view.ownOf === undefined,
     });
     const own = view.ownOf === undefined ? null : await ownIdentifications(db, view.ownOf, chunk);
     for (const listed of page.rows) {
       // What the person's own download writes for this specimen: for a volunteer, their own identification.
       const row = own === null ? listed : withOwnIdentification(listed, own.get(listed.specimen_id));
-      const version = own === null ? specimenVersion(row) : ownVersion(row);
-      const written = specimenCsvRow(row, page);
+      const blocks = own === null ? (page.staffBlocks?.get(row.specimen_id) ?? { expert: null, volunteer: null }) : undefined;
       const cells = new Map<string, string>();
-      SPECIMEN_CSV_HEADER.forEach((name, j) => cells.set(name, (textCell(written[j]) ?? "").trim()));
-      cells.set("specimenVersion", version);
+      let version: string;
+      if (own === null) {
+        // What the staff file would write for this specimen now.
+        for (const [name, value] of specimensFileCells(row, page)) cells.set(name, (textCell(value) ?? "").trim());
+        version = cells.get("specimenVersion")!;
+      } else {
+        version = ownVersion(row);
+        const written = specimenCsvRow(row, page);
+        SPECIMEN_CSV_HEADER.forEach((name, j) => cells.set(name, (textCell(written[j]) ?? "").trim()));
+        cells.set("specimenVersion", version);
+      }
       now.set(row.specimen_id, {
         row,
+        ...(blocks === undefined ? {} : { blocks, volunteerVersion: cells.get(STAFF_VOLUNTEER_VERSION)! }),
         cells,
         specimenVersion: version,
         sampleVersion: sampleVersion(row),
@@ -1309,11 +1378,24 @@ export async function comparePlan(
     const sample = specimen.row.sample_id;
     plan.matched.push(specimenId);
 
+    // A file downloaded while the specimen had no volunteer determination, and with every volunteer cell still blank, says nothing
+    // about one: where one has been recorded since (this file's own expert edit by someone not marked lands there), that is not an edit.
+    const noVolunteerSaid =
+      !legacyFile &&
+      columns.has(STAFF_VOLUNTEER_VERSION) &&
+      text(cells, STAFF_VOLUNTEER_VERSION) === volunteerVersion(specimenId, null) &&
+      STAFF_VOLUNTEER_COLUMNS.every((c) => !columns.has(c) || text(cells, c) === "");
     // Every compared column the file has, for this row; Beeline's own for the rest.
     const results = new Map<string, Evaluated>();
     const full = new Map<string, Evaluated>();
     for (const column of COMPARED_COLUMNS) {
       const nowText = specimen.cells.get(column) ?? "";
+      if (noVolunteerSaid && columns.has(column) && (STAFF_VOLUNTEER_COLUMNS as readonly string[]).includes(column)) {
+        const unsaid: Evaluated = { column, nowText: "", fileText: "", value: BLANK, differs: false, problem: null };
+        results.set(column, unsaid);
+        full.set(column, unsaid);
+        continue;
+      }
       // In old Beeline's format a column that has the specimens file's name (locality, county, the coordinates) is not that
       // file's cell, and is reported with the other columns that were not read.
       if (columns.has(column) && (!legacyFile || LEGACY_COMPARED.includes(column))) {
@@ -1376,11 +1458,24 @@ export async function comparePlan(
             // downloaded: a determination recorded after it is a change the row was not edited against.
             why = { reason: "specimen_changed_since", column: touchedCells[0]!, detail: latestModified };
           }
-        } else if (!columns.has("specimenVersion")) why = { reason: "column_missing", column: touchedCells[0]!, detail: "specimenVersion" };
-        else if (text(cells, "specimenVersion") !== specimen.specimenVersion) {
-          why = { reason: "specimen_changed_since", column: touchedCells[0]!, detail: text(cells, "specimenVersion") };
+        } else {
+          // Each determination unit is checked against its own version: a new volunteer name does not hold an expert's edit, nor the reverse.
+          const versionColumn = unit === "volunteer_determination" ? STAFF_VOLUNTEER_VERSION : "specimenVersion";
+          const nowVersion = unit === "volunteer_determination" ? specimen.volunteerVersion : specimen.specimenVersion;
+          if (!columns.has(versionColumn)) why = { reason: "column_missing", column: touchedCells[0]!, detail: versionColumn };
+          else if (text(cells, versionColumn) !== nowVersion) why = { reason: "specimen_changed_since", column: touchedCells[0]!, detail: text(cells, versionColumn) };
         }
       }
+      const difference: SpecimenDifference = {
+        unit,
+        row,
+        specimenId,
+        sampleId: sample,
+        determinationId: legacyFile || specimen.blocks === undefined ? (specimen.row.determination_id ?? null) : ((unit === "volunteer_determination" ? specimen.blocks.volunteer : specimen.blocks.expert)?.id ?? null),
+        ...(legacyFile ? { shownDeterminationId: exported.get(specimenId)?.shownDetermination ?? null } : {}),
+        fieldNumber,
+        cells: own.map((c) => ({ column: c, was: results.get(c)!.nowText, fileSays: results.get(c)!.fileText, value: results.get(c)!.value, differs: results.get(c)!.differs })),
+      };
       if (why !== null) {
         const held = [...new Set([...touchedCells, ...(wrong === null ? [] : [wrong.column])])];
         hold({
@@ -1396,18 +1491,13 @@ export async function comparePlan(
           cells: heldCells(full, held),
           detail: why.detail,
         });
+        // A complete determination edited against an older version: the staff upload may find it says nothing new (UploadPlan.stale).
+        if (why.reason === "specimen_changed_since" && wrong === null && !legacyFile && (unit === "determination" || unit === "volunteer_determination")) {
+          (plan.stale ??= []).push({ difference, held: plan.held[plan.held.length - 1]! });
+        }
         continue;
       }
-      plan.differences.push({
-        unit,
-        row,
-        specimenId,
-        sampleId: sample,
-        determinationId: specimen.row.determination_id ?? null,
-        ...(legacyFile ? { shownDeterminationId: exported.get(specimenId)?.shownDetermination ?? null } : {}),
-        fieldNumber,
-        cells: own.map((c) => ({ column: c, was: results.get(c)!.nowText, fileSays: results.get(c)!.fileText, value: results.get(c)!.value, differs: results.get(c)!.differs })),
-      });
+      plan.differences.push(difference);
     }
 
     (bySample.get(sample) ?? bySample.set(sample, []).get(sample)!).push({

@@ -18,6 +18,8 @@ import {
   SAMPLE_CSV_HEADER,
   SORT_KEYS,
   SPECIMEN_CSV_HEADER,
+  STAFF_VOLUNTEER_COLUMNS,
+  STAFF_VOLUNTEER_VERSION,
   SAMPLE_SORT_KEYS,
   SPECIMEN_SORT_KEYS,
 } from "../src/app/listings.js";
@@ -331,7 +333,10 @@ describe("the listings", () => {
         expect(head!.map(([, c]) => c.text), `${kind} ${q}`).toEqual([...layout.headings]);
         expect(api.rows.length, `${person} ${kind} ${q}`).toBe(body.length);
         expect(api.total).toBe(body.length);
-        const compared = person === "sam" ? layout.headings : [...layout.recognise, "specimenId"];
+        // Staff's file shows the expert's determination and the volunteer's in place of the record the API gives (beeline-rzpu,
+        // test/staff-two-determinations.test.ts), so its own columns and their version are not compared.
+        const staffOwn = new Set<string>(["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified", "specimenVersion", STAFF_VOLUNTEER_VERSION, ...STAFF_VOLUNTEER_COLUMNS]);
+        const compared = person === "sam" ? layout.headings.filter((h) => !staffOwn.has(h)) : [...layout.recognise, "specimenId"];
         body.forEach((cells, i) => {
           const text = new Map(cells.map(([at, c]) => [at, c.text]));
           layout.headings.forEach((name, j) => {

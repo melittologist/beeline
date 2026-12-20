@@ -1294,6 +1294,12 @@ export interface ListingPageOptions {
    */
   withDeterminations?: boolean;
   /**
+   * True reads, for each listed specimen, the expert's determination and the volunteer's that the staff specimens file shows
+   * side by side (`Page.staffBlocks`, `nameStaffBlocks`). Only that file and its upload's comparison ask: the CSV, the API and
+   * the Darwin Core archive show the determination of record and never read them.
+   */
+  withStaffBlocks?: boolean;
+  /**
    * True reads what the Specimens table shows beyond the rows (beeline-wpqm.5), each by the page's own ids and in
    * statements of their own, so the download, the API, the archive and the upload's comparison never pay for them:
    * the label's date line of each specimen (`Page.labelLines`, nameLabelLines), the full name of each sample's
@@ -1354,6 +1360,8 @@ export interface Page<Row> {
   sample?: { sample_number: string } | null;
   /** specimen_id → its newest volunteer and newest expert determination; present only where asked for (`withDeterminations`). */
   determinations?: Map<number, ListedDeterminations>;
+  /** specimen_id → the two determinations the staff specimens file shows; present only where asked for (`withStaffBlocks`). */
+  staffBlocks?: Map<number, StaffBlocks>;
   /** specimen_id → the label's own date line (`14.VII2025-3.2`); present only where asked for (`withTableCells`). */
   labelLines?: Map<number, string>;
   /** sample_id → the full name of the program it was collected in; a sample outside every atlas has no entry. Only with `withTableCells`. */
@@ -2386,6 +2394,69 @@ export async function nameDeterminations(db: Kysely<Database>, specimenIds: read
 }
 
 /**
+ * One of the two determinations the staff specimens file shows for a specimen (`nameStaffBlocks`): the id it was read from,
+ * so that an upload can tell whether it is still the one standing, and the cells the file writes for it.
+ */
+export interface StaffBlock {
+  id: number;
+  scientific_name: string;
+  qualifier: DeterminationQualifier | null;
+  sex: string | null;
+  caste: string | null;
+  /** The determiner as the CSV's identifiedBy writes them: the person's display name, else the name as written. */
+  determiner: string | null;
+  determined_on: Date | null;
+  determined_on_precision: "month" | "year" | null;
+}
+
+/** What the staff specimens file shows of a specimen: its expert block and its volunteer block, each null where the specimen has none. */
+export interface StaffBlocks {
+  expert: StaffBlock | null;
+  volunteer: StaffBlock | null;
+}
+
+/**
+ * The two determinations the staff specimens file shows for each specimen (beeline-rzpu), read by the page's ids.
+ *
+ * THE EXPERT BLOCK is the determination of record's own first tier of schema/110: the best-ranked determination that counts as
+ * an expert's (`counts_as_expert`) or that Ecdysis recorded and called expert (`channel = 'ecdysis_import' AND source_said_expert`),
+ * ordered as the view orders it (outranked, `recorded_at`, `entity_id`). Whenever the specimen's record is an expert's, the block is
+ * exactly the record. It is blank where the specimen has no determination in that tier.
+ *
+ * THE VOLUNTEER BLOCK is the best-ranked of the rest, ordered as `nameDeterminations` orders volunteer names. This is the one
+ * meaning of "volunteer determination" in the staff file (CONTEXT.md, Determination): not in the expert tier, so a person staff have not
+ * marked for the name, whatever the channel called them. A nomenclatural adjustment is not skipped, since it follows the
+ * identification it renames and is judged as it is.
+ *
+ * Both are views on the day of download: a mark staff make later moves a determination from one block to the other.
+ */
+export async function nameStaffBlocks(db: Kysely<Database>, specimenIds: readonly number[]): Promise<Map<number, StaffBlocks>> {
+  const found = new Map<number, StaffBlocks>();
+  if (specimenIds.length === 0) return found;
+  const read = await sql<StaffBlock & { specimen_id: number; first_tier: boolean }>`
+    SELECT d.specimen_id, d.first_tier, d.entity_id AS id, an.scientific_name, d.qualifier, d.sex, d.caste,
+           coalesce(p.display_name, d.determiner_name) AS determiner, d.determined_on, d.determined_on_precision
+    FROM (
+      SELECT x.*, (x.counts_as_expert OR (x.channel = 'ecdysis_import' AND x.source_said_expert)) AS first_tier,
+             row_number() OVER (
+               PARTITION BY x.specimen_id, (x.counts_as_expert OR (x.channel = 'ecdysis_import' AND x.source_said_expert))
+               ORDER BY x.outranked ASC, x.recorded_at DESC, x.entity_id DESC) AS rn
+      FROM determination_judged x WHERE x.specimen_id IN (${sql.join(specimenIds)})
+    ) d
+    JOIN animal an ON an.entity_id = d.animal_id
+    LEFT JOIN person p ON p.entity_id = d.determiner_id
+    WHERE d.rn = 1`.execute(db);
+  for (const r of read.rows) {
+    const id = Number(r.specimen_id);
+    const entry = found.get(id) ?? { volunteer: null, expert: null };
+    const { specimen_id: _s, first_tier, ...block } = r;
+    entry[first_tier ? "expert" : "volunteer"] = { ...block, id: Number(block.id) };
+    found.set(id, entry);
+  }
+  return found;
+}
+
+/**
  * Which specimens the expert and the volunteer name in the same genus, and which in different genera (beeline-d0tl,
  * Peter, 2026-12-05): a SELECT of `(specimen_id, agreement)`, `agreement` being 'agreed' or 'disagreed', for every
  * specimen that has a value. It is computed inside the listing's statement and only while the genus filter is in use,
@@ -3114,12 +3185,14 @@ export async function listSpecimens(
   const specimenRows = rows as unknown as SpecimenRow[];
   await nameHosts(db, specimenRows, opts.hostNames ?? "all");
   const determinations = opts.withDeterminations === true ? await nameDeterminations(db, specimenRows.map((r) => r.specimen_id)) : undefined;
+  const staffBlocks = opts.withStaffBlocks === true ? await nameStaffBlocks(db, specimenRows.map((r) => r.specimen_id)) : undefined;
   const cells = opts.withTableCells === true;
   const labelLines = cells ? await nameLabelLines(db, specimenRows) : undefined;
   const programNames = cells ? await nameSamplePrograms(db, specimenRows.map((r) => r.sample_id)) : undefined;
   return {
     rows: specimenRows,
     ...(determinations === undefined ? {} : { determinations }),
+    ...(staffBlocks === undefined ? {} : { staffBlocks }),
     ...(labelLines === undefined ? {} : { labelLines }),
     ...(programNames === undefined ? {} : { programNames }),
     total: Number(count?.n ?? 0),
@@ -3957,6 +4030,87 @@ export const specimenCsvRow = (r: SpecimenRow, page: Page<SpecimenRow>): unknown
   specimenVersion(r),
   sampleVersion(r),
 ];
+
+/**
+ * The columns the staff specimens file has beyond the CSV's (beeline-rzpu): the volunteer's determination, written as the expert's
+ * block is but without a qualifier (a volunteer's name has none to say), and the version that says what the block read.
+ * The CSV, the API and the Darwin Core archive never have them: `SPECIMEN_CSV_HEADER` does not list them.
+ */
+export const STAFF_VOLUNTEER_COLUMNS = [
+  "volunteerScientificName",
+  "volunteerSex",
+  "volunteerCaste",
+  "volunteerIdentifiedBy",
+  "volunteerDateIdentified",
+] as const;
+export const STAFF_VOLUNTEER_VERSION = "volunteerVersion";
+/** Every heading the staff specimens file knows by name: the CSV's, and its own. */
+export const STAFF_FILE_KNOWN: readonly string[] = [...SPECIMEN_CSV_HEADER, ...STAFF_VOLUNTEER_COLUMNS, STAFF_VOLUNTEER_VERSION];
+
+/** `specimenVersion` for the staff file: of the expert block's determination, which is not always the one of record. */
+export const staffSpecimenVersion = (r: SpecimenRow, blocks: StaffBlocks | undefined): string =>
+  specimenVersion({
+    specimen_id: r.specimen_id,
+    scientific_name: blocks?.expert?.scientific_name ?? null,
+    qualifier: blocks?.expert?.qualifier ?? null,
+    sex: blocks?.expert?.sex ?? null,
+    caste: blocks?.expert?.caste ?? null,
+    determiner: blocks?.expert?.determiner ?? null,
+    determined_on: blocks?.expert?.determined_on ?? null,
+    determined_on_precision: blocks?.expert?.determined_on_precision ?? null,
+    disposition: r.disposition,
+    occurrence_remarks: r.occurrence_remarks,
+    determination_id: blocks?.expert?.id ?? null,
+  });
+
+/**
+ * A short name for what the volunteer block said when the row was written, as `specimenVersion` is for the rest of the
+ * row: its cells, the id of the determination they were read from, and the specimen's own id. It starts with a letter,
+ * as the other versions do, because a spreadsheet rewrites a run of digits.
+ */
+export const volunteerVersion = (specimenId: number, block: StaffBlock | null): string =>
+  `w${createHash("sha256")
+    .update(
+      JSON.stringify([
+        specimenId,
+        block?.scientific_name ?? null,
+        block?.sex ?? null,
+        block?.caste ?? null,
+        block?.determiner ?? null,
+        dateIdentified(block?.determined_on ?? null, block?.determined_on_precision ?? null),
+        block?.id ?? null,
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 12)}`;
+
+/**
+ * The cells of one specimen in the staff specimens file, by heading: every CSV column as `specimenCsvRow` writes it, except that
+ * the Darwin Core block of the determination (scientificName, identificationQualifier, sex, caste, identifiedBy, dateIdentified) is the
+ * expert block's and not the record's, and the volunteer block and its version are added. Needs the page read with `withStaffBlocks`.
+ * The download writes the columns of the layout from this, and the upload's comparison reads what the file would say now from it.
+ */
+export function specimensFileCells(r: SpecimenRow, page: Page<SpecimenRow>): Map<string, unknown> {
+  const written = specimenCsvRow(r, page);
+  const cells = new Map<string, unknown>(SPECIMEN_CSV_HEADER.map((name, i) => [name, written[i]]));
+  const blocks = page.staffBlocks?.get(r.specimen_id);
+  const expert = blocks?.expert ?? null;
+  const volunteer = blocks?.volunteer ?? null;
+  cells.set("scientificName", expert?.scientific_name ?? null);
+  cells.set("identificationQualifier", expert?.qualifier ?? null);
+  cells.set("sex", expert?.sex ?? null);
+  cells.set("caste", expert?.caste ?? null);
+  cells.set("identifiedBy", expert?.determiner ?? null);
+  cells.set("dateIdentified", dateIdentified(expert?.determined_on ?? null, expert?.determined_on_precision ?? null));
+  cells.set("specimenVersion", staffSpecimenVersion(r, blocks));
+  cells.set("volunteerScientificName", volunteer?.scientific_name ?? null);
+  cells.set("volunteerSex", volunteer?.sex ?? null);
+  cells.set("volunteerCaste", volunteer?.caste ?? null);
+  cells.set("volunteerIdentifiedBy", volunteer?.determiner ?? null);
+  cells.set("volunteerDateIdentified", dateIdentified(volunteer?.determined_on ?? null, volunteer?.determined_on_precision ?? null));
+  cells.set(STAFF_VOLUNTEER_VERSION, volunteerVersion(r.specimen_id, volunteer));
+  return cells;
+}
 
 /**
  * The collection years there are samples from, newest first, for the listings'
