@@ -544,8 +544,12 @@ export async function loadWorksheets(conn: DuckDBConnection, opts: LoadWorksheet
           SELECT 1 FROM worksheet_determination w JOIN determination d ON d.entity_id = w.determination_id
           -- An expert's sheet loads through this channel too
           -- (src/load-determination-sheet.ts); it is not one of this
-          -- volunteer's worksheets, whoever determined it.
+          -- volunteer's worksheets, whoever determined it. Nor is a determination
+          -- a staff member typed into their specimens file (file_id 'upload:<id>',
+          -- src/app/upload-determinations.ts): it names this volunteer as its
+          -- determiner, but their own sheet's rows must still load.
           WHERE d.specimen_id = c.specimen_id AND d.determiner_id = c.determiner_id AND NOT d.is_expert
+            AND w.file_id NOT LIKE 'upload:%'
             AND w.file_modified_at >= c.modified_at) THEN 'already_loaded'
         WHEN EXISTS (
           SELECT 1 FROM determination d
