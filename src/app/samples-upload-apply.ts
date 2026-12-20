@@ -362,7 +362,7 @@ async function createRow(deps: ApplyDeps, p: Pending): Promise<{ outcome: "creat
   }
   // The trap form's own check, again, with the ids the collectors came to. The number is the one the preview showed:
   // a blank row was given its number when the file was applied, and is not renumbered here.
-  const checked = await checkTrapSample(deps.conn, queued.form, null, { upload: true });
+  const checked = await checkTrapSample(deps.conn, queued.form, null, { upload: true, today: deps.today?.() ?? oregonToday() });
   if ("problems" in checked) {
     await settle(deps.db, p, "refused", Object.values(checked.problems).join(" "));
     return { outcome: "refused" };

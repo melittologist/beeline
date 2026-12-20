@@ -12,10 +12,11 @@ import {
   type TrapSampleForm,
 } from "../src/trap-sample.js";
 import { oregonToday } from "../src/oregon-today.js";
-import { createMemoryDb, CURRENT_SEASON, insertCleanSample, rows, SETTLED_SEASON, useLateInSeason } from "./helpers.js";
+import { createMemoryDb, CURRENT_SEASON, SEASON_LAST_DAY, insertCleanSample, rows, SETTLED_SEASON } from "./helpers.js";
 
-// The trap form refuses a day after today, and these fixtures date samples in the middle of the season (beeline-3vs.13).
-useLateInSeason();
+/** `checkTrapSample` as of the last day of the season: the fixtures' summer days may still lie ahead of the real today. */
+const check = (conn: DuckDBConnection, form: TrapSampleForm, sampleId: number | null = null, options: Partial<Parameters<typeof checkTrapSample>[3]> = {}) =>
+  checkTrapSample(conn, form, sampleId, { today: SEASON_LAST_DAY, ...options });
 
 let conn: DuckDBConnection;
 
@@ -49,7 +50,7 @@ const personId = async (name: string) =>
 
 describe("checking a trap sample", () => {
   it("resolves collectors in order and takes the trap count", async () => {
-    const checked = await checkTrapSample(conn, form());
+    const checked = await check(conn, form());
     if (!("sample" in checked)) throw new Error(JSON.stringify(checked.problems));
     expect(checked.sample.collector_ids).toEqual([await personId("Dan O'Loughlin"), await personId("Michael O'Loughlin")]);
     expect(checked.sample.trap_count).toBe(12);
@@ -58,12 +59,12 @@ describe("checking a trap sample", () => {
   });
 
   it("matches a name however it is typed", async () => {
-    const checked = await checkTrapSample(conn, form({ collectors: ["dan oloughlin", ""] }));
+    const checked = await check(conn, form({ collectors: ["dan oloughlin", ""] }));
     expect("sample" in checked).toBe(true);
   });
 
   it("names each field that is wrong", async () => {
-    const checked = await checkTrapSample(
+    const checked = await check(
       conn,
       form({ collectors: ["Nobody Known"], date_end: `${CURRENT_SEASON}-06-01`, latitude: "", trap_count: "two" }),
     );
@@ -74,22 +75,22 @@ describe("checking a trap sample", () => {
 
   it("refuses a plain number its first collector has that day, of a net sample as of a trap sample (the rule is in test/sample-number-scope.test.ts)", async () => {
     await insertCleanSample(conn, { sample_number: "'3'", kind: "'net'", date_start: `DATE '${CURRENT_SEASON}-06-16'`, date_end: `DATE '${CURRENT_SEASON}-06-16'` });
-    const clash = await checkTrapSample(conn, form({ sample_number: "3" }));
+    const clash = await check(conn, form({ sample_number: "3" }));
     expect("problems" in clash && clash.problems.sample_number).toBe(`Dan O'Loughlin already has a sample numbered 3 on ${CURRENT_SEASON}-06-16.`);
   });
 
   it("refuses a series number the program already has, but not the sample's own", async () => {
     const oba = "(SELECT entity_id FROM program WHERE code = 'OBA')";
     const id = await insertCleanSample(conn, { sample_number: "'OBAS-20300'", kind: "'trap'", atlas_id: oba });
-    const clash = await checkTrapSample(conn, form());
+    const clash = await check(conn, form());
     expect("problems" in clash && clash.problems.sample_number).toContain("already");
-    expect("sample" in (await checkTrapSample(conn, form(), id))).toBe(true);
+    expect("sample" in (await check(conn, form(), id))).toBe(true);
   });
 });
 
 describe("entering and editing", () => {
   it("writes the sample, its collectors, its point and its atlas, and marks it entered", async () => {
-    const checked = await checkTrapSample(conn, form());
+    const checked = await check(conn, form());
     if (!("sample" in checked)) throw new Error("unexpected problems");
     const id = (await createTrapSample(conn, checked.sample, await personId("Dan O'Loughlin"))) as number;
     expect(await rows(conn, `SELECT kind, sample_number, protocol, sampling_effort, specimen_count FROM sample WHERE entity_id = ${id}`)).toEqual([
@@ -105,7 +106,7 @@ describe("entering and editing", () => {
     const staff = await personId("Dan O'Loughlin");
     const settled = { date_start: `${SETTLED_SEASON}-06-01`, date_end: `${SETTLED_SEASON}-06-20` };
     const make = async (number: string, dates: Record<string, string>, by?: { personId: number }) => {
-      const checked = await checkTrapSample(conn, form({ sample_number: number, ...dates }));
+      const checked = await check(conn, form({ sample_number: number, ...dates }));
       if (!("sample" in checked)) throw new Error("unexpected problems");
       return (await createTrapSample(conn, checked.sample, staff, undefined, { staff: by })) as number;
     };
@@ -124,11 +125,11 @@ describe("entering and editing", () => {
   it("releases a settled season's sample when staff change its count in an edit, and only then", async () => {
     const staff = await personId("Dan O'Loughlin");
     const settled = { date_start: `${SETTLED_SEASON}-06-01`, date_end: `${SETTLED_SEASON}-06-20` };
-    const checked = await checkTrapSample(conn, form({ sample_number: "OBAS-20311", specimen_count: "4", ...settled }));
+    const checked = await check(conn, form({ sample_number: "OBAS-20311", specimen_count: "4", ...settled }));
     if (!("sample" in checked)) throw new Error("unexpected problems");
     const id = (await createTrapSample(conn, checked.sample, staff)) as number;
     const edit = async (over: Record<string, string>, by?: { personId: number }) => {
-      const again = await checkTrapSample(conn, form({ sample_number: "OBAS-20311", specimen_count: "4", ...settled, ...over }), id);
+      const again = await check(conn, form({ sample_number: "OBAS-20311", specimen_count: "4", ...settled, ...over }), id);
       if (!("sample" in again)) throw new Error("unexpected problems");
       return updateTrapSample(conn, id, again.sample, by);
     };
@@ -147,7 +148,7 @@ describe("entering and editing", () => {
   it("forgets that the nightly's stamp looked at a released sample when a save rewrites its place", async () => {
     const staff = await personId("Dan O'Loughlin");
     const settled = { date_start: `${SETTLED_SEASON}-06-01`, date_end: `${SETTLED_SEASON}-06-20` };
-    const first = await checkTrapSample(conn, form({ sample_number: "OBAS-20321", specimen_count: "4", ...settled }));
+    const first = await check(conn, form({ sample_number: "OBAS-20321", specimen_count: "4", ...settled }));
     if (!("sample" in first)) throw new Error("unexpected problems");
     const id = (await createTrapSample(conn, first.sample, staff, undefined, { staff: { personId: staff } })) as number;
     const pending = async () => rows(conn, `SELECT sample_id FROM pending_print_sample WHERE sample_id = ${id}`);
@@ -156,7 +157,7 @@ describe("entering and editing", () => {
                     SELECT sample_id, latitude, longitude, current_timestamp + INTERVAL 1 MINUTE FROM sample_location WHERE sample_id = ${id}`);
     expect(await pending()).toEqual([[id]]);
     // Retyping the county leaves the point where it was, so the stamp's record would still match it.
-    const again = await checkTrapSample(conn, form({ sample_number: "OBAS-20321", specimen_count: "4", county: "Harney", ...settled }), id);
+    const again = await check(conn, form({ sample_number: "OBAS-20321", specimen_count: "4", county: "Harney", ...settled }), id);
     if (!("sample" in again)) throw new Error("unexpected problems");
     expect(await updateTrapSample(conn, id, again.sample)).toBe("saved");
     expect(await rows(conn, `SELECT count(*) FROM sample_place_stamped WHERE sample_id = ${id}`)).toEqual([[0n]]);
@@ -164,7 +165,7 @@ describe("entering and editing", () => {
   });
 
   it("refuses the second of two saves that were both checked before either was written", async () => {
-    const [a, b] = [await checkTrapSample(conn, form()), await checkTrapSample(conn, form())];
+    const [a, b] = [await check(conn, form()), await check(conn, form())];
     if (!("sample" in a) || !("sample" in b)) throw new Error("unexpected problems");
     const [first, second] = await Promise.all([createTrapSample(conn, a.sample, null), createTrapSample(conn, b.sample, null)]);
     expect(typeof first).toBe("number");
@@ -173,10 +174,10 @@ describe("entering and editing", () => {
   });
 
   it("edits it from the same form, collectors and point included", async () => {
-    const first = await checkTrapSample(conn, form());
+    const first = await check(conn, form());
     if (!("sample" in first)) throw new Error("unexpected problems");
     const id = (await createTrapSample(conn, first.sample, null)) as number;
-    const second = await checkTrapSample(
+    const second = await check(
       conn,
       form({ collectors: ["Michael O'Loughlin"], specimen_count: "40", latitude: "42.1", state_province: "WA" }),
       id,
@@ -234,7 +235,7 @@ describe("the next sample number", () => {
 
 describe("the method of an entered sample (beeline-ni5m.15)", () => {
   const made = async (over: Partial<TrapSampleForm> = {}) => {
-    const checked = await checkTrapSample(conn, form(over));
+    const checked = await check(conn, form(over));
     if (!("sample" in checked)) throw new Error(JSON.stringify(checked.problems));
     return (await createTrapSample(conn, checked.sample, null)) as number;
   };
@@ -259,20 +260,20 @@ describe("the method of an entered sample (beeline-ni5m.15)", () => {
 
   it("refuses a method that is not listed, naming the methods that are", async () => {
     for (const method of ["six vane traps", "Vane trap", "aerial net"]) {
-      const checked = await checkTrapSample(conn, form({ method }));
+      const checked = await check(conn, form({ method }));
       if (!("problems" in checked)) throw new Error(`expected a refusal of "${method}"`);
       expect(Object.keys(checked.problems)).toEqual(["method"]);
       expect(checked.problems.method).toContain("bottle trap, malaise trap, pan and vane traps, pan trap, trap nest, vane trap");
     }
-    for (const method of ["", "  "]) expect(await checkTrapSample(conn, form({ method }))).toEqual({ problems: { method: "Say what kind of trap." } });
-    expect(await checkTrapSample(conn, form({ method: "unlisted" }))).toEqual({
+    for (const method of ["", "  "]) expect(await check(conn, form({ method }))).toEqual({ problems: { method: "Say what kind of trap." } });
+    expect(await check(conn, form({ method: "unlisted" }))).toEqual({
       problems: { method: "Choose one of the listed methods: bottle trap, malaise trap, pan and vane traps, pan trap, trap nest, vane trap." },
     });
   });
 
   it("follows an edit of the method and the count, and keeps the two in step", async () => {
     const id = await made();
-    const edited = await checkTrapSample(conn, form({ method: "pan trap", trap_count: "" }), id);
+    const edited = await check(conn, form({ method: "pan trap", trap_count: "" }), id);
     if (!("sample" in edited)) throw new Error("unexpected problems");
     expect(await updateTrapSample(conn, id, edited.sample)).toBe("saved");
     expect(await methodOf(id)).toEqual(["pan trap", "pan trap", null]);
@@ -293,7 +294,7 @@ describe("the method of an entered sample (beeline-ni5m.15)", () => {
     // The effort column is never read: emptied, the form still shows the count the sample holds.
     await conn.run(`UPDATE sample SET sampling_effort = NULL WHERE entity_id = ${id}`);
     expect(await loadTrapSample(conn, id)).toMatchObject({ method: "vane trap", trap_count: "6" });
-    const checked = await checkTrapSample(conn, form({ sample_number: "OBAS-20400", method: "vane trap", trap_count: "6", locality: "Elsewhere" }), id);
+    const checked = await check(conn, form({ sample_number: "OBAS-20400", method: "vane trap", trap_count: "6", locality: "Elsewhere" }), id);
     if (!("sample" in checked)) throw new Error(JSON.stringify(checked.problems));
     expect(await updateTrapSample(conn, id, checked.sample)).toBe("saved");
     expect(await methodOf(id)).toEqual(["vane trap", "vane trap", 6]);
@@ -303,7 +304,7 @@ describe("the method of an entered sample (beeline-ni5m.15)", () => {
 
   it("never gives a count to a method that is not a trap, however the form is filled", async () => {
     const id = await made();
-    const edited = await checkTrapSample(conn, form({ method: "malaise trap", trap_count: "3" }), id);
+    const edited = await check(conn, form({ method: "malaise trap", trap_count: "3" }), id);
     if (!("sample" in edited)) throw new Error("unexpected problems");
     // A hand-made request cannot name a method that is not a trap; the row writer would drop the count if one were let through.
     const { setSampleMethodRow } = await import("../src/sample-method-row.js");
@@ -322,7 +323,7 @@ describe("the method of an entered sample (beeline-ni5m.15)", () => {
 // The form holds the rules the method setter and the place setter hold (beeline-3vs.13).
 describe("the rules shared with the setters", () => {
   const problemsOf = async (over: Partial<TrapSampleForm>, options: { today?: string } = {}) => {
-    const checked = await checkTrapSample(conn, form(over), null, options);
+    const checked = await check(conn, form(over), null, options);
     return "problems" in checked ? checked.problems : {};
   };
   const dayAfter = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -330,10 +331,11 @@ describe("the rules shared with the setters", () => {
   it("refuses a day the traps were set, or collected, after today, and allows today", async () => {
     const today = oregonToday();
     const tomorrow = dayAfter(today);
-    expect(await problemsOf({ date_start: tomorrow, date_end: "" })).toEqual({ date_start: "The traps cannot have been set after today." });
-    expect(await problemsOf({ date_start: today, date_end: tomorrow })).toEqual({ date_end: "The traps cannot have been collected after today." });
-    expect(await problemsOf({ date_start: today, date_end: today })).toEqual({});
-    expect(await problemsOf({ date_start: today, date_end: "" })).toEqual({});
+    const asOf = { today };
+    expect(await problemsOf({ date_start: tomorrow, date_end: "" }, asOf)).toEqual({ date_start: "The traps cannot have been set after today." });
+    expect(await problemsOf({ date_start: today, date_end: tomorrow }, asOf)).toEqual({ date_end: "The traps cannot have been collected after today." });
+    expect(await problemsOf({ date_start: today, date_end: today }, asOf)).toEqual({});
+    expect(await problemsOf({ date_start: today, date_end: "" }, asOf)).toEqual({});
   });
 
   it("judges the days against the day it is told is today", async () => {
@@ -361,7 +363,7 @@ describe("the rules shared with the setters", () => {
 
   it("still asks for a country and a state, allows a county left empty, and puts the country in capitals as the state is", async () => {
     expect(await problemsOf({ country: "", state_province: "" })).toEqual({ country: "A country is needed.", state_province: "A state or province is needed." });
-    const checked = await checkTrapSample(conn, form({ country: "usa", county: "  " }));
+    const checked = await check(conn, form({ country: "usa", county: "  " }));
     if (!("sample" in checked)) throw new Error(JSON.stringify(checked.problems));
     expect([checked.sample.country, checked.sample.state_province, checked.sample.county]).toEqual(["USA", "OR", null]);
   });
@@ -369,12 +371,12 @@ describe("the rules shared with the setters", () => {
   it("leaves exactly one first collector, however the collectors are entered or reordered", async () => {
     const dan = await personId("Dan O'Loughlin");
     const michael = await personId("Michael O'Loughlin");
-    const checked = await checkTrapSample(conn, form());
+    const checked = await check(conn, form());
     if (!("sample" in checked)) throw new Error("unexpected problems");
     const id = (await createTrapSample(conn, checked.sample, dan)) as number;
     expect(await rows(conn, `SELECT count(*)::INTEGER FROM sample_primary_collector_invalid`)).toEqual([[0]]);
     for (const collectors of [["Michael O'Loughlin", "Dan O'Loughlin"], ["Net Only"], ["Dan O'Loughlin", "Net Only", "Michael O'Loughlin"]]) {
-      const again = await checkTrapSample(conn, form({ collectors }), id);
+      const again = await check(conn, form({ collectors }), id);
       if (!("sample" in again)) throw new Error(JSON.stringify(again.problems));
       expect(await updateTrapSample(conn, id, again.sample)).toBe("saved");
       expect(await rows(conn, `SELECT count(*)::INTEGER FROM sample_collector WHERE sample_id = ${id} AND position = 1`)).toEqual([[1]]);

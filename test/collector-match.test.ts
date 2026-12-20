@@ -2,10 +2,11 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { beforeEach, describe, expect, it } from "vitest";
 import { foldName, matchCollectors } from "../src/collector-match.js";
 import { checkTrapSample, type TrapSampleForm } from "../src/trap-sample.js";
-import { createMemoryDb, CURRENT_SEASON, rows, useLateInSeason } from "./helpers.js";
+import { createMemoryDb, CURRENT_SEASON, SEASON_LAST_DAY, rows } from "./helpers.js";
 
-// The trap form refuses a day after today, and these fixtures date samples in the middle of the season (beeline-3vs.13).
-useLateInSeason();
+/** `checkTrapSample` as of the last day of the season: the fixtures' summer days may still lie ahead of the real today. */
+const check = (conn: DuckDBConnection, form: TrapSampleForm, sampleId: number | null = null, options: Partial<Parameters<typeof checkTrapSample>[3]> = {}) =>
+  checkTrapSample(conn, form, sampleId, { today: SEASON_LAST_DAY, ...options });
 
 /**
  * Naming collectors (beeline-kgyd.4.5). The spellings are the ones AGENTS.md
@@ -96,12 +97,12 @@ describe("naming collectors", () => {
       county: "Malheur",
       locality: "Fields-Denio N",
     };
-    const checked = await checkTrapSample(conn, form);
+    const checked = await check(conn, form);
     if (!("sample" in checked)) throw new Error(JSON.stringify(checked.problems));
     expect(checked.sample.collector_ids).toEqual([ids["Mary Jo Mosby"], ids["Amy Grotta"]]);
-    const refused = await checkTrapSample(conn, { ...form, collectors: ["ann-lee"] });
+    const refused = await check(conn, { ...form, collectors: ["ann-lee"] });
     expect("problems" in refused && refused.problems.collectors).toMatch(/could be any of .*; ask staff to tell them apart/);
-    const forStaff = await checkTrapSample(conn, { ...form, collectors: ["Dee Nobody"] }, null, { staff: true });
+    const forStaff = await check(conn, { ...form, collectors: ["Dee Nobody"] }, null, { staff: true });
     expect("problems" in forStaff && forStaff.problems.collectors).toMatch(/add them on \/unclaimed or \/people first/);
   });
 });

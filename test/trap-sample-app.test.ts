@@ -9,10 +9,7 @@ import { recordSampleChanges } from "../src/sample-change.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildTestGazetteer, createMemoryDb, CURRENT_SEASON, insertCleanSample, rows, scratchPaths, SETTLED_SEASON, storedSampleChanges, useLateInSeason } from "./helpers.js";
-
-// The trap form refuses a day after today, and these fixtures date samples in the middle of the season (beeline-3vs.13).
-useLateInSeason();
+import { buildTestGazetteer, createMemoryDb, CURRENT_SEASON, insertCleanSample, rows, scratchPaths, SEASON_LAST_DAY, SETTLED_SEASON, storedSampleChanges } from "./helpers.js";
 
 /**
  * Entering and editing a trap sample through the app (beeline-3vs.2): who
@@ -58,6 +55,7 @@ async function trapApp() {
       resolveSession: async () => ({ personId: people[who], login: who, iconUrl: null }),
       conn,
       printConn: conn,
+      uploadToday: () => SEASON_LAST_DAY,
     });
     const post = (path: string, body: URLSearchParams) => app.request(path, { method: "POST", headers: { origin: ORIGIN }, body });
     return { app, post };

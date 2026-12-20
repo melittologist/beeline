@@ -1,4 +1,3 @@
-import { afterEach, beforeEach, vi } from "vitest";
 import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -107,26 +106,19 @@ export const CURRENT_SEASON = Number(todayInOregon.slice(0, 4));
 export const SETTLED_SEASON = CURRENT_SEASON - (Number(todayInOregon.slice(5, 7)) < 3 ? 2 : 1);
 
 /**
- * Makes JavaScript's clock read the last day of the current year, for the tests in this file. The trap-sample form and
- * the method setter refuse a day after today (beeline-3vs.13), and the fixtures date a sample on a summer day of
- * `CURRENT_SEASON`, which is still ahead from January to June. Only `Date` is faked, so the store's own clock and
- * every timer run as they do. Call it once at the top of a test file.
+ * The last day of the current season's year, as `YYYY-MM-DD`: the day a test gives to a check that compares a day with
+ * today (`checkTrapSample`, `setSampleMethod`, `planSamples`, createApp's `uploadToday`). A fixed late day is used
+ * because the fixtures date samples on summer days of `CURRENT_SEASON`, which are still ahead of the real today from
+ * January to June, and a check that refuses a day after today would then fail a test only in those months.
  */
-export function useLateInSeason(): void {
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(`${CURRENT_SEASON}-12-31T20:00:00Z`));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-}
+export const SEASON_LAST_DAY = `${CURRENT_SEASON}-12-31`;
 
 /**
  * A day in the current season as `YYYY-MM-DD`, from its month and day. The
  * fixtures use summer days, the middle of a collecting season. Such a day may
- * still lie ahead of today; no rule asks whether a sample was collected in the
- * future, so nothing minds.
+ * still lie ahead of today, and the checks that refuse a day after today (the
+ * trap-sample form, the method setter and a samples upload's plan) are given
+ * their day by the caller: a test that enters such a day gives `SEASON_LAST_DAY`.
  */
 export const currentSeasonDate = (month: number, day: number): string =>
   `${CURRENT_SEASON}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;

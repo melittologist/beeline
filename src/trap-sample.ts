@@ -3,7 +3,6 @@ import { matchCollectors, type MatchedCollector } from "./collector-match.js";
 import { withPrintRunLock } from "./print-run.js";
 import { en } from "./app/messages/en.js";
 import { labelsInRunSql } from "./labels-in-run.js";
-import { oregonToday } from "./oregon-today.js";
 import { placeCode, placeCounty, problemWithPlace } from "./place-rules.js";
 import { isReadableDay, problemsWithDays } from "./sample-days.js";
 import { setSampleMethodRow } from "./sample-method-row.js";
@@ -636,8 +635,8 @@ export async function checkTrapSample(
     methods,
     today,
   }: {
-    /** Oregon's day (`oregonToday`), which a day entered cannot be after; a caller that checks a file says the day it was planned on. */
-    today?: string;
+    /** The day a day entered cannot be after: Oregon's today (`oregonToday`), or the day a samples file was planned on. Every caller says which, as `setSampleMethod` and `planSamples` are told theirs. */
+    today: string;
     staff?: boolean;
     /** The methods the form may name (`methodCodes` with `trapOnly`), read once by a caller that checks many forms. */
     methods?: readonly string[];
@@ -649,7 +648,7 @@ export async function checkTrapSample(
     statePrograms?: ReadonlyMap<string, number>;
     /** The form is a row of an uploaded file: a number a sample holds says which, and how to change it instead. */
     upload?: boolean;
-  } = {},
+  },
 ): Promise<{ sample: TrapSample } | { problems: FieldProblems }> {
   const problems: FieldProblems = {};
   const sampleNumber = form.sample_number.trim();
@@ -663,7 +662,7 @@ export async function checkTrapSample(
   // The rules for the days are shared with the method setter (src/sample-days.ts); the words are the form's own.
   const startText = form.date_start.trim();
   const endText = form.date_end.trim();
-  const wrongDays = problemsWithDays(startText, endText, today ?? oregonToday());
+  const wrongDays = problemsWithDays(startText, endText, today);
   const start = isReadableDay(startText) ? startText : null;
   const end = endText === "" ? start : isReadableDay(endText) ? endText : null;
   if (wrongDays.start === "unreadable") problems.date_start = "The day the traps were set is needed.";
