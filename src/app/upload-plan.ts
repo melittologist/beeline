@@ -172,6 +172,20 @@ export const HOLD_REASONS = [
   // A staff member's determination, which becomes a new recorded determination (src/app/upload-determinations.ts).
   "staff_name_unknown",
   "staff_name_ambiguous",
+  "staff_name_uncertain",
+  "staff_name_either_or",
+  "staff_name_species_group",
+  "staff_name_morphospecies",
+  "staff_name_hybrid",
+  "staff_name_not_a_bee",
+  "staff_name_qualifier_alone",
+  "staff_name_qualifier_misplaced",
+  "staff_name_unsupported_marker",
+  "staff_name_sex_or_caste",
+  "staff_name_unreadable",
+  "staff_subspecies_unknown",
+  "staff_qualifier_disagrees",
+  "staff_qualifier_above_species",
   "determiner_unknown",
   "determiner_ambiguous",
   "determiner_unsaid",
@@ -179,6 +193,7 @@ export const HOLD_REASONS = [
   "date_before_collection",
   "determination_changed_since",
   "volunteer_named_expert",
+  "volunteer_name_qualifier",
 ] as const;
 export type HoldReason = (typeof HOLD_REASONS)[number];
 /** The reasons only a file in old Beeline's format holds for (src/app/legacy-upload.ts), never the specimens file. */
@@ -209,6 +224,20 @@ export const DRAFT_HOLDS: readonly HoldReason[] = [
 export const DETERMINATION_HOLDS: readonly HoldReason[] = [
   "staff_name_unknown",
   "staff_name_ambiguous",
+  "staff_name_uncertain",
+  "staff_name_either_or",
+  "staff_name_species_group",
+  "staff_name_morphospecies",
+  "staff_name_hybrid",
+  "staff_name_not_a_bee",
+  "staff_name_qualifier_alone",
+  "staff_name_qualifier_misplaced",
+  "staff_name_unsupported_marker",
+  "staff_name_sex_or_caste",
+  "staff_name_unreadable",
+  "staff_subspecies_unknown",
+  "staff_qualifier_disagrees",
+  "staff_qualifier_above_species",
   "determiner_unknown",
   "determiner_ambiguous",
   "determiner_unsaid",
@@ -216,6 +245,7 @@ export const DETERMINATION_HOLDS: readonly HoldReason[] = [
   "date_before_collection",
   "determination_changed_since",
   "volunteer_named_expert",
+  "volunteer_name_qualifier",
 ];
 const ROW_HOLDS: readonly HoldReason[] = ["no_id", "repeated", "no_specimen", "number_disagrees", "no_field_number", "field_number_unknown", "field_number_shared"];
 

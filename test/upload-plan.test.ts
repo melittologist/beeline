@@ -1331,7 +1331,7 @@ describe("a staff member's determinations are held for their own reasons", () =>
          SELECT ${b1}, entity_id, false, 'in_app', 'Late Volunteer', 'Bombus' FROM animal WHERE scientific_name = 'Bombus'`,
       ).then(() => undefined),
     );
-    expect(reasons(dets)).toEqual([[2, "date_unsaid"], [3, "staff_name_unknown"], [4, "determiner_unknown"], [5, "determination_changed_since"]]);
+    expect(reasons(dets)).toEqual([[2, "date_unsaid"], [3, "staff_name_not_a_bee"], [4, "determiner_unknown"], [5, "determination_changed_since"]]);
   });
 
   it("holds a date before the specimen was collected", async () => {
@@ -1363,11 +1363,42 @@ describe("a staff member's determinations are held for their own reasons", () =>
     expect(dets.lines).toEqual([]);
   });
 
+  it("holds a qualifier written inside a volunteer's name, which has no qualifier", async () => {
+    const f = await uploadFixture();
+    const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a2, set: { volunteerScientificName: "Bombus cf. vosnesenskii", volunteerIdentifiedBy: "Sam Staff", volunteerDateIdentified: `${CURRENT_SEASON}-08` } }]));
+    expect(reasons(dets)).toEqual([[3, "volunteer_name_qualifier"]]);
+  });
+
   it("holds a name that is one of two nodes, as an alias and its target are", async () => {
     const f = await uploadFixture();
     await f.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('genus', 'Agopostemon'), ('genus', 'Agapostemon')`);
     const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a2, set: { scientificName: "Agopostemon" } }]));
     expect(reasons(dets)).toEqual([[3, "staff_name_ambiguous"]]);
+  });
+
+  it("holds a name the reader of written names refuses, with the reason for each (src/scientific-name.ts)", async () => {
+    const f = await uploadFixture();
+    const names: Array<[string, string]> = [
+      ["Bombus vosnesenskii?", "staff_name_uncertain"],
+      ["Bombus vosnesenskii / bifarius", "staff_name_either_or"],
+      ["Bombus vosnesenskii Group", "staff_name_species_group"],
+      ["Bombus sp. 3", "staff_name_morphospecies"],
+      ["Bombus x vosnesenskii", "staff_name_hybrid"],
+      ["Bombus cf.", "staff_name_qualifier_alone"],
+      ["Bombus vosnesenskii cf.", "staff_name_qualifier_misplaced"],
+      ["Bombus vosnesenskii var. pallidus", "staff_name_unsupported_marker"],
+      ["Bombus 12", "staff_name_unreadable"],
+      ["Bombus vosnesenskii pallidus", "staff_subspecies_unknown"],
+      ["Bombus vosnesenskii queen", "staff_name_sex_or_caste"],
+      ["Bombus cf. vosnesenskii", "staff_qualifier_disagrees"],
+      ["Bombus", "staff_qualifier_above_species"],
+    ];
+    for (const [i, [name, reason]] of names.entries()) {
+      // The qualifier disagrees with the column, which says aff.
+      const set: Record<string, string> = reason === "staff_qualifier_above_species" ? { scientificName: name, identificationQualifier: "cf.", identifiedBy: "Sam Staff", dateIdentified: `${CURRENT_SEASON}-08` } : reason === "staff_qualifier_disagrees" ? { scientificName: name, identificationQualifier: "aff.", identifiedBy: "Sam Staff", dateIdentified: `${CURRENT_SEASON}-08` } : { scientificName: name };
+      const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a2, set }]));
+      expect(reasons(dets), `${i}: ${name}`).toEqual([[3, reason]]);
+    }
   });
 
   it("does not take the kingdom, phylum or class a name matches", async () => {

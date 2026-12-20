@@ -4,6 +4,7 @@ import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
 import { linesCountingAsExpert } from "../expert-determiners.js";
 import { nameStaffBlocks } from "./listings.js";
+import { namesToLookUp, resolveStaffName } from "./staff-name.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
 /**
@@ -40,7 +41,7 @@ interface Aliases {
   determiner: Map<string, string>;
 }
 let aliases: Aliases | null = null;
-function loadAliases(): Aliases {
+export function loadAliases(): Aliases {
   if (aliases !== null) return aliases;
   const taxa = readAliases("taxon-aliases.csv");
   const by = (rank: string) => new Map(taxa.filter((r) => r.rank === rank).map((r) => [r.alias!, r.name!]));
@@ -225,6 +226,10 @@ async function nodesNamed(db: Kysely<Database>, names: readonly string[]): Promi
   return out;
 }
 
+/** The same qualifier, written with or without its stop; none and blank are the same. */
+const sameQualifier = (a: string | null | undefined, b: string | null | undefined) =>
+  (a ?? "").toLowerCase().replace(/\.$/, "") === (b ?? "").toLowerCase().replace(/\.$/, "");
+
 /** The same determiner: the same person, or, where neither is one, the same name as written. */
 const sameDeterminer = (a: { determinerId: number | null; determinerName: string | null }, b: { determinerId: number | null; determinerName: string | null }) =>
   a.determinerId === b.determinerId && (a.determinerId !== null || (a.determinerName ?? null) === (b.determinerName ?? null));
@@ -295,9 +300,19 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   // (In the old format, also those of a row that showed no determination, whose name and identifier are the file's whole.)
   const unshown = (d: SpecimenDifference) => legacy && wasOf(d) === undefined;
   const nameTexts = [...new Set(mine.filter((d) => changed(d, "scientificName") || unshown(d)).map((d) => textOf(cellOf(d, "scientificName")?.value)))].filter((t) => t !== "");
-  const nodes = await nodesNamed(db, [...new Set(nameTexts.flatMap(nameCandidates))]);
+  const nodes = await nodesNamed(db, [...new Set(nameTexts.flatMap((t) => namesToLookUp(t, nameCandidates(t), loadAliases())))]);
   const byName = [...new Set(mine.filter((d) => changed(d, "identifiedBy") || unshown(d)).map((d) => textOf(cellOf(d, "identifiedBy")?.value)))].filter((t) => t !== "");
   const people = await peopleNamed(db, byName);
+  const above = new Map<number, boolean>();
+  const aboveSpecies = async (id: number): Promise<boolean> => {
+    if (!above.has(id)) {
+      const r = await sql<{ above: boolean }>`
+        SELECT r.ordinal < (SELECT ordinal FROM animal_rank WHERE rank = 'species') AS above
+        FROM animal a JOIN animal_rank r ON r.rank = a.rank WHERE a.entity_id = ${id}`.execute(db);
+      above.set(id, r.rows[0]?.above === true);
+    }
+    return above.get(id)!;
+  };
   const nodeNames = new Map<number, string>();
   const namesOf = async (ids: number[]) => {
     for (let i = 0; i < ids.length; i += CHUNK) {
@@ -326,7 +341,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       sample: null,
       unit: d.unit,
       // A volunteer row's holds name the volunteer's columns.
-      column: d.unit === "volunteer_determination" ? (volunteerColumn[column] ?? column) : column,
+      column: d.unit === "volunteer_determination" ? (column === "identificationQualifier" ? "volunteerScientificName" : (volunteerColumn[column] ?? column)) : column,
       columns: d.cells.filter((c) => c.differs).map((c) => c.column),
       cells: d.cells.filter((c) => c.differs).map(({ column: c, was, fileSays }) => ({ column: c, was, fileSays })),
       detail,
@@ -348,28 +363,44 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     let nameChanged = changed(d, "scientificName");
     let byChanged = changed(d, "identifiedBy");
     let animalId: number;
+    // A qualifier written inside the name ("Bombus cf. vosnesenskii"), which fills the qualifier unless the file says otherwise.
+    let inlineQualifier: string | null = null;
+    // What the qualifier cell says, or, where the file has no such column, what the standing determination says.
+    const columnQualifier = cellOf(d, "identificationQualifier");
+    const baseQualifier = columnQualifier === undefined ? (was?.qualifier || null) ?? null : textOf(columnQualifier.value) || null;
     if (was !== undefined && !nameChanged) animalId = was.animalId;
     else {
       const text = textOf(nameCell?.value);
-      const seen = new Map<number, string>();
-      for (const candidate of nameCandidates(text)) for (const n of nodes.get(candidate) ?? []) seen.set(n.id, n.name);
-      if (seen.size === 0) {
-        hold(d, "staff_name_unknown", "scientificName", text);
+      const resolved = resolveStaffName(text, nameCandidates(text), loadAliases(), nodes);
+      if (!resolved.ok) {
+        hold(d, resolved.reason, "scientificName", resolved.detail);
         continue;
       }
-      if (seen.size > 1) {
-        hold(d, "staff_name_ambiguous", "scientificName", text);
+      // A volunteer's determination carries no qualifier, and the volunteer block has no column for one: the name goes in the expert columns.
+      if (d.unit === "volunteer_determination" && resolved.qualifier !== null) {
+        hold(d, "volunteer_name_qualifier", "scientificName", text);
         continue;
       }
-      animalId = [...seen.keys()][0]!;
+      animalId = resolved.animalId;
+      inlineQualifier = resolved.qualifier;
       if (legacy && was !== undefined && animalId === was.animalId) {
-        // The export writes a qualifier inside the name ("Lasioglossum nr. tenax"): a name written without it names the same animal, and
-        // Beeline cannot tell whether the qualifier was meant to go, so the row is held and not recorded with it.
-        if (was.qualifier !== null && was.qualifier !== "") {
+        // The export writes a qualifier inside the name ("Lasioglossum nr. tenax"). The same node with the same qualifier is the same
+        // determination; with another one, a new determination. A name written with no qualifier where Beeline has one is held, since
+        // Beeline cannot tell whether the qualifier was meant to go, and so is not recorded without it.
+        if (inlineQualifier === null && (was.qualifier ?? "") !== "") {
           hold(d, "qualifier_unclear", "scientificName", text);
           continue;
         }
-        nameChanged = false;
+        if (sameQualifier(inlineQualifier, was.qualifier)) nameChanged = false;
+      } else if (!legacy) {
+        // The file says a qualifier twice, in the name and in the column: if they differ, Beeline can't tell which was meant.
+        if (inlineQualifier !== null && columnQualifier !== undefined && baseQualifier !== null && !sameQualifier(inlineQualifier, baseQualifier)) {
+          hold(d, "staff_qualifier_disagrees", "identificationQualifier", `${inlineQualifier}\n${baseQualifier}`);
+          continue;
+        }
+        // Text that differs but names the standing node with the standing qualifier (another case, authorship, a qualifier the column already
+        // says) is the same name, and no new statement.
+        if (was !== undefined && animalId === was.animalId && sameQualifier(inlineQualifier ?? baseQualifier, was.qualifier)) nameChanged = false;
       }
     }
     let determinerId: number | null;
@@ -409,7 +440,13 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     const sex = keep("sex", was?.sex ?? null);
     // In old Beeline's format a qualifier is written inside the name ("Lasioglossum nr. tenax"), so a new name has none of the earlier one's.
     // A volunteer's name has no qualifier column: the earlier one's goes only with the earlier name.
-    const qualifier = (legacy || d.unit === "volunteer_determination") && nameChanged ? null : keep("identificationQualifier", was?.qualifier ?? null);
+    const qualifier = inlineQualifier ?? ((legacy || d.unit === "volunteer_determination") && nameChanged ? null : baseQualifier);
+    // A qualifier modifies a species: on a genus or a family it asserts nothing (schema/115, determination_misplaced_qualifier). The reader
+    // also refuses one on a subspecies, which is stricter than schema/115 by choice.
+    if (qualifier !== null && (await aboveSpecies(animalId))) {
+      hold(d, "staff_qualifier_above_species", "identificationQualifier", qualifier);
+      continue;
+    }
     // With the caste column, the file's cell. Without it, the standing caste is carried over only while the bee is the same name and sex.
     const caste = cellOf(d, "caste") !== undefined ? textOf(cellOf(d, "caste")!.value) || null : was !== undefined && !nameChanged && !changed(d, "sex") ? was.caste : null;
     const dateCell = cellOf(d, "dateIdentified");

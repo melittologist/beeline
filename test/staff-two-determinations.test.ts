@@ -384,3 +384,31 @@ describe("a block that was empty when the file was downloaded", () => {
     expect(parsed.plan.held.map((h) => [h.reason, h.unit])).toEqual([["name_blank", "determination"]]);
   });
 });
+
+describe("names written in the volunteer's column", () => {
+  const withTree = async (f: UploadFixture) => {
+    await f.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('genus', 'Lasioglossum')`);
+    await f.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id) SELECT 'subgenus', 'Lasioglossum (Dialictus)', entity_id FROM animal WHERE scientific_name = 'Lasioglossum'`);
+    return f;
+  };
+  const planOf = async (f: UploadFixture, set: Record<string, string>) => {
+    const bytes = edited(await f.file(), [{ id: f.ids.a2, set: { volunteerIdentifiedBy: "Sam Staff", volunteerDateIdentified: IN("08"), ...set } }]);
+    const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    return determinationPlan(f.db, parsed.plan);
+  };
+
+  it("holds a name written with a qualifier, since a volunteer's determination has none", async () => {
+    const f = await withTree(await uploadFixture());
+    const dets = await planOf(f, { volunteerScientificName: "Bombus cf. vosnesenskii" });
+    expect(dets.lines).toEqual([]);
+    expect(dets.plan.held.map((h) => [h.reason, h.unit, h.column])).toEqual([["volunteer_name_qualifier", "volunteer_determination", "volunteerScientificName"]]);
+  });
+
+  it("records 'Genus (Subgenus) sp.' at the subgenus", async () => {
+    const f = await withTree(await uploadFixture());
+    const dets = await planOf(f, { volunteerScientificName: "Lasioglossum (Dialictus) sp." });
+    expect(dets.plan.held).toEqual([]);
+    expect(dets.lines.map((l) => [l.name, l.qualifier, l.block])).toEqual([["Lasioglossum (Dialictus)", null, "volunteer"]]);
+  });
+});
