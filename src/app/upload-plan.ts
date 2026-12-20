@@ -14,6 +14,7 @@ import {
   sampleVersion,
   specimenCsvRow,
   specimensFileCells,
+  staffSpecimenVersion,
   textCell,
   type Reader,
   type SpecimenRow,
@@ -561,6 +562,12 @@ export interface SpecimenDifference {
    * file and a file in old Beeline's format it is the determination of record.
    */
   determinationId: number | null;
+  /**
+   * For the `determination` unit of the staff file: whether the volunteer block changed since the file was downloaded (its
+   * `volunteerVersion` is not the specimen's now, or the file has none). An expert-column edit by someone who is not marked is
+   * recorded as a volunteer's and so displaces the volunteer block's name: it must not, if the editor never saw that name.
+   */
+  volunteerStale?: boolean;
   /**
    * In a file in old Beeline's format only: the expert determination whose name and determiner the export showed for the row,
    * or null where it showed the old record's own text or nothing. It is what an edit to the name or the identifier is an edit of,
@@ -1378,22 +1385,26 @@ export async function comparePlan(
     const sample = specimen.row.sample_id;
     plan.matched.push(specimenId);
 
-    // A file downloaded while the specimen had no volunteer determination, and with every volunteer cell still blank, says nothing
-    // about one: where one has been recorded since (this file's own expert edit by someone not marked lands there), that is not an edit.
-    const noVolunteerSaid =
-      !legacyFile &&
-      columns.has(STAFF_VOLUNTEER_VERSION) &&
-      text(cells, STAFF_VOLUNTEER_VERSION) === volunteerVersion(specimenId, null) &&
-      STAFF_VOLUNTEER_COLUMNS.every((c) => !columns.has(c) || text(cells, c) === "");
+    // A file downloaded while a block was empty, with every cell of it still blank, says nothing about it: where a determination has
+    // reached the block since (this file's own edit by someone not marked lands in the volunteer block; an expert's can arrive in the
+    // expert block), that is not an edit. A file that clears a block that had a name does not match, and is held as before.
+    const blankAtDownload = (blockColumns: readonly string[], versionMatches: boolean) =>
+      !legacyFile && versionMatches && blockColumns.every((c) => !columns.has(c) || text(cells, c) === "");
+    const expertColumns = columnsOfUnit("determination");
+    const unsaid = new Set<string>([
+      ...(blankAtDownload(STAFF_VOLUNTEER_COLUMNS, columns.has(STAFF_VOLUNTEER_VERSION) && text(cells, STAFF_VOLUNTEER_VERSION) === volunteerVersion(specimenId, null)) ? STAFF_VOLUNTEER_COLUMNS : []),
+      // The specimen's version is of the expert block and the disposition together, so it says the block was empty only if the disposition is as it was too.
+      ...(specimen.blocks !== undefined && blankAtDownload(expertColumns, columns.has("specimenVersion") && text(cells, "specimenVersion") === staffSpecimenVersion(specimen.row, undefined)) ? expertColumns : []),
+    ]);
     // Every compared column the file has, for this row; Beeline's own for the rest.
     const results = new Map<string, Evaluated>();
     const full = new Map<string, Evaluated>();
     for (const column of COMPARED_COLUMNS) {
       const nowText = specimen.cells.get(column) ?? "";
-      if (noVolunteerSaid && columns.has(column) && (STAFF_VOLUNTEER_COLUMNS as readonly string[]).includes(column)) {
-        const unsaid: Evaluated = { column, nowText: "", fileText: "", value: BLANK, differs: false, problem: null };
-        results.set(column, unsaid);
-        full.set(column, unsaid);
+      if (unsaid.has(column) && columns.has(column)) {
+        const blank: Evaluated = { column, nowText: "", fileText: "", value: BLANK, differs: false, problem: null };
+        results.set(column, blank);
+        full.set(column, blank);
         continue;
       }
       // In old Beeline's format a column that has the specimens file's name (locality, county, the coordinates) is not that
@@ -1473,6 +1484,9 @@ export async function comparePlan(
         sampleId: sample,
         determinationId: legacyFile || specimen.blocks === undefined ? (specimen.row.determination_id ?? null) : ((unit === "volunteer_determination" ? specimen.blocks.volunteer : specimen.blocks.expert)?.id ?? null),
         ...(legacyFile ? { shownDeterminationId: exported.get(specimenId)?.shownDetermination ?? null } : {}),
+        ...(unit === "determination" && !legacyFile && specimen.blocks !== undefined
+          ? { volunteerStale: !columns.has(STAFF_VOLUNTEER_VERSION) || text(cells, STAFF_VOLUNTEER_VERSION) !== specimen.volunteerVersion }
+          : {}),
         fieldNumber,
         cells: own.map((c) => ({ column: c, was: results.get(c)!.nowText, fileSays: results.get(c)!.fileText, value: results.get(c)!.value, differs: results.get(c)!.differs })),
       };

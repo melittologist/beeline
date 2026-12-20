@@ -274,7 +274,7 @@ describe("a staff member's determinations", () => {
     await f.conn.run(`UPDATE determination SET determiner_name = NULL WHERE specimen_id = ${f.ids.a3}`);
     const bytes = edited(await f.file(), [{ id: f.ids.a3, set: vol({ scientificName: "Bombus", dateIdentified: IN("08") }) }]);
     const { href } = await preview(f, bytes);
-    expect((await notesOf(f, href)).get(String(f.ids.a3))).toContain(n.reason.determiner_unsaid!);
+    expect((await notesOf(f, href)).get(String(f.ids.a3))).toContain(n.reason.determiner_unsaid!.replace("identifiedBy", "volunteerIdentifiedBy"));
   });
 
   it("carries an untouched identifier that names no person over as written", async () => {

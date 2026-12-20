@@ -152,8 +152,12 @@ const rowsOf = (items: readonly HeldItem[]) => {
 function reasonsOf(m: Messages, items: readonly HeldItem[]): string {
   const n = m.uploads.notes;
   const said = new Set<string>();
+  // The words name the expert's columns; a volunteer's row has columns of its own (volunteerScientificName and the rest).
+  const named = (h: HeldItem, text: string) =>
+    h.unit === "volunteer_determination" ? text.replace(/\b(scientificName|identifiedBy|dateIdentified|sex|caste)\b/g, (c) => `volunteer${c[0]!.toUpperCase()}${c.slice(1)}`) : text;
   for (const h of items) {
     said.add(
+      named(h,
       h.reason === "column_missing"
         ? n.columnMissing(h.detail)
         : h.reason === "determiner_unknown"
@@ -164,6 +168,7 @@ function reasonsOf(m: Messages, items: readonly HeldItem[]): string {
             : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous" || h.reason === "determiner_ambiguous" || h.reason === "volunteer_named_expert" || h.reason === "date_before_collection" || h.reason === "field_number_unknown"
               ? n.reason[h.reason]!.replace("{name}", () => h.detail)
               : (n.reason[h.reason] ?? h.reason),
+      ),
     );
   }
   return [...said].join(" ");
@@ -250,7 +255,8 @@ export function staffNotes(
     for (const d of did ?? []) parts.push(n.recorded(d.name, n.detail(by(d.by), d.expert, d.date)));
     // "Not recorded" is for a determination that was not recorded; anything else wrong with the row is only unusable.
     if (wrong !== undefined) {
-      const ofDetermination = applied && did === undefined ? wrong.filter((h) => h.unit === "determination" || h.unit === "volunteer_determination") : [];
+      // Per determination: a row can have one recorded and the other held, and the held one was not recorded.
+      const ofDetermination = applied ? wrong.filter((h) => h.unit === "determination" || h.unit === "volunteer_determination") : [];
       const rest = wrong.filter((h) => !ofDetermination.includes(h));
       if (ofDetermination.length > 0) parts.push(n.notRecorded(reasonsOf(m, ofDetermination)));
       if (rest.length > 0) parts.push(n.cantUse(reasonsOf(m, rest)));
@@ -267,7 +273,9 @@ export function staffNotes(
     }
     if (changed !== undefined) parts.push(n.differs(changed.join("; ")));
     if (ignored !== undefined) parts.push(n.notRead(cellsText(m, ignored)));
-    if (did !== undefined) summary.same++;
+    const heldDetermination = wrong?.some((h) => h.unit === "determination" || h.unit === "volunteer_determination") === true;
+    if (did !== undefined && !heldDetermination) summary.same++;
+    else if (did !== undefined) summary.cantUse++;
     else if (wrong !== undefined || (applied && willRecord !== undefined)) summary.cantUse++;
     else if (changed !== undefined) summary.differ++;
     else if (ignored !== undefined) summary.grey++;

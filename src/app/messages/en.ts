@@ -2974,7 +2974,7 @@ export const en = {
         "This file is for editing specimens: giving them their names, and recording what became of them. Fill in the white columns. When you upload it with the Upload button on Specimens, Beeline counts what differs from what it has and gives the file back with a note on each row. When you apply the file, each row whose name, qualifier, sex, caste, identifier or date identified differs, in either of its two sets of columns (see Two determinations), is recorded as a new determination, and the earlier ones are left as they are. Nothing else in it changes a record yet. The grey columns are there to help you recognise each bee.",
       columnsTopic: "White and grey columns",
       columns:
-        "Beeline reads the white columns when the file is uploaded, and their headings are in bold. The grey columns are for reference: Beeline ignores what is in them, and tells you if you changed one, apart from fieldNumber and the two named below. Leave fieldNumber as it is: Beeline checks it against the specimen the row is for, and sets the whole row aside if the two disagree. Nothing is locked, so you can still sort and filter on any column. Every cell is kept as text, so Excel leaves it as it is: keep the cells you edit as text, and type a date as YYYY-MM-DD.",
+        "Beeline reads the white columns when the file is uploaded, and their headings are in bold. The grey columns are for reference: Beeline ignores what is in them, and tells you if you changed one, apart from fieldNumber and the three named below. Leave fieldNumber as it is: Beeline checks it against the specimen the row is for, and sets the whole row aside if the two disagree. Nothing is locked, so you can still sort and filter on any column. Every cell is kept as text, so Excel leaves it as it is: keep the cells you edit as text, and type a date as YYYY-MM-DD.",
       leaveTopic: "specimenId, specimenVersion and volunteerVersion",
       leave:
         "These three are grey, but Beeline does read them: it finds each row by specimenId, and uses specimenVersion and volunteerVersion to see whether the expert's or the volunteer's determination changed since you downloaded the file. Leave them as they are.",
@@ -3003,6 +3003,11 @@ export const en = {
         "The person who identified the specimen, as the identifiers tab spells the name. A row naming someone Beeline doesn't know is not recorded. If you change this or the name, give the date of the new identification in dateIdentified, or clear it: a row that keeps the old date is not recorded.",
       /** The same tab in the file of someone who is not staff, which holds their own identifications (beeline-kgyd.7). */
       volunteer: {
+        columns:
+          "Beeline reads the white columns when the file is uploaded, and their headings are in bold. The grey columns are for reference: Beeline ignores what is in them, and tells you if you changed one, apart from fieldNumber and the two named below. Leave fieldNumber as it is: Beeline checks it against the specimen the row is for, and sets the whole row aside if the two disagree. Nothing is locked, so you can still sort and filter on any column. Every cell is kept as text, so Excel leaves it as it is: keep the cells you edit as text, and type a date as YYYY-MM-DD.",
+        leaveTopic: "specimenId and specimenVersion",
+        leave:
+          "These two are grey, but Beeline does read them: it finds each row by them and uses them to see whether the record changed since you downloaded the file. Leave them as they are.",
         purpose:
           "This file is for naming your own bees. The white columns, scientificName, sex and caste, are your own identification of each bee: what you have on Identify specimens now, or else the last identification you made, or else nothing. Nobody else's identification is ever in them. Fill them in or correct them. The grey columns are there to help you recognise each bee.",
         draftsTopic: "What happens when you upload it",

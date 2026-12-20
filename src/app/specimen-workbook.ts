@@ -125,8 +125,8 @@ function aboutRows(m: Messages, audience: Audience): Rows {
     return [
       [a.purposeTopic, v.purpose],
       [v.draftsTopic, v.drafts],
-      [a.columnsTopic, a.columns],
-      [a.leaveTopic, a.leave],
+      [a.columnsTopic, v.columns],
+      [v.leaveTopic, v.leave],
       ...layout.read.map((c): Array<string | null> => [c, takes(c)]),
       [v.lookupTopic, v.lookup],
     ];

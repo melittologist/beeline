@@ -1,7 +1,7 @@
 import { describe as describeInOrder, expect, it } from "vitest";
 import { en } from "../src/app/messages/en.js";
 import { NOTE_COLUMN, SPECIMENS_LAYOUT, planUpload } from "../src/app/upload-plan.js";
-import { determinationPlan } from "../src/app/upload-determinations.js";
+import { determinationPlan, recordDeterminations } from "../src/app/upload-determinations.js";
 import { ALL, EMPTY_QUERY, SPECIMEN_CSV_HEADER, STAFF_READER, STAFF_VOLUNTEER_COLUMNS, hostNamesOnce, listSpecimens, specimenVersion } from "../src/app/listings.js";
 import { CURRENT_SEASON, markEveryName, rows } from "./helpers.js";
 import { UPLOAD_TODAY, edited, matrixOf, uploadFixture, type UploadFixture } from "./upload-fixture.js";
@@ -236,15 +236,46 @@ describe("a file loaded again", () => {
 describe("each block is checked against its own determination", () => {
   it("does not hold an expert edit because a volunteer's name arrived after the download", async () => {
     const f = await uploadFixture();
+    await person(f, "Ed Expert", true);
     const file = await f.file();
     // After the file was downloaded, a new volunteer name for a1, whose expert block is unchanged.
     await determine(f, f.ids.a1, { channel: "worksheet_import", expert: false, by: "Vi Volunteer", name: "Bombus", at: "2030-01-01 00:00:00Z" });
+    // An edit that counts as an expert's replaces nothing in the volunteer block.
+    const bytes = edited(file, [{ id: f.ids.a1, set: { sex: "male", identifiedBy: "Ed Expert", dateIdentified: IN("08") } }]);
+    const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    const plan = await determinationPlan(f.db, parsed.plan);
+    expect(plan.lines.map((l) => [l.specimenId, l.block, l.sex, l.isExpert])).toEqual([[f.ids.a1, "expert", "male", true]]);
+    expect(plan.plan.held.filter((h) => h.reason === "specimen_changed_since" && h.unit === "determination")).toEqual([]);
+  });
+
+  it("holds an expert-column edit that will count as a volunteer's when a volunteer name arrived after the download, and records it when none did", async () => {
+    const f = await uploadFixture();
+    const file = await f.file();
+    await determine(f, f.ids.a1, { channel: "worksheet_import", expert: false, by: "Vi Volunteer", name: "Bombus", at: "2030-01-01 00:00:00Z" });
+    // a1's expert block is by Dee, who is not marked: a sex correction would be recorded as a volunteer's and replace Vi's name.
     const bytes = edited(file, [{ id: f.ids.a1, set: { sex: "male" } }]);
     const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
     if (!parsed.ok) throw new Error("refused");
     const plan = await determinationPlan(f.db, parsed.plan);
-    expect(plan.lines.map((l) => [l.specimenId, l.block, l.sex])).toEqual([[f.ids.a1, "expert", "male"]]);
-    expect(plan.plan.held.filter((h) => h.reason === "specimen_changed_since" && h.unit === "determination")).toEqual([]);
+    expect(plan.lines).toEqual([]);
+    expect(plan.plan.held.map((h) => [h.reason, h.unit])).toEqual([["determination_changed_since", "determination"]]);
+    // The same edit of a file downloaded after Vi's name is recorded.
+    const fresh = edited(await f.file(), [{ id: f.ids.a1, set: { sex: "male" } }]);
+    const again = await planUpload(f.db, fresh, { today: UPLOAD_TODAY });
+    if (!again.ok) throw new Error("refused");
+    expect((await determinationPlan(f.db, again.plan)).lines.map((l) => l.specimenId)).toEqual([f.ids.a1]);
+  });
+
+  it("refuses to record such a line, in the transaction, when the volunteer block moved after the plan", async () => {
+    const f = await uploadFixture();
+    const parsed = await planUpload(f.db, edited(await f.file(), [{ id: f.ids.a1, set: { sex: "male" } }]), { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    const plan = await determinationPlan(f.db, parsed.plan);
+    expect(plan.lines).toHaveLength(1);
+    await determine(f, f.ids.a1, { channel: "worksheet_import", expert: false, by: "Vi Volunteer", name: "Bombus", at: "2030-01-01 00:00:00Z" });
+    const rec = { fileName: "x.xlsx", uploadedAt: new Date(), sheet: "specimens", now: new Date(), uploadId: 1 };
+    expect(await f.db.transaction().execute((trx) => recordDeterminations(trx, plan.lines, rec))).toBe(false);
   });
 
   it("does not hold a volunteer edit because an expert's name arrived after the download", async () => {
@@ -280,5 +311,76 @@ describe("each block is checked against its own determination", () => {
     const parsed = await planUpload(f.db, old, { today: UPLOAD_TODAY });
     if (!parsed.ok) throw new Error("refused");
     expect(parsed.plan.held.map((h) => [h.reason, h.unit])).toEqual([["specimen_changed_since", "determination"]]);
+  });
+});
+
+describe("one row, two blocks", () => {
+  it("records the same determination typed in both blocks once", async () => {
+    const f = await uploadFixture();
+    await person(f, "Pat Plain");
+    const typed = { Name: "Bombus", By: "Pat Plain", Date: IN("08") };
+    const bytes = edited(await f.file(), [
+      {
+        id: f.ids.a2,
+        set: {
+          scientificName: typed.Name, identifiedBy: typed.By, dateIdentified: typed.Date,
+          volunteerScientificName: typed.Name, volunteerIdentifiedBy: typed.By, volunteerDateIdentified: typed.Date,
+        },
+      },
+    ]);
+    const { href, digest } = await preview(f, bytes);
+    expect(digest).not.toBeNull();
+    await record(f, href, digest!);
+    expect(await written(f)).toEqual([[String(f.ids.a2), "false", "Pat Plain", "null", "null", "null"]]);
+  });
+
+  it("names the volunteer's columns in a hold on the volunteer's cells", async () => {
+    const f = await uploadFixture();
+    const bytes = edited(await f.file(), [{ id: f.ids.a2, set: { volunteerScientificName: "Bombus", volunteerDateIdentified: IN("08") } }]);
+    const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    const plan = await determinationPlan(f.db, parsed.plan);
+    expect(plan.plan.held.map((h) => [h.reason, h.unit, h.column])).toEqual([["determiner_unknown", "volunteer_determination", "volunteerIdentifiedBy"]]);
+    const { href } = await preview(f, bytes);
+    const note = (await notesOf(f, href)).get(String(f.ids.a2))!;
+    expect(note).toContain("volunteerIdentifiedBy");
+    expect(note).not.toMatch(/\bidentifiedBy\b/);
+  });
+
+  it("says, after applying, that the block that was held was not recorded, and counts the row as one that cannot be used", async () => {
+    const f = await uploadFixture();
+    await person(f, "Ed Expert", true);
+    const bytes = edited(await f.file(), [
+      { id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "Ed Expert", dateIdentified: IN("08"), volunteerScientificName: "Bombus", volunteerIdentifiedBy: "Nobody Known", volunteerDateIdentified: IN("08") } },
+    ]);
+    const { href, digest } = await preview(f, bytes);
+    await record(f, href, digest!);
+    const note = (await notesOf(f, href)).get(String(f.ids.a2))!;
+    expect(note).toContain("Recorded:");
+    expect(note).toContain(n.notRecorded(n.determinerUnknown("Nobody Known").replace("identifiedBy", "volunteerIdentifiedBy")));
+    expect(await written(f)).toHaveLength(1);
+  });
+});
+
+describe("a block that was empty when the file was downloaded", () => {
+  it("is not an edit when an expert's determination arrives after the download, and only the volunteer's sex is changed", async () => {
+    const f = await uploadFixture();
+    const ed = await person(f, "Ed Expert", true);
+    const file = await f.file();
+    await determine(f, f.ids.a3, { channel: "worksheet_import", expert: true, by: "Ed Expert", person: ed, name: "Bombus", at: "2030-01-01 00:00:00Z" });
+    const bytes = edited(file, [{ id: f.ids.a3, set: { volunteerSex: "male" } }]);
+    const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    expect(parsed.plan.held).toEqual([]);
+    const plan = await determinationPlan(f.db, parsed.plan);
+    expect(plan.lines.map((l) => [l.specimenId, l.block, l.sex])).toEqual([[f.ids.a3, "volunteer", "male"]]);
+  });
+
+  it("still holds a file that clears a block that had a name", async () => {
+    const f = await uploadFixture();
+    const cleared = { scientificName: "", sex: "", identifiedBy: "", dateIdentified: "" };
+    const parsed = await planUpload(f.db, edited(await f.file(), [{ id: f.ids.a1, set: cleared }]), { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    expect(parsed.plan.held.map((h) => [h.reason, h.unit])).toEqual([["name_blank", "determination"]]);
   });
 });

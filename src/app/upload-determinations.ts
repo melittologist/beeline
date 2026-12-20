@@ -92,6 +92,11 @@ export interface DeterminationLine {
    * each checked on its own; absent in a file in old Beeline's format, where it is the determination of record.
    */
   block?: "expert" | "volunteer";
+  /**
+   * For an expert-block line whose determiner is not marked, which will be recorded as a volunteer's and displace the volunteer
+   * block's name: the volunteer block's determination when the plan was worked out, which recording checks is still standing.
+   */
+  volunteerStandingId?: number | null;
   settled: boolean;
 }
 
@@ -225,6 +230,21 @@ const sameDeterminer = (a: { determinerId: number | null; determinerName: string
   a.determinerId === b.determinerId && (a.determinerId !== null || (a.determinerName ?? null) === (b.determinerName ?? null));
 
 /** Whether a determination already says what a line would record. The expert flag is not compared: a row that matches in everything else is already recorded, whoever is marked an expert since (Peter, 2026-12-14). */
+/** A line as what it would be once recorded, to compare it with another line. */
+const asStanding = (l: DeterminationLine): Standing => ({
+  id: 0,
+  specimenId: l.specimenId,
+  animalId: l.animalId,
+  qualifier: l.qualifier,
+  sex: l.sex,
+  caste: l.caste,
+  determinerId: l.determinerId,
+  determinerName: l.determinerName,
+  isExpert: l.isExpert,
+  determinedOn: l.determinedOn,
+  precision: l.precision,
+});
+
 const saysAlready = (e: Standing, l: DeterminationLine) =>
   // The volunteer's columns have no qualifier, so a volunteer line says nothing about one.
   e.animalId === l.animalId && (l.block === "volunteer" || e.qualifier === l.qualifier) && e.sex === l.sex && e.caste === l.caste && sameDeterminer(e, l) &&
@@ -305,7 +325,8 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       sampleNumber: null,
       sample: null,
       unit: d.unit,
-      column,
+      // A volunteer row's holds name the volunteer's columns.
+      column: d.unit === "volunteer_determination" ? (volunteerColumn[column] ?? column) : column,
       columns: d.cells.filter((c) => c.differs).map((c) => c.column),
       cells: d.cells.filter((c) => c.differs).map(({ column: c, was, fileSays }) => ({ column: c, was, fileSays })),
       detail,
@@ -437,6 +458,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       verbatim: rawName,
       standingId: d.determinationId,
       ...(legacy ? {} : { block: d.unit === "volunteer_determination" ? ("volunteer" as const) : ("expert" as const) }),
+      ...(!legacy && d.unit === "determination" ? { volunteerStandingId: blockIds.get(d.specimenId)?.volunteer ?? null } : {}),
       settled: settled.has(d.sampleId),
     });
     wanted.push(animalId);
@@ -463,10 +485,22 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     same.push(l.difference);
     held = held.filter((h) => h !== stale.get(l.difference));
   }
+  const keptFor = new Map<number, DeterminationLine[]>();
   const kept = lines.filter((l) => {
-    const already = (everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l));
-    if (already) same.push(l.difference);
-    return !already;
+    // Two lines of one specimen that say the same (both blocks typed the same name) are one determination: the first is kept.
+    const earlier = keptFor.get(l.specimenId) ?? [];
+    const already = (everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l)) || earlier.some((e) => saysAlready(asStanding(e), l));
+    if (already) {
+      same.push(l.difference);
+      return false;
+    }
+    // Recorded as a volunteer's, it displaces the volunteer block's name: not if one was recorded after the file was downloaded, which the editor never saw.
+    if (l.block === "expert" && !l.isExpert && l.difference.volunteerStale === true) {
+      hold(l.difference, "determination_changed_since", "scientificName", "");
+      return false;
+    }
+    keptFor.set(l.specimenId, [...earlier, l]);
+    return true;
   });
   for (const d of same) dropped.add(d);
   // A row counts as the same as Beeline has, not as differing, only when nothing else in it differs or is held: its other
@@ -538,6 +572,8 @@ export async function recordDeterminations(trx: Transaction<Database>, lines: re
   // Each line is checked against the determination it was read from: its block's, or in old Beeline's format the one of record.
   const standing = (l: DeterminationLine): number | null => (l.block === undefined ? (now.get(l.specimenId) ?? null) : (blocks.get(l.specimenId)?.[l.block] ?? null));
   if (lines.some((l) => standing(l) !== l.standingId)) return false;
+  // A line that will count as a volunteer's displaces the volunteer block's name, which must be the one it was worked out against.
+  if (lines.some((l) => l.volunteerStandingId !== undefined && !l.isExpert && (blocks.get(l.specimenId)?.volunteer ?? null) !== l.volunteerStandingId)) return false;
   // Another upload may have recorded the same thing without changing the record (a non-expert row under an expert one).
   const existing = await standingOf(trx as unknown as Kysely<Database>, "specimen_id", [...new Set(lines.map((l) => l.specimenId))]);
   if (lines.some((l) => existing.some((e) => e.specimenId === l.specimenId && saysAlready(e, l)))) return false;
