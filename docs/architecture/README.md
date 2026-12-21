@@ -24,7 +24,7 @@ How each part of Beeline works, one file per area. Read the file for the area yo
 - [The person's own page, and the overlay](the-persons-own-page-and-the-overlay.md) — `src/person-overlay.ts`, `src/apply-person-overlay.ts`
 - [Collectors Beeline doesn't know](collectors-beeline-doesnt-know.md) — `src/app/unclaimed.ts`, `src/app/views/unclaimed.tsx`
 - [What happened to a person, and when](what-happened-to-a-person-and-when.md) — `schema/040`, `schema/181`, `src/person-change.ts`, `src/expert-determiners.ts`
-- [And to a sample](and-to-a-sample.md) — `src/sample-change.ts`
+- [And to a sample](and-to-a-sample.md) — `src/sample-change.ts`, `src/change.ts`
 - [Delegation](delegation.md) — `src/app/acting.ts`
 - [Registrations, from Ideal Logic](ideal-logic.md) — `src/ideal-logic.ts`, `src/registrations.ts`, `src/link-register-emails.ts`, `src/announcements.ts`, `schema/014`, `schema/104`, `schema/182`
 - [Membership](membership.md)

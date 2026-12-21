@@ -60,11 +60,14 @@ describe("migration 0112: the event tables", () => {
     expect(await columns(conn)).toEqual([]);
 
     expect(await migrate(conn, { dir: await onlyThisMigration() })).toEqual(["9999-under-test.sql"]);
-    expect(await columns(conn)).toEqual(built.columns);
+    // Migration 0156 restates the comment on event_change.change_id (it no longer says nothing refers to a change), so
+    // 0112 alone leaves that one comment as it was; test/change.test.ts checks the restated one.
+    const withoutChangeIdComment = (cols: unknown[][]) => cols.map((c) => (c[0] === "event_change" && c[1] === "change_id" ? [...c.slice(0, -1), null] : c));
+    expect(withoutChangeIdComment(await columns(conn))).toEqual(withoutChangeIdComment(built.columns));
     expect(await comments(conn)).toEqual(built.comments);
     expect(await view(conn)).toEqual(built.view);
     expect(await constraints(conn)).toEqual(built.constraints);
-    expect(await schemaDrift(conn)).toEqual([]);
+    expect((await schemaDrift(conn)).filter((d) => d !== "comment differs: event_change.change_id")).toEqual([]);
     expect(await rows(conn, "SELECT code, name FROM event_kind ORDER BY code")).toEqual(built.kinds);
     expect(built.kinds).toEqual([
       ["conference", "Conference"],

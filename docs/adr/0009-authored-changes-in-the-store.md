@@ -189,6 +189,13 @@ The sample entries and the snapshot are both in the store, so a store restored t
 - **The table is the only way to record.** The file implementation of the snapshot is read-only and exists for the import; nothing in `src/` writes `sample-state.csv` or `sample-change.csv`.
 - **The county backfill is retired** (its apply ran on production on 2026-12-03; a rerun found every entry already filed), and its code removed, since it wrote to the old file.
 
+**Addendum (2026-12-20, beeline-bwhx): what step 3 turned out to be.** The addendum of 2026-12-08 had already built two of step 3's three parts for the sample log: a pass draws one change id in a turn of its own queue and writes all its entries under it in one transaction, and a journal file follows the entries. What was left was the table `change` and a turn that different kinds of act share, and that is all this step built (`schema/184_change.sql`, `src/change.ts`, migration 0156). Nothing a person sees changes and nothing reads `change`.
+
+- **What it built.** `change` has one row for each act, with its id (no default; the writer draws it), the instant, the author's login and person, the source, the reason and the job run. `commitAct` draws the id inside the turn and then, in one transaction, inserts the row and runs the statements that `statementsFor(id)` returns; `statementsFor` is synchronous, so that inside the turn there is the draw, the inserts and the commit and nothing else. A pass writes one row, and none where it writes no entry. Migration 0156 writes a row for each act already recorded, taking the one value its entries state, and fails with nothing written if any act's entries state two. The view `change_fault` lists an entry with no act row and an entry that disagrees with its act; the app's boot reports a row of it to the log and to Sentry and goes on; the job `record-missing-changes` writes the rows that are missing. The step does not prove the turn's ordering on production: with one kind of act, each queued pass takes the turn alone.
+- **What it left out.** The request reference and the act that caused another act (columns the ADR lists on `change`): nothing can fill the cause before step 6, and the request reference needs a decision first, since `api_key_use.reference` is described as kept "here and nowhere else". A nullable column can be added to `change` later by a migration. The journal: for an act that has an entry about a sample, `change` holds nothing the entries do not repeat, so `data/sample-journal.csv` is not changed; a journal of acts with their decisions and effects is needed when a second kind of effect exists, which is step 4, and the person log's file must not stop being written before it covers the person log's acts. `event_change`, which keeps its own table. The person log, and any reader of `change`. The duplicated columns: each entry still carries its act's instant, author, source, reason and job run, and the view holds the two in agreement until the entries are folded into `entity_change`. A check that every `change` row has an entry, which would stop being true at step 4.
+- **A marker row's act can name an author its rows do not.** An authored pass narrowed to one sample can write a marker row (`shared_reference`) and no other row. The marker row carries no author, because it is about a reference and not about the person's edit, but the act is the pass and names the author it was called with. The journal, which carries only the entries, does not carry that author. None exists on production today.
+- **An event change must take the turn before it is given a `change` row.** `event_change` draws its id (`logChanges` in `src/event.ts`) inside its own transaction and outside the turn. That does no harm while it has no `change` row, but the journal appends only what comes after the last id it holds, so an act that committed under a lower id than one already in the journal would be skipped for good. So event changes take the turn in the same step that gives them rows in `change`.
+
 ## Consequences
 
 - The slow correction ends with the snapshot table, before any history moves.
@@ -231,7 +238,11 @@ Each step is useful alone, and each later one gets a review before code.
    marker after a restore, and the position that replaced it, are gone: see the
    addendum of 2026-12-08.)
 3. `change` and the short turn around its id; the journal begins, before any
-   file stops being written.
+   file stops being written. *Done (beeline-bwhx, 2026-12-20): the table, the
+   turn, the rows for acts already recorded and the view of faults. Left out:
+   the request reference, the act that caused another, a journal of acts, the
+   person log, `event_change` and any reader of `change`; see the addendum of
+   2026-12-20. The journal had begun already (beeline-j5bd).*
 4. The person log moved and imported, as a pilot (3,381 entries).
 5. The sample log moved and imported; readers switched. *Done in part (beeline-j5bd, 2026-12-08): the entries from now on are in the store and the readers switched; the old file is frozen and its verbatim import waits for the person log's step.*
 6. Sample decisions written with their effects in one transaction; the

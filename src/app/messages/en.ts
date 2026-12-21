@@ -3920,6 +3920,8 @@ export const en = {
         "Reads what the machine used in the last day and an hour — processor, memory, swap and disk — from Fly's metrics, and fails when it came close to a limit, so somebody looks before the machine is throttled, killed or its disk grows.",
       "apply-uploads":
         "Makes the trap samples that a staff member applied from an uploaded samples file, one row at a time in file order, and records what became of each row. It starts when a file is applied, and again after a restart if rows are still waiting. It does not run while the nightly or the weekly sweep runs.",
+      "record-missing-changes":
+        "Writes the row of the change table that an act lacks, for each pass over the samples that recorded entries without one. Needed only after the app went back to an older release and forward again, or when the app's start reported a fault in the change table. Started by hand, never by the clock. A second run writes nothing, and the run's detail says how many rows it wrote.",
       "weekly-sweep":
         "Re-fetches the full trailing year from each project as a presence proof — the run that detects deletions and anything the incremental pulls missed — then promotes and derives elevations.",
     } as Record<string, string>,

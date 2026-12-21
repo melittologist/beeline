@@ -330,6 +330,9 @@ describe("a pass narrowed to a sample just made", () => {
     const result = await recordSampleChanges(read(), table, { source: "app", author: "ada", authorPersonId: 5, where: `s.entity_id = ${made}`, created: true, at: AT });
     expect(result.appended).toBeGreaterThan(5);
     expect(await rows(conn, "SELECT DISTINCT old_value, author, author_person_id FROM sample_change WHERE field = 'collector'")).toEqual([["", "ada", 5]]);
+    // The act has a row of `change` that names its author, and no entry disagrees with it.
+    expect(await rows(conn, "SELECT count(*) FROM change WHERE author = 'ada' AND author_person_id = 5")).toEqual([[1n]]);
+    expect(await rows(conn, "SELECT count(*) FROM change_fault")).toEqual([[0n]]);
   });
 
   it("puts off a sample it cannot match to the next full pass", async () => {
@@ -389,6 +392,9 @@ describe("importing the snapshot file", () => {
     const boot = await bootOld(reader, paths(), { source: "reconcile", at: AT });
     expect(boot.imported.appended).toBe(1);
     expect(await stored()).toEqual([expect.objectContaining({ field: "locality", new_value: "Alsea", sample_id: String(id) })]);
+    // The importer's pass is an act too: one row of `change`, and no entry disagrees with it.
+    expect(await rows(conn, "SELECT count(*) FROM change")).toEqual([[1n]]);
+    expect(await rows(conn, "SELECT count(*) FROM change_fault")).toEqual([[0n]]);
     expect((await rows(conn, `SELECT locality FROM sample_state WHERE sample_id = ${id}`))[0]![0]).toBe("Alsea");
     expect(await readFile(file.log, "utf8").catch(() => "")).toBe(logBefore);
     const writes = ran.filter((s) => touches("sample_state")(s) || touches("sample_change")(s));

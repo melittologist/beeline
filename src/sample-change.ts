@@ -1,4 +1,5 @@
 import { timeStep } from "./step-timing.js";
+import { commitAct, nullableInt, nullableText, runAtomically, sqlText, timestampLiteral } from "./change.js";
 import { mkdir, readFile, rename, stat, writeFile, appendFile, open, truncate } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseCsv } from "./corrections.js";
@@ -1173,8 +1174,6 @@ const fileBackend = (path: string): SnapshotBackend => ({
 /** The table's column names, in the order the statements below name them. Never written by position. */
 const TABLE_COLUMNS = ["sample_id", ...STATE_COLUMNS] as const;
 
-const sqlText = (v: string): string => `'${v.replaceAll("'", "''")}'`;
-
 const valuesRow = (s: SampleState): string =>
   `(${[s.id, ...STATE_COLUMNS.map((c) => sqlText(s.fields[c as SampleField] ?? ""))].join(", ")})`;
 
@@ -1208,26 +1207,6 @@ const upsertStatement = (rows: readonly SampleState[]): string =>
    ON CONFLICT (sample_id) DO UPDATE SET ${STATE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}`;
 
 const deleteStatement = (ids: readonly string[]): string => `DELETE FROM sample_state WHERE sample_id IN (${ids.join(", ")})`;
-
-/**
- * Several statements as one transaction, in one call: through the Kysely
- * reader each call is a connection of its own, so BEGIN in one call and COMMIT
- * in another would not be a transaction. A failure rolls back.
- */
-async function runAtomically(read: StateReader, statements: readonly string[]): Promise<void> {
-  if (statements.length === 0) return;
-  if (statements.length === 1) {
-    await read(statements[0]!);
-    return;
-  }
-  try {
-    await read(`BEGIN TRANSACTION;\n${statements.join(";\n")};\nCOMMIT`);
-  } catch (err) {
-    // A connection that is kept (the nightly's) is left in an aborted transaction; one that is not has already let it go.
-    await read("ROLLBACK").catch(() => {});
-    throw err;
-  }
-}
 
 const chunks = <T>(list: readonly T[], size: number): T[][] => {
   const out: T[][] = [];
@@ -1306,26 +1285,16 @@ interface PassOutput {
 interface CommitContext {
   at: string;
   source: SampleChangeSource;
+  /** The act's author, person and reason are the pass's own, never read back from its rows: a marker row carries none. */
+  author?: string;
   authorPersonId?: number;
+  reason?: string;
   jobRunId?: number;
 }
-
-/** An instant as the `sample_change.changed_at` column takes it: UTC, to the millisecond. */
-const timestampLiteral = (at: string): string => {
-  const ms = new Date(at).getTime();
-  const iso = new Date(Number.isNaN(ms) ? Date.now() : ms).toISOString();
-  return `CAST('${iso.slice(0, 10)} ${iso.slice(11, 23)}' AS TIMESTAMP)`;
-};
 
 /** The instant as text the way the history reads it back: `new Date().toISOString()`'s form. */
 const AT_TEXT_SQL = `strftime(changed_at, '%Y-%m-%dT%H:%M:%S.%g') || 'Z'`;
 
-const nullableText = (v: string | undefined | null): string => (v === undefined || v === null || v === "" ? "NULL" : sqlText(v));
-const nullableInt = (v: number | string | null | undefined): string => {
-  if (v === undefined || v === null || v === "") return "NULL";
-  const n = Number(v);
-  return Number.isInteger(n) ? String(n) : "NULL";
-};
 
 /** The marker as the row of an entry about nothing: a restart or a shared reference. */
 const markerRow = (m: Marker, store: string, source: SampleChangeSource): SampleChange =>
@@ -1356,10 +1325,11 @@ const insertStatement = (changeId: number, firstSeq: number, rows: readonly Samp
      .join(",\n  ")}`;
 
 /**
- * Write a pass: its entries and the `sample_state` statements it goes with, in one transaction, so that the two cannot
- * disagree (ADR 0009). A pass that writes no entry draws no change id. The id is drawn here, in the pass's turn of the
- * queue and just before the transaction: DuckDB draws a sequence outside transactions, so a failed pass leaves a gap,
- * which is harmless. Returns how many rows were written.
+ * Write a pass: the act's row in `change`, its entries and the `sample_state` statements it goes with, in one
+ * transaction, so that they cannot disagree (ADR 0009). A pass that writes no entry draws no change id and writes no
+ * row in `change`. The id is drawn inside the turn that `commitAct` (src/change.ts) holds, which the pass takes inside
+ * its own queue, and the journal is appended after the commit and outside the turn. A failed pass leaves a gap in the
+ * ids, which is harmless.
  */
 async function commitPass(
   read: StateReader,
@@ -1375,15 +1345,19 @@ async function commitPass(
     await runAtomically(read, statements);
     return;
   }
-  const [drawn] = await read("SELECT CAST(nextval('entity_id_seq') AS INTEGER) AS id");
-  const changeId = Number(drawn!.id);
-  let seq = 1;
-  const inserts = chunks(entries, WRITE_CHUNK).map((chunk) => {
-    const statement = insertStatement(changeId, seq, chunk, ctx);
-    seq += chunk.length;
-    return statement;
-  });
-  await runAtomically(read, [...inserts, ...statements]);
+  await commitAct(
+    read,
+    { at: ctx.at, source: ctx.source, author: ctx.author, authorPersonId: ctx.authorPersonId, reason: ctx.reason, jobRunId: ctx.jobRunId },
+    (changeId) => {
+      let seq = 1;
+      const inserts = chunks(entries, WRITE_CHUNK).map((chunk) => {
+        const statement = insertStatement(changeId, seq, chunk, ctx);
+        seq += chunk.length;
+        return statement;
+      });
+      return [...inserts, ...statements];
+    },
+  );
   await journalCommitted(read, paths);
 }
 
@@ -2084,7 +2058,7 @@ async function recordPass(
     // Only the importer runs a pass over the snapshot file, and it passes `collect`: nothing here writes that file or
     // the old log.
     if (backend.kind === "file") throw new Error("a pass over the snapshot file may only hand its entries back to the importer");
-    await commitPass(read, paths, { at, source: opts.source, authorPersonId: opts.authorPersonId, jobRunId: opts.jobRunId }, store.identity, markers, rows, await build());
+    await commitPass(read, paths, { at, source: opts.source, author: opts.author, authorPersonId: opts.authorPersonId, reason: opts.reason, jobRunId: opts.jobRunId }, store.identity, markers, rows, await build());
   };
   // A store put back to an earlier copy draws again the ids of samples the old file has entries under; a restart row
   // says so, ahead of anything else this pass writes.
