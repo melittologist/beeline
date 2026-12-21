@@ -1,4 +1,6 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
+import { CompiledQuery, type Transaction } from "kysely";
+import type { Database } from "./model.js";
 import { rebuildExpertCoverage } from "./expert-coverage.js";
 import { matchAndFileAnimals } from "./load-ecdysis-taxonomy.js";
 
@@ -31,6 +33,25 @@ import { matchAndFileAnimals } from "./load-ecdysis-taxonomy.js";
  * Runs inside the caller's transaction, and restates animal.ecdysis_tid
  * after, as every writer of the tree does.
  */
+
+/**
+ * adoptEcdysisNames inside a Kysely transaction, which is how the web app writes. The adoption is raw SQL over several statements and
+ * temp tables (and runs the tree's filing, src/load-ecdysis-taxonomy.ts), written for a DuckDB connection, and Kysely's transaction
+ * holds a connection of its own that it does not hand out. Rather than port that SQL, this gives it an object with the one method it
+ * uses, `run`, which sends each statement through the transaction (`executeQuery` with a raw query goes to the driver's own
+ * `connection.run`, parameters and all), so everything lands in that transaction and rolls back with it. Temp tables belong to the
+ * transaction's connection, so they go with it too. The rows come back as arrays, which is what the caller reads.
+ */
+export function adoptEcdysisNamesIn(trx: Transaction<Database>, names: readonly string[]): Promise<AdoptedName[]> {
+  const asConnection = {
+    run: async (statement: string, params?: unknown[]) => {
+      const result = await trx.executeQuery(CompiledQuery.raw(statement, params ?? []));
+      const rows = result.rows.map((row) => Object.values(row as Record<string, unknown>));
+      return { getRows: async () => rows };
+    },
+  };
+  return adoptEcdysisNames(asConnection as unknown as DuckDBConnection, names);
+}
 
 export interface AdoptedName {
   name: string;

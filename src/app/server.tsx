@@ -116,7 +116,7 @@ import {
   type ParsedUpload,
 } from "./upload-plan.js";
 import { draftPlan, draftState, fileSpecimenIds, type DraftWho } from "./upload-drafts.js";
-import { determinationPlan, recordDeterminations, recordedRows, type RecordedRow } from "./upload-determinations.js";
+import { determinationPlan, recordWithAdoptions, recordedRows, type RecordedRow } from "./upload-determinations.js";
 import { notesFile, samplesClaimedSummary, samplesNotes, staffNotes, volunteerNotes } from "./upload-notes.js";
 import { canAnnotate } from "./xlsx-annotate.js";
 import { ownIdentifications, ownVersion, withOwnIdentification } from "./own-identification.js";
@@ -3374,7 +3374,7 @@ export function createApp({
       const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...legacyDep, ...(c.get("admin") ? {} : { view: { reader: readerOf(c) } }) });
       // Staff's determinations become new determinations (beeline-kgyd.14); someone no longer staff is only shown the comparison.
       if (!c.get("admin")) return { kind: "staff" as const, plan: compared, dets: null, noted: staffNotes(m, kept.upload, compared) };
-      const dets = await determinationPlan(db, compared);
+      const dets = await determinationPlan(db, compared, { turn: inDraftTurn });
       const recorded = row.applied_at === null ? new Map<number, RecordedRow[]>() : await recordedRows(db, row.entity_id);
       const noted = staffNotes(m, kept.upload, dets.plan, { ready: dets.lines, split: dets.ready, recorded, applied: row.applied_at !== null });
       return { kind: "staff" as const, plan: dets.plan, dets, noted };
@@ -3589,7 +3589,14 @@ export function createApp({
     // A second submission whose page was worked out after the first recorded sees the recorded rows as the same as Beeline has: it is told what was recorded.
     const stale = async () => ((await applied()) ? c.redirect(uploadHref(row.entity_id), 303) : previewPage(c, row, kept, await uploadOutcome(c, row, kept), true));
     const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...legacyDep });
-    const dets = await determinationPlan(db, compared);
+    let dets: Awaited<ReturnType<typeof determinationPlan>>;
+    try {
+      dets = await determinationPlan(db, compared, { turn: inDraftTurn });
+    } catch (err) {
+      // The plan's trial of the names to add lost a write conflict twice: nothing was recorded, and choosing Record again will do.
+      if (isWriteConflict(err)) return c.text(m.uploads.page.determinationsConflict, 409);
+      throw err;
+    }
     if (dets.digest !== asked || dets.lines.length === 0) return stale();
     // One turn at a time, the turn that saves a volunteer's drafts (src/app/determine.ts): two recordings cannot both write.
     let recorded = false;
@@ -3599,7 +3606,7 @@ export function createApp({
         const now = new Date();
         return db.transaction().execute(async (trx) => {
           await trx.insertInto("upload_applied").values({ upload_id: row.entity_id, applied_by: row.uploaded_by, applied_at: now.toISOString(), draft_count: dets.lines.length }).execute();
-          const done = await recordDeterminations(trx, dets.lines, { uploadId: row.entity_id, fileName: row.file_name, uploadedAt: new Date(row.uploaded_at), sheet: kept.upload.sheetName, now });
+          const done = await recordWithAdoptions(trx, dets.lines, { uploadId: row.entity_id, fileName: row.file_name, uploadedAt: new Date(row.uploaded_at), sheet: kept.upload.sheetName, now });
           // Throwing rolls back the row saying the upload was applied with the rest.
           if (!done) throw new StalePlan();
           return true;

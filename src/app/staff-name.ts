@@ -52,6 +52,17 @@ export function namesToLookUp(text: string, exact: readonly string[], a: NameAli
   return r.kind === "name" ? [...exact, ...treeNames(r.parts, a)] : [...exact];
 }
 
+/**
+ * The spellings of a file's text that Ecdysis could supply a node for, read into the tree's spelling: the binomial of a species and the
+ * genus of a genus, as the alias file spells them. Nothing for a subspecies (never adopted), a subgenus or a family, or for text the
+ * reader holds.
+ */
+export function adoptionCandidates(text: string, a: NameAliases): string[] {
+  const r = readScientificName(text);
+  if (r.kind !== "name" || (r.parts.rank !== "species" && r.parts.rank !== "genus")) return [];
+  return treeNames(r.parts, a);
+}
+
 export type NameResolution =
   | { ok: true; animalId: number; qualifier: NameQualifier | null }
   | { ok: false; reason: HoldReason; detail: string };
