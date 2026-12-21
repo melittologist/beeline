@@ -18,7 +18,7 @@ import { runJob } from "../src/app/jobs/framework.js";
 import { createKysely } from "../src/db.js";
 import { migrate, MIGRATIONS_DIR, schemaDrift } from "../src/migrate.js";
 import { duckdbReader, type StateReader } from "../src/person-change.js";
-import { recordSampleChanges, type SampleLogPaths } from "../src/sample-change.js";
+import { bootSampleHistory, recordSampleChanges, type SampleLogPaths } from "../src/sample-change.js";
 import { createMemoryDb, insertCleanSample, rows } from "./helpers.js";
 
 // `change`, one row for each act (ADR 0009, step 3, beeline-bwhx): the table, the turn that draws an act's id and
@@ -134,13 +134,36 @@ describe("commitAct", () => {
     const touch = (id: number) => [`UPDATE change SET reason = 'x' WHERE entity_id = ${id}`];
     const first = commitAct(slowFirst, { at: AT, source: "app" }, touch);
     const second = commitAct(slowFirst, { at: AT, source: "app" }, touch);
-    // Give the second every chance to overtake the first before the first's transaction is let go.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(committed).toEqual([]);
-    open();
+    try {
+      // Give the second every chance to overtake the first before the first's transaction is let go.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(committed).toEqual([]);
+    } finally {
+      // Always let the first go, or the turn stays held and every later test in the file waits for it.
+      open();
+    }
     const [a, b] = await Promise.all([first, second]);
     expect(a).toBeLessThan(b);
     expect(committed).toEqual([a, b]);
+  });
+
+  it("refuses an instant that cannot be read before it takes the turn, with nothing written and no id drawn", async () => {
+    const [before] = await rows(conn, "SELECT nextval('entity_id_seq')");
+    let asked = false;
+    await expect(commitAct(read(), { at: "not a time", source: "app" }, () => ((asked = true), []))).rejects.toThrow(/not an instant: "not a time"/);
+    expect(asked).toBe(false);
+    expect(await acts()).toEqual([]);
+    const [after] = await rows(conn, "SELECT nextval('entity_id_seq')");
+    expect(Number(after![0])).toBe(Number(before![0]) + 1);
+    // The turn is free.
+    await expect(commitAct(read(), { at: AT, source: "app" }, () => [])).resolves.toBeGreaterThan(0);
+    // And a pass given such an instant writes no entry, no snapshot row and no act.
+    const a = await sample("1");
+    await baseline();
+    await setLocality(a, "Adair");
+    await expect(recordSampleChanges(read(), paths, { source: "app", at: "garbage" })).rejects.toThrow(/not an instant/);
+    expect(await rows(conn, "SELECT count(*) FROM sample_change")).toEqual([[0n]]);
+    expect(await acts()).toHaveLength(1);
   });
 
   it("does not let a rejected act block the next", async () => {
@@ -202,13 +225,45 @@ describe("a pass over the samples", () => {
     expect(await faults()).toEqual([]);
   });
 
-  it("does not wait on the journal: the journal is appended after the commit and outside the turn", async () => {
+  it("appends the journal after the commit and outside the turn", async () => {
     const a = await sample("1");
     await baseline();
     await setLocality(a, "Adair");
-    await recordSampleChanges(read(), paths, { source: "app", author: "ada", at: AT });
-    const journal = await readFile(paths.journal!, "utf8");
-    expect(journal).toContain("Adair");
+    // Hold the journal's append (its read of the store's new rows) and show that the turn is free meanwhile.
+    const base = read();
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let held = false;
+    const reader: StateReader = async (sql) => {
+      if (!held && /FROM sample_change WHERE \(change_id, seq\) >/.test(sql)) {
+        held = true;
+        await gate;
+      }
+      return base(sql);
+    };
+    const pass = recordSampleChanges(reader, paths, { source: "app", author: "ada", at: AT });
+    try {
+      for (let i = 0; !held && i < 400; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(held).toBe(true);
+      // The act is committed, yet another act can take the turn, and the journal has not been written.
+      expect(await acts()).toHaveLength(1);
+      await expect(changeTurn(async () => "free")).resolves.toBe("free");
+      expect(await readFile(paths.journal!, "utf8")).not.toContain("Adair");
+    } finally {
+      open();
+    }
+    await pass;
+    expect(await readFile(paths.journal!, "utf8")).toContain("Adair");
+  });
+
+  it("leaves the view empty after the boot's pass, which records what changed while the app was down", async () => {
+    const a = await sample("1");
+    await baseline();
+    await setLocality(a, "Adair");
+    const boot = await bootSampleHistory(read(), paths, { source: "reconcile", at: AT });
+    expect(boot.pass.appended).toBeGreaterThan(0);
+    expect(await acts()).toHaveLength(1);
+    expect(await faults()).toEqual([]);
   });
 });
 

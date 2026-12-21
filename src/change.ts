@@ -23,10 +23,15 @@ export const nullableInt = (v: number | string | null | undefined): string => {
   return Number.isInteger(n) ? String(n) : "NULL";
 };
 
-/** An instant as a `TIMESTAMP` column takes it: UTC, to the millisecond. */
+/**
+ * An instant as a `TIMESTAMP` column takes it: UTC, to the millisecond. Text that is not an instant is an error, not
+ * the present time: the act's row and each chunk of its entries are written by separate calls, and a fallback to the
+ * clock would give them different instants.
+ */
 export const timestampLiteral = (at: string): string => {
   const ms = new Date(at).getTime();
-  const iso = new Date(Number.isNaN(ms) ? Date.now() : ms).toISOString();
+  if (Number.isNaN(ms)) throw new Error(`not an instant: ${JSON.stringify(at)}`);
+  const iso = new Date(ms).toISOString();
   return `CAST('${iso.slice(0, 10)} ${iso.slice(11, 23)}' AS TIMESTAMP)`;
 };
 
@@ -61,9 +66,9 @@ export interface Act {
   jobRunId?: number;
 }
 
-const insertActStatement = (id: number, act: Act): string =>
+const insertActStatement = (id: number, act: Act, at: string): string =>
   `INSERT INTO change (entity_id, changed_at, author_person_id, author, source, reason, job_run_id)
-   VALUES (${id}, ${timestampLiteral(act.at)}, ${nullableInt(act.authorPersonId)}, ${nullableText(act.author)}, ${sqlText(act.source)}, ${nullableText(act.reason)}, ${nullableInt(act.jobRunId)})`;
+   VALUES (${id}, ${at}, ${nullableInt(act.authorPersonId)}, ${nullableText(act.author)}, ${sqlText(act.source)}, ${nullableText(act.reason)}, ${nullableInt(act.jobRunId)})`;
 
 /**
  * The turn: one chain of promises for the process, so that acts draw their ids and commit one at a time, in the order
@@ -93,11 +98,18 @@ export function changeTurn<T>(run: () => Promise<T>): Promise<T> {
  * the turn. The time the turn is held is measured (`timeStep`, with BEELINE_TIME_STEPS=1) as "change: turn held".
  */
 export function commitAct(read: StateReader, act: Act, statementsFor: (changeId: number) => readonly string[]): Promise<number> {
+  // An instant that cannot be read is refused here, before the turn is taken and before an id is drawn.
+  let at: string;
+  try {
+    at = timestampLiteral(act.at);
+  } catch (err) {
+    return Promise.reject(err);
+  }
   return changeTurn(() =>
     timeStep("change: turn held", async () => {
       const [drawn] = await read("SELECT CAST(nextval('entity_id_seq') AS INTEGER) AS id");
       const id = Number(drawn!.id);
-      await runAtomically(read, [insertActStatement(id, act), ...statementsFor(id)]);
+      await runAtomically(read, [insertActStatement(id, act, at), ...statementsFor(id)]);
       return id;
     }),
   );
