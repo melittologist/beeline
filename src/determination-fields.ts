@@ -27,8 +27,15 @@ const DATE_HOLD: DateReading = { kind: "hold", code: "date_unreadable" };
 
 const pad = (n: number, width = 2): string => String(n).padStart(width, "0");
 
-/** The last day of a month, worked out in UTC so that the machine's time zone cannot move it. */
-const lastDayOfMonth = (year: number, month: number): number => new Date(Date.UTC(year, month, 0)).getUTCDate();
+/**
+ * The last day of a month, worked out in UTC so that the machine's time zone cannot move it. Date.UTC reads the years 0 to 99 as 1900 to 1999,
+ * so the year is set afterwards.
+ */
+const lastDayOfMonth = (year: number, month: number): number => {
+  const d = new Date(Date.UTC(2000, month, 0));
+  d.setUTCFullYear(year, month, 0);
+  return d.getUTCDate();
+};
 
 const ROMAN_MONTHS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
 

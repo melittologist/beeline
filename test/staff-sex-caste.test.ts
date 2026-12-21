@@ -72,7 +72,7 @@ describe("what a staff file can say about sex and caste", () => {
     const asCells = cells.sex === sex && cells.caste === (caste === "null" ? "" : caste);
     const as = n.recordedAs(sex ?? null, caste === "null" ? null : (caste ?? null));
     expect(said).toContain(n.willRecord("Bombus vosnesenskii", asCells ? detail : detail + as));
-    if (asCells) expect(said).not.toContain(", as ");
+    if (asCells) expect(said).not.toContain(", sex ");
     await record(f, href, digest!);
     expect(await written(f)).toEqual([[String(f.ids.a2), sex, caste]]);
     // The same file again records nothing.
@@ -81,8 +81,9 @@ describe("what a staff file can say about sex and caste", () => {
   });
 
   it("words the note as the sex and caste that will be recorded", () => {
-    expect(n.willRecord("Bombus", detail + n.recordedAs("female", "gyne"))).toBe(`Will be recorded as a new determination: Bombus, by ${detail}, as female, gyne.`);
-    expect(n.recordedAs("male", null)).toBe(", as male");
+    expect(n.willRecord("Bombus", detail + n.recordedAs("female", "gyne"))).toBe(`Will be recorded as a new determination: Bombus, by ${detail}, sex female, caste gyne.`);
+    expect(n.recordedAs("male", null)).toBe(", sex male");
+    expect(n.recordedAs(null, "gyne")).toBe(", caste gyne");
   });
 
   it("holds a drone that is female, and a word that is no sex or caste", async () => {
@@ -107,5 +108,22 @@ describe("what a staff file can say about sex and caste", () => {
     expect(spelled.digest).toBeNull();
     expect((await notesOf(f, spelled.href)).get(String(f.ids.a1))).toBe("");
     expect(spelled.html).not.toMatch(/[1-9]\d* rows? differs?\b/);
+  });
+
+  it("carries the standing caste when the file has no caste column and the sex cell spells the standing sex another way", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`UPDATE determination SET caste = 'worker' WHERE specimen_id = ${f.ids.a1}`);
+    const same = await preview(f, edited(await f.file(), [{ id: f.ids.a1, set: { sex: "f" } }], { dropColumns: ["caste"] }));
+    expect(same.digest).toBeNull();
+    expect((await notesOf(f, same.href)).get(String(f.ids.a1))).toBe("");
+    expect(same.html).not.toMatch(/[1-9]\d* rows? differs?\b/);
+    // The caste word in the sex cell for the standing caste is no change either. For another caste it is held: a file that lacks the caste
+    // column is completed with Beeline's own caste, which the sex cell then contradicts.
+    const sameWord = await preview(f, edited(await f.file(), [{ id: f.ids.a1, set: { sex: "worker" } }], { dropColumns: ["caste"] }));
+    expect(sameWord.digest).toBeNull();
+    expect((await notesOf(f, sameWord.href)).get(String(f.ids.a1))).toBe("");
+    const other = await preview(f, edited(await f.file(), [{ id: f.ids.a1, set: { sex: "queen" } }], { dropColumns: ["caste"] }));
+    expect(other.digest).toBeNull();
+    expect((await notesOf(f, other.href)).get(String(f.ids.a1))).toContain(n.cantUse(n.reason.sex_unknown!));
   });
 });
