@@ -158,6 +158,13 @@ describe("reading a written scientific name", () => {
     expect(held("Xylocopa californica arizonensis or californica")).toBe("either_or");
   });
 
+  test("a word the reader knows is never taken for a subspecies after ssp.", () => {
+    expect(held("Xylocopa californica subsp. female")).toBe("sex_or_caste");
+    expect(held("Xylocopa californica subsp. cf")).toBe("qualifier_misplaced");
+    expect(held("Xylocopa californica ssp. or")).toBe("either_or");
+    expect(read("Xylocopa californica subsp. arizonensis")[3]).toBe("arizonensis");
+  });
+
   test("a hybrid sign after the name is never an author's name, in either case", () => {
     expect(held("Halictus ligatus X Poeyi")).toBe("hybrid");
     expect(held("Halictus ligatus x poeyi")).toBe("hybrid");
@@ -167,7 +174,9 @@ describe("reading a written scientific name", () => {
   test("text in capitals throughout is read in lower case, so its authorship is held rather than dropped", () => {
     expect(read("BOMBUS VOSNESENSKII")).toEqual(["Bombus", null, "vosnesenskii", null, "species", null]);
     expect(held("BOMBUS VOSNESENSKII FEMALE")).toBe("sex_or_caste");
-    expect(read("BOMBUS VOSNESENSKII RADOSZKOWSKI")[4]).toBe("subspecies");
+    // A third word in capitals could be a subspecies or an author, so it is held unless a marker says which.
+    expect(held("BOMBUS VOSNESENSKII RADOSZKOWSKI")).toBe("unreadable");
+    expect(read("XYLOCOPA CALIFORNICA SSP. ARIZONENSIS")).toEqual(["Xylocopa", null, "californica", "arizonensis", "subspecies", null]);
   });
 
   test("a capital F. after the epithet is authorship; a form marker is lower case and followed by a lower-case epithet", () => {
@@ -199,7 +208,10 @@ describe("reading a written scientific name", () => {
   });
 
   test("the whole remainder must be authorship: a qualifier or other word after it is held, not dropped", () => {
-    expect(held("Osmia lignaria (Say, 1837) cf.")).toBe("unreadable");
+    expect(held("Osmia lignaria (Say, 1837) cf.")).toBe("qualifier_misplaced");
+    expect(held("Osmia lignaria Say, 1837 CF.")).toBe("qualifier_misplaced");
+    expect(held("Osmia lignaria Say, 1837 Aff.")).toBe("qualifier_misplaced");
+    expect(read("Osmia lignaria H.S.Smith, 1907")[2]).toBe("lignaria");
     expect(held("Osmia lignaria Say, 1837 queen")).toBe("sex_or_caste");
     expect(held("Osmia lignaria Say, 1837 sensu lato")).toBe("unreadable");
     expect(read("Osmia lignaria (Say, 1837)")[4]).toBe("species");

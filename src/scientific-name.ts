@@ -92,6 +92,18 @@ function isAuthorship(tokens: readonly string[]): boolean {
   });
 }
 
+/**
+ * A word that means something to this reader, in any case, and so can be neither a subspecies nor part of an author's
+ * name: a qualifier, a hybrid sign, an "or", or a sex or caste word. The hold it calls for, or null for any other word.
+ */
+function reservedWord(w: string): NameHoldCode | null {
+  if (qualifierOf(w) !== null) return "qualifier_misplaced";
+  if (/^(x|×)$/i.test(w)) return "hybrid";
+  if (/^or$/i.test(w)) return "either_or";
+  if (SEX_OR_CASTE.test(w)) return "sex_or_caste";
+  return null;
+}
+
 /** Lower-case particles and then a capitalised word: "de Geer", "van der Zanden". */
 function particleThenName(tokens: readonly string[]): boolean {
   let i = 0;
@@ -107,8 +119,10 @@ export function readScientificName(text: string): NameReading {
   let s = verbatim.replace(/[\s\u00a0]+/g, " ");
   // Text in capitals throughout says nothing by its case, and this reader tells an epithet from an author by case,
   // so it is read in lower case: "DIADASIA AUSTRALIS OR RINCONIS" is then held as either-or rather than read as
-  // australis with an author "OR RINCONIS". Its authorship then reads as a lower-case word and is held, never dropped.
-  if (!/\p{Ll}/u.test(s)) s = s.toLowerCase();
+  // australis with an author "OR RINCONIS". A third word in such text could be a subspecies or an author, so it is held
+  // unless a marker (ssp.) says which.
+  const allCaps = !/\p{Ll}/u.test(s);
+  if (allCaps) s = s.toLowerCase();
 
   if (s.includes("?")) return hold("uncertain", verbatim);
   if (s.endsWith(".") && !STOPS_KEPT.test(s)) s = s.slice(0, -1).trimEnd();
@@ -183,24 +197,25 @@ export function readScientificName(text: string): NameReading {
     if (INFRA_MARKER.test(next)) {
       const name = rest[1];
       if (name === undefined || !WORD.test(name)) return hold("unreadable", verbatim);
+      const reserved = reservedWord(name);
+      if (reserved !== null) return hold(reserved, verbatim);
       infra = name.toLowerCase();
       rest = rest.slice(2);
     } else if (SEX_OR_CASTE.test(next)) {
       return hold("sex_or_caste", verbatim);
     } else if (WORD.test(next) && isLowerWord(next) && !particleThenName(rest)) {
+      if (allCaps) return hold("unreadable", verbatim);
       infra = next.toLowerCase();
       rest = rest.slice(1);
     }
   }
 
-  // A hybrid sign, an "or", or a sex or caste word is never part of an author's name, in any case and wherever it
+  // A qualifier, a hybrid sign, an "or", or a sex or caste word is never part of an author's name, in any case and wherever it
   // stands after the name: "Halictus ligatus X Poeyi", "Xylocopa californica arizonensis OR Californica",
   // "Osmia lignaria Say, 1837 Queen". Without this, a capitalised one would pass as authorship and be dropped.
   for (const t of rest) {
-    const w = t.replace(/^\(+/, "").replace(/[),;]+$/, "");
-    if (/^(x|×)$/i.test(w)) return hold("hybrid", verbatim);
-    if (/^or$/i.test(w)) return hold("either_or", verbatim);
-    if (SEX_OR_CASTE.test(w)) return hold("sex_or_caste", verbatim);
+    const reserved = reservedWord(t.replace(/^\(+/, "").replace(/[),;]+$/, ""));
+    if (reserved !== null) return hold(reserved, verbatim);
   }
 
   // Whatever is left must be authorship, all of it. Otherwise it is text we don't understand, and it is held, not dropped.
