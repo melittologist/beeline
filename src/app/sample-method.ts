@@ -4,6 +4,7 @@ import type { Database } from "../model.js";
 import { mirrorCorrections } from "./correction-store.js";
 import { methodCodesSql } from "../trap-sample.js";
 import { liveEndOf } from "../live-end.js";
+import { problemsWithDays } from "../sample-days.js";
 import { setSampleMethodRow } from "../sample-method-row.js";
 import { isWriteConflict } from "../write-conflict.js";
 
@@ -196,19 +197,15 @@ export async function setSampleMethod(
   ) {
     return { outcome: "conflict" };
   }
-  // A date that does not read back as written does not exist (30 February).
-  const readable = (d: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
-    const parsed = new Date(`${d}T00:00:00Z`);
-    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === d;
-  };
   const start = startTouched ? startIn! : liveStart;
-  if (!readable(start)) return { outcome: "invalid", problem: "start_date" };
-  if (start > input.today) return { outcome: "invalid", problem: "start_future" };
   const dateEnd = endTouched ? endIn : liveEnd;
-  if (dateEnd !== "" && !readable(dateEnd)) return { outcome: "invalid", problem: "date" };
-  if (dateEnd !== "" && dateEnd < start) return { outcome: "invalid", problem: "before_start" };
-  if (dateEnd !== "" && dateEnd > input.today) return { outcome: "invalid", problem: "future" };
+  // The rules for the days are shared with the trap-sample form (src/sample-days.ts).
+  const wrongDays = problemsWithDays(start, dateEnd, input.today);
+  if (wrongDays.start === "unreadable") return { outcome: "invalid", problem: "start_date" };
+  if (wrongDays.start === "after_today") return { outcome: "invalid", problem: "start_future" };
+  if (wrongDays.end === "unreadable") return { outcome: "invalid", problem: "date" };
+  if (wrongDays.end === "before_start") return { outcome: "invalid", problem: "before_start" };
+  if (wrongDays.end === "after_today") return { outcome: "invalid", problem: "future" };
 
   const oldRecords = await fromOldRecords(db, sampleId);
   const entered =

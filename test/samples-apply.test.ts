@@ -246,7 +246,7 @@ describe("the job", () => {
     await apply(f, location, { digest });
     // A write that fails after the sample is made takes the sample with it.
     const queued = JSON.parse(String((await rows(f.conn, `SELECT payload FROM upload_sample_outcome`))[0]![0])) as { form: Parameters<typeof checkTrapSample>[1] };
-    const checked = await checkTrapSample(f.conn, queued.form);
+    const checked = await checkTrapSample(f.conn, queued.form, null, { today: UPLOAD_TODAY });
     if ("problems" in checked) throw new Error("not ready");
     await expect(
       createTrapSample(f.conn, checked.sample, f.staffer, async () => {

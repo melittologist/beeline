@@ -414,6 +414,23 @@ describe("a new trap sample", () => {
     expect(p.rows.filter((r) => r.kind === "new").map(reasons)).toEqual([["event_date_future"], ["latitude_range"], ["country_unknown"], ["trap_count_invalid"]]);
   });
 
+  it("says a new row's day after today once, whether its start or its end is the day, and not again as a form problem (beeline-3vs.13)", async () => {
+    const f = await uploadFixture();
+    const p = await plan(
+      f,
+      edit(await download(f), [], {
+        addRows: [
+          { ...ready, eventDate: "2999-01-01/2999-01-05" },
+          { ...ready, fieldNumber: "OBAS-00012", eventDate: `${CURRENT_SEASON - 1}-06-01/2999-01-05` },
+        ],
+      }),
+    );
+    const added = p.rows.filter((r) => r.kind === "new");
+    expect(added.map(reasons)).toEqual([["event_date_future"], ["event_date_future"]]);
+    // Nothing is queued to be made from a row that is held.
+    expect(added.every((r) => !r.create)).toBe(true);
+  });
+
   it("counts a change of the order of the collectors as a change, since the first is the primary", async () => {
     const f = await uploadFixture();
     await f.conn.run(`INSERT INTO sample_collector (sample_id, person_id, position) VALUES (${f.ids.sampleA}, ${f.staffer}, 2)`);

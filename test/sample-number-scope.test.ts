@@ -1,7 +1,11 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { beforeEach, describe, expect, it } from "vitest";
 import { checkTrapSample, createTrapSample, findNumberHolder, readNumberHolders, startMoveHolder, type NumberScope, type TrapSampleForm } from "../src/trap-sample.js";
-import { createMemoryDb, CURRENT_SEASON, insertCleanSample, rows } from "./helpers.js";
+import { createMemoryDb, CURRENT_SEASON, SEASON_LAST_DAY, insertCleanSample, rows } from "./helpers.js";
+
+/** `checkTrapSample` as of the last day of the season: the fixtures' summer days may still lie ahead of the real today. */
+const check = (conn: DuckDBConnection, form: TrapSampleForm, sampleId: number | null = null, options: Partial<Parameters<typeof checkTrapSample>[3]> = {}) =>
+  checkTrapSample(conn, form, sampleId, { today: SEASON_LAST_DAY, ...options });
 
 // A sample number is unique by what it is held to (beeline-ni5m.16): a series number within its program, a plain
 // number for its primary collector on the start day. Neither reads the sample's kind or method.
@@ -52,7 +56,7 @@ const made = (number: string, collector: number, day: string, program: number | 
   });
 
 const problemOf = async (over: Partial<TrapSampleForm>, sampleId: number | null = null) => {
-  const checked = await checkTrapSample(conn, form(over), sampleId);
+  const checked = await check(conn, form(over), sampleId);
   return "problems" in checked ? (checked.problems.sample_number ?? null) : null;
 };
 
@@ -133,11 +137,11 @@ describe("a sample that already shares its number stays editable", () => {
 
 describe("the check made when the sample is written", () => {
   it("refuses under the lock what the form let through", async () => {
-    const checked = await checkTrapSample(conn, form({ sample_number: "9" }));
+    const checked = await check(conn, form({ sample_number: "9" }));
     if (!("sample" in checked)) throw new Error("unexpected problems");
     await made("9", dan, DAY, null);
     expect(await createTrapSample(conn, checked.sample, null)).toBe("taken");
-    const other = await checkTrapSample(conn, form({ sample_number: "9", collectors: ["Eve"] }));
+    const other = await check(conn, form({ sample_number: "9", collectors: ["Eve"] }));
     if (!("sample" in other)) throw new Error("unexpected problems");
     expect(typeof (await createTrapSample(conn, other.sample, null))).toBe("number");
   });

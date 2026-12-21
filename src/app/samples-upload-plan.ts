@@ -688,7 +688,7 @@ export async function planSamples(db: Kysely<Database>, conn: DuckDBConnection, 
         county: full.get("county")!.fileText,
         locality: full.get("locality")!.fileText,
       };
-      const checked = await checkTrapSample(conn, form, null, { staff: true, people, holders, statePrograms, upload: true, methods: trapMethodCodes });
+      const checked = await checkTrapSample(conn, form, null, { staff: true, people, holders, statePrograms, upload: true, methods: trapMethodCodes, today });
       if ("problems" in checked) {
         for (const [field, sentence] of Object.entries(checked.problems) as Array<[keyof TrapSampleForm, string]>) {
           if (FORM_COLUMNS[field].some((c) => flagged.has(c))) continue;

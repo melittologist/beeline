@@ -3,6 +3,8 @@ import { matchCollectors, type MatchedCollector } from "./collector-match.js";
 import { withPrintRunLock } from "./print-run.js";
 import { en } from "./app/messages/en.js";
 import { labelsInRunSql } from "./labels-in-run.js";
+import { placeCode, placeCounty, problemWithPlace } from "./place-rules.js";
+import { isReadableDay, problemsWithDays } from "./sample-days.js";
 import { setSampleMethodRow } from "./sample-method-row.js";
 
 /**
@@ -608,15 +610,6 @@ export async function numberClashSentence(conn: DuckDBConnection, s: TrapSample,
   return holder === null ? `Sample number ${s.sample_number} was taken just now. Save again.` : numberTakenProblem(conn, scope, holder);
 }
 
-const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-function parseDate(s: string): string | null {
-  const m = DATE.exec(s.trim());
-  if (m === null) return null;
-  const d = new Date(`${m[0]}T00:00:00Z`);
-  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== m[0] ? null : m[0];
-}
-
 function parseNumber(s: string): number | null {
   if (s.trim() === "") return null;
   const n = Number(s.trim());
@@ -640,7 +633,10 @@ export async function checkTrapSample(
     statePrograms,
     upload = false,
     methods,
+    today,
   }: {
+    /** The day a day entered cannot be after: Oregon's today (`oregonToday`), or the day a samples file was planned on. Every caller says which, as `setSampleMethod` and `planSamples` are told theirs. */
+    today: string;
     staff?: boolean;
     /** The methods the form may name (`methodCodes` with `trapOnly`), read once by a caller that checks many forms. */
     methods?: readonly string[];
@@ -652,7 +648,7 @@ export async function checkTrapSample(
     statePrograms?: ReadonlyMap<string, number>;
     /** The form is a row of an uploaded file: a number a sample holds says which, and how to change it instead. */
     upload?: boolean;
-  } = {},
+  },
 ): Promise<{ sample: TrapSample } | { problems: FieldProblems }> {
   const problems: FieldProblems = {};
   const sampleNumber = form.sample_number.trim();
@@ -663,11 +659,17 @@ export async function checkTrapSample(
   const collectorIds = "problem" in matched ? [] : matched.collectors.map((c) => c.person_id);
   if ("problem" in matched) problems.collectors = matched.problem;
 
-  const start = parseDate(form.date_start);
-  if (start === null) problems.date_start = "The day the traps were set is needed.";
-  const end = form.date_end.trim() === "" ? start : parseDate(form.date_end);
-  if (end === null) problems.date_end = "The day the traps were collected is not a date.";
-  else if (start !== null && end < start) problems.date_end = "The traps were collected before they were set.";
+  // The rules for the days are shared with the method setter (src/sample-days.ts); the words are the form's own.
+  const startText = form.date_start.trim();
+  const endText = form.date_end.trim();
+  const wrongDays = problemsWithDays(startText, endText, today);
+  const start = isReadableDay(startText) ? startText : null;
+  const end = endText === "" ? start : isReadableDay(endText) ? endText : null;
+  if (wrongDays.start === "unreadable") problems.date_start = "The day the traps were set is needed.";
+  else if (wrongDays.start === "after_today") problems.date_start = "The traps cannot have been set after today.";
+  if (wrongDays.end === "unreadable") problems.date_end = "The day the traps were collected is not a date.";
+  else if (wrongDays.end === "before_start") problems.date_end = "The traps were collected before they were set.";
+  else if (wrongDays.end === "after_today") problems.date_end = "The traps cannot have been collected after today.";
 
   const method = form.method.trim();
   const offered = methods ?? (await methodCodes(conn, { trapOnly: true }));
@@ -691,10 +693,18 @@ export async function checkTrapSample(
     problems.uncertainty = "The uncertainty is a whole number of metres.";
   }
 
-  const country = form.country.trim();
-  const state = form.state_province.trim().toUpperCase();
+  // The place is judged by the place setter's rules (src/place-rules.ts). A blank county is allowed: the nightly fills it from the point.
+  const country = placeCode(form.country);
+  const state = placeCode(form.state_province);
+  const county = placeCounty(form.county);
   if (country === "") problems.country = "A country is needed.";
   if (state === "") problems.state_province = "A state or province is needed.";
+  if (country !== "" && state !== "") {
+    const wrongPlace = await problemWithPlace({ country, state_province: state, county }, async (code) =>
+      (await rows<{ country: string }>(conn, `SELECT country FROM atlas_region WHERE state_province = $1`, [code])).map((r) => r.country),
+    );
+    if (wrongPlace !== null) problems[wrongPlace.field] = wrongPlace.problem;
+  }
 
   // The program, where the form asks for it (beeline-3vs.12): one of the listed ones, by code.
   let programId: number | undefined;
@@ -729,7 +739,7 @@ export async function checkTrapSample(
       uncertainty_m: uncertainty,
       country,
       state_province: state,
-      county: form.county.trim() === "" ? null : form.county.trim(),
+      county,
       locality: form.locality.trim() === "" ? null : form.locality.trim(),
       ...(programId === undefined ? {} : { program_id: programId }),
     },

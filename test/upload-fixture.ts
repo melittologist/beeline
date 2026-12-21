@@ -10,7 +10,7 @@ import { ALL, EMPTY_QUERY, SPECIMEN_CSV_HEADER, STAFF_READER, hostNamesOnce, lis
 import { writeXlsx } from "../src/app/xlsx.js";
 import type { Layout } from "../src/app/upload-plan.js";
 import type { UploadArchive } from "../src/app/upload-archive.js";
-import { CURRENT_SEASON, createMemoryDb, insertCleanSample, SETTLED_SEASON, rows, scratchPaths } from "./helpers.js";
+import { CURRENT_SEASON, createMemoryDb, insertCleanSample, SEASON_LAST_DAY, SETTLED_SEASON, rows, scratchPaths } from "./helpers.js";
 import { openCopy, writeCopy } from "./promoted-store.js";
 import { openForFile } from "./close-stores.js";
 
@@ -18,7 +18,7 @@ import { openForFile } from "./close-stores.js";
  * The day the app's plans are made on, in the current season and after the fixtures' summer days, so that a test does
  * not depend on the date it runs on: collecting dates are held when they come after today (`event_date_future`).
  */
-export const UPLOAD_TODAY = `${CURRENT_SEASON}-12-31`;
+export const UPLOAD_TODAY = SEASON_LAST_DAY;
 
 const unusedInat: InatClient = {
   authorizeUrl: () => "unused",
