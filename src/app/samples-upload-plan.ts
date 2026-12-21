@@ -9,7 +9,8 @@ import type { Messages } from "./messages/index.js";
 import { readRefusalReads, type RowToPredict } from "./samples-upload-batch.js";
 import { distanceMetres, predictRefusals, type AreaValues, type ChangeUnit, type CollectorsPreview, type SampleFacts, type UnitChange } from "./samples-upload-change.js";
 import { AUTO_NUMBER_PLACEHOLDER, checkTrapSample, foldNumber, highestSeriesNumber, isProgramSeries, lookAlike, lookalikesAmong, methodCodes, readLookalikeCandidates, readNumberHolders, programOfSample, isSeriesNumber, readProgramSeriesTaken, readStatePrograms, seriesNumberProblem, type Lookalike, type LookalikeCandidate, type LookalikeFacts, type TrapSampleForm } from "../trap-sample.js";
-import { ALL, EMPTY_QUERY, STAFF_READER, alpha3Of, listSamples, type Reader } from "./listings.js";
+import { alpha3FromAlpha2 } from "../country-codes.js";
+import { ALL, EMPTY_QUERY, STAFF_READER, listSamples, type Reader } from "./listings.js";
 import { samplesFileRow } from "./sample-workbook.js";
 import { otherPrograms, programsOfNewState, type ChangedRecord, type OtherProgram } from "./upload-atlases.js";
 import {
@@ -424,10 +425,10 @@ function incomplete(unit: SamplesUnit, cells: UnitCells, today: string, isNew: b
   }
 }
 
-/** The store's country for a code the file gives: alpha-2 through the download's own table, backwards; alpha-3 as it is. */
+/** The store's country for a code the file gives: alpha-2 through the country table; alpha-3 as it is. */
 function storeCountry(code: string): string | null {
   const upper = code.toUpperCase();
-  if (/^[A-Z]{2}$/.test(upper)) return alpha3Of(upper) ?? null;
+  if (/^[A-Z]{2}$/.test(upper)) return alpha3FromAlpha2(upper) ?? null;
   return /^[A-Z]{3}$/.test(upper) ? upper : null;
 }
 

@@ -3,6 +3,7 @@ import type { Database } from "../model.js";
 import { upsertCorrections, type CorrectionEvent } from "../corrections.js";
 import { mirrorCorrections } from "./correction-store.js";
 import { changeSampleMethod, readMethodCodes } from "./sample-method.js";
+import { legacyFromAlpha3 } from "../country-codes.js";
 import { countyFollowsDistrict } from "../county-follows-district.js";
 
 /**
@@ -86,7 +87,7 @@ export async function loadSampleForStaff(db: Kysely<Database>, sampleId: number)
  * change nobody explained.
  */
 export function legacyCountry(code: string): string {
-  return ({ CAN: "CA", NZL: "NZ", MEX: "MX" } as Record<string, string>)[code] ?? code;
+  return legacyFromAlpha3(code);
 }
 
 interface StagingMember {

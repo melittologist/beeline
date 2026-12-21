@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { legacyFromAlpha3Sql } from "./country-codes.js";
 import { methodNamesTrapSql } from "./trap-method.js";
 import { duckdbReader } from "./person-change.js";
 import { readSampleHistoryParts, type SampleHistoryParts } from "./sample-change.js";
@@ -514,10 +515,12 @@ rows AS (
     ${t(ownRow("end_date", "startDayofYear", "CASE WHEN s.date_end > s.date_start THEN CAST(dayofyear(s.date_start) AS VARCHAR) END"))} AS "startDayofYear",
     ${t(ownRow("end_date", "endDayofYear", "CASE WHEN s.date_end > s.date_start THEN CAST(dayofyear(s.date_end) AS VARCHAR) END"))} AS "endDayofYear",
     -- The legacy file's country is the short name its places file gives a
-    -- country — USA, but CA and NZ — where Beeline keeps ISO alpha-3 codes.
+    -- country — USA, but CA, MX and NZ — where Beeline keeps ISO alpha-3 codes
+    -- (src/country-codes.ts). USA stays USA on purpose: the file is compared
+    -- with old Beeline's own.
     -- Where staff set the sample's point, its country, state and county went
     -- with it (src/derive-area.ts): the sample's, whatever each row said.
-    ${t(ownRow('"country" AND slc.sample_id IS NULL', "country", "CASE s.country WHEN 'CAN' THEN 'CA' WHEN 'NZL' THEN 'NZ' WHEN 'MEX' THEN 'MX' ELSE s.country END"))} AS "country",
+    ${t(ownRow('"country" AND slc.sample_id IS NULL', "country", legacyFromAlpha3Sql("s.country")))} AS "country",
     ${t(ownRow('"stateProvince" AND slc.sample_id IS NULL', "stateProvince", "s.state_province"))} AS "stateProvince",
     -- Where the county follows the district, a row keeps its own record's county only where the old records disagree
     -- about the point and the row also carries its own point, which is where the sample's point is an imported old
