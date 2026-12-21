@@ -266,7 +266,7 @@ export function staffNotes(
     if (willRecord !== undefined && (!applied || did === undefined)) {
       if (applied) parts.push(n.notRecordedNow);
       for (const l of applied ? [] : willRecord) {
-        parts.push(n.willRecord(l.name, n.detail(by(l.determinerName), l.isExpert, dateText(l.determinedOn, l.precision))));
+        parts.push((l.adopt === undefined ? n.willRecord : n.willRecordNewName)(l.name, n.detail(by(l.determinerName), l.isExpert, dateText(l.determinedOn, l.precision))));
         // A change in the expert columns by someone staff have not marked for the name is recorded as a volunteer's.
         if (l.block === "expert" && !l.isExpert) parts.push(n.willCountAsVolunteers(by(l.determinerName)));
       }

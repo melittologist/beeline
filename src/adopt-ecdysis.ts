@@ -1,4 +1,6 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
+import { CompiledQuery, sql, type Kysely, type Transaction } from "kysely";
+import type { Database } from "./model.js";
 import { rebuildExpertCoverage } from "./expert-coverage.js";
 import { matchAndFileAnimals } from "./load-ecdysis-taxonomy.js";
 
@@ -32,24 +34,16 @@ import { matchAndFileAnimals } from "./load-ecdysis-taxonomy.js";
  * after, as every writer of the tree does.
  */
 
-export interface AdoptedName {
-  name: string;
-  rank: string;
-  tid: number;
-  /** Ancestors created on the way up, nearest first. */
-  ancestors: string[];
-}
 
-export async function adoptEcdysisNames(conn: DuckDBConnection, names: readonly string[]): Promise<AdoptedName[]> {
-  if (names.length === 0) return [];
-  const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
-  await conn.run(`CREATE OR REPLACE TEMP TABLE adopt_request AS
-                  SELECT DISTINCT name FROM (VALUES ${names.map((n) => `(${literal(n)})`).join(", ")}) v(name)`);
-  // The names to adopt: one accepted Ecdysis insect name at the spelling, no
-  // node spelled so at any rank, not a subspecies, nothing but ASCII, and not
-  // one of the genera Ecdysis spells like a subgenus (src/load-ecdysis-taxonomy.ts).
-  await conn.run(`
-    CREATE OR REPLACE TEMP TABLE adopt_start AS
+/**
+ * The rules for which names are adopted, as SQL that both adoptEcdysisNames (which writes) and adoptableNames (which only reads, so the
+ * staff upload's preview can say what applying will add) are built from: the two cannot disagree about a name. Each reads a relation
+ * `adopt_request(name)`: a temp table in one, a CTE in the other.
+ *
+ * The names to adopt: one accepted Ecdysis insect name at the spelling, no node spelled so at any rank, not a subspecies, nothing but
+ * ASCII, and not one of the genera Ecdysis spells like a subgenus (src/load-ecdysis-taxonomy.ts).
+ */
+const ADOPT_START_SELECT = `
     SELECT t.tid, t.name
     FROM adopt_request q
     JOIN ecdysis_taxon t ON t.name = q.name AND t.status = 'accepted'
@@ -57,13 +51,14 @@ export async function adoptEcdysisNames(conn: DuckDBConnection, names: readonly 
       AND t.name = regexp_replace(t.name, '[^ -~]', '', 'g')
       AND NOT (t.rank = 'genus' AND t.name LIKE '%(%')
       AND NOT EXISTS (SELECT 1 FROM animal a WHERE a.scientific_name = q.name)
-      AND (SELECT count(*) FROM ecdysis_taxon u WHERE u.name = q.name AND u.status = 'accepted') = 1`);
-  // Each one's chain up to the nearest node the tree holds. The walk stops at
-  // a held node, so the anchor is the last step and everything below it is
-  // to be created.
-  await conn.run(`
-    CREATE OR REPLACE TEMP TABLE adopt_chain AS
-    WITH RECURSIVE held AS (
+      AND (SELECT count(*) FROM ecdysis_taxon u WHERE u.name = q.name AND u.status = 'accepted') = 1`;
+
+/**
+ * Each one's chain up to the nearest node the tree holds: the CTEs `held` and `up`, reading `adopt_start`. The walk stops at a held
+ * node, so the anchor is the last step and everything below it is to be created.
+ */
+const ADOPT_CHAIN_CTES = `
+    held AS (
       SELECT a.ecdysis_tid AS tid, a.entity_id FROM animal a WHERE a.ecdysis_tid IS NOT NULL
       UNION ALL
       SELECT t.tid, a.entity_id
@@ -77,9 +72,81 @@ export async function adoptEcdysisNames(conn: DuckDBConnection, names: readonly 
       SELECT up.start, t.admitted_parent_tid, up.depth + 1, (SELECT min(h.entity_id) FROM held h WHERE h.tid = t.admitted_parent_tid)
       FROM up JOIN ecdysis_taxon t ON t.tid = up.tid
       WHERE up.node IS NULL AND t.admitted_parent_tid IS NOT NULL
-    )
+    )`;
+const ADOPT_CHAIN_SELECT = `
     SELECT up.*, t.rank, t.name, t.author, r.ordinal
-    FROM up JOIN ecdysis_taxon t ON t.tid = up.tid JOIN animal_rank r ON r.rank = t.rank`);
+    FROM up JOIN ecdysis_taxon t ON t.tid = up.tid JOIN animal_rank r ON r.rank = t.rank`;
+
+const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
+const valuesOf = (names: readonly string[]) => `(VALUES ${names.map((n) => `(${literal(n)})`).join(", ")}) v(name)`;
+
+/** A name the tree lacks and adoptEcdysisNames would add: its Ecdysis id, and the node of the tree it would hang from. */
+export interface AdoptableName {
+  tid: number;
+  rank: string;
+  /** The nearest node the tree already holds on the way up from the name, which any mark covering that node covers the name under. */
+  under: number;
+}
+
+/**
+ * Which of these names adoptEcdysisNames would adopt, worked out without writing anything: the names that pass its rules and whose
+ * chain of ancestors reaches a node the tree holds. A name it would not adopt is not in the result. What the adoption itself then
+ * declines (a node whose Ecdysis family differs from the family of the node it would hang under) is not seen here; the caller
+ * learns of those when it adopts, and treats a name that did not come in as the plan having changed.
+ */
+export async function adoptableNames(db: Kysely<Database> | Transaction<Database>, names: readonly string[]): Promise<Map<string, AdoptableName>> {
+  const out = new Map<string, AdoptableName>();
+  const CHUNK = 500;
+  const distinct = [...new Set(names)];
+  for (let i = 0; i < distinct.length; i += CHUNK) {
+    const r = await sql<{ name: string; tid: bigint | number; rank: string; under: bigint | number }>`${sql.raw(`
+      WITH RECURSIVE adopt_request AS (SELECT name FROM ${valuesOf(distinct.slice(i, i + CHUNK))}),
+      adopt_start AS (${ADOPT_START_SELECT}),
+      ${ADOPT_CHAIN_CTES},
+      chain AS (${ADOPT_CHAIN_SELECT})
+      SELECT s.name, s.tid, t.rank,
+             (SELECT c.node FROM chain c WHERE c.start = s.name AND c.node IS NOT NULL ORDER BY c.depth LIMIT 1) AS under
+      FROM adopt_start s JOIN ecdysis_taxon t ON t.tid = s.tid
+      WHERE EXISTS (SELECT 1 FROM chain c WHERE c.start = s.name AND c.node IS NOT NULL)
+        -- A name whose Ecdysis id a node already holds under another spelling is not one to add.
+        AND NOT EXISTS (SELECT 1 FROM chain c WHERE c.start = s.name AND c.depth = 0 AND c.node IS NOT NULL)`)}`.execute(db);
+    for (const x of r.rows) out.set(x.name, { tid: Number(x.tid), rank: x.rank, under: Number(x.under) });
+  }
+  return out;
+}
+
+/**
+ * adoptEcdysisNames inside a Kysely transaction, which is how the web app writes. The adoption is raw SQL over several statements and
+ * temp tables (and runs the tree's filing, src/load-ecdysis-taxonomy.ts), written for a DuckDB connection, and Kysely's transaction
+ * holds a connection of its own that it does not hand out. Rather than port that SQL, this gives it an object with the one method it
+ * uses, `run`, which sends each statement through the transaction (`executeQuery` with a raw query goes to the driver's own
+ * `connection.run`, parameters and all), so everything lands in that transaction and rolls back with it. Temp tables belong to the
+ * transaction's connection, so they go with it too. The rows come back as arrays, which is what the caller reads.
+ */
+export function adoptEcdysisNamesIn(trx: Transaction<Database>, names: readonly string[]): Promise<AdoptedName[]> {
+  const asConnection = {
+    run: async (statement: string, params?: unknown[]) => {
+      const result = await trx.executeQuery(CompiledQuery.raw(statement, params ?? []));
+      const rows = result.rows.map((row) => Object.values(row as Record<string, unknown>));
+      return { getRows: async () => rows };
+    },
+  };
+  return adoptEcdysisNames(asConnection as unknown as DuckDBConnection, names);
+}
+
+export interface AdoptedName {
+  name: string;
+  rank: string;
+  tid: number;
+  /** Ancestors created on the way up, nearest first. */
+  ancestors: string[];
+}
+
+export async function adoptEcdysisNames(conn: DuckDBConnection, names: readonly string[]): Promise<AdoptedName[]> {
+  if (names.length === 0) return [];
+  await conn.run(`CREATE OR REPLACE TEMP TABLE adopt_request AS SELECT DISTINCT name FROM ${valuesOf(names)}`);
+  await conn.run(`CREATE OR REPLACE TEMP TABLE adopt_start AS ${ADOPT_START_SELECT}`);
+  await conn.run(`CREATE OR REPLACE TEMP TABLE adopt_chain AS WITH RECURSIVE ${ADOPT_CHAIN_CTES} ${ADOPT_CHAIN_SELECT}`);
   // Only chains that reached the tree are adopted.
   await conn.run(`
     CREATE OR REPLACE TEMP TABLE adopt_reached AS

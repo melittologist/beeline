@@ -1,0 +1,245 @@
+import { describe as describeInOrder, expect, it } from "vitest";
+import { en } from "../src/app/messages/en.js";
+import { NOTE_COLUMN, planUpload } from "../src/app/upload-plan.js";
+import { determinationPlan, recordWithAdoptions } from "../src/app/upload-determinations.js";
+import { adoptableNames } from "../src/adopt-ecdysis.js";
+import { CURRENT_SEASON, markEveryName, rows } from "./helpers.js";
+import { UPLOAD_TODAY, edited, matrixOf, uploadFixture, type UploadFixture } from "./upload-fixture.js";
+
+/**
+ * A name the tree lacks and Ecdysis accepts, in the expert columns of the staff file, is added to the tree when the file is applied,
+ * and the determination is recorded against it (beeline-gfyv). In the volunteer's columns it is still held.
+ *
+ * The Ecdysis rows are made up, in the shape of the real thesaurus: Apidae (a node the fixture adds), Bombus (the fixture's genus,
+ * which the thesaurus files under Apidae), and the names each test asks for.
+ */
+const describe = describeInOrder.concurrent;
+
+const ORIGIN = "http://localhost:3054";
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const p = en.uploads.page;
+const n = en.uploads.notes;
+const IN = (month: string) => `${CURRENT_SEASON}-${month}`;
+
+/** [tid, rank, name, status, accepted tid, parent tid] */
+const THESAURUS: Array<[number, string, string, "accepted" | "synonym", number, number | null]> = [
+  [1000, "family", "Apidae", "accepted", 1000, null],
+  [1001, "genus", "Bombus", "accepted", 1001, 1000],
+  [1002, "species", "Bombus sonorus", "accepted", 1002, 1001],
+  [1003, "genus", "Exomalopsis", "accepted", 1003, 1000],
+  [1004, "species", "Exomalopsis solidaginis", "accepted", 1004, 1003],
+  [1005, "species", "Bombus oldname", "synonym", 1002, 1001],
+  [1006, "subspecies", "Bombus sonorus alba", "accepted", 1006, 1002],
+  [1007, "species", "Bombus dupe", "accepted", 1007, 1001],
+  [1008, "species", "Bombus dupe", "accepted", 1008, 1001],
+];
+
+async function withEcdysis(): Promise<UploadFixture> {
+  const f = await uploadFixture();
+  await f.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('family', 'Apidae')`);
+  for (const [tid, rank, name, status, accepted, parent] of THESAURUS) {
+    await f.conn.run(
+      `INSERT INTO ecdysis_taxon (tid, rank, name, status, accepted_tid, parent_tid, admitted_parent_tid, fetched_on)
+       VALUES (${tid}, '${rank}', '${name}', '${status}', ${accepted}, ${parent ?? "NULL"}, ${status === "accepted" ? (parent ?? "NULL") : "NULL"}, DATE '2026-12-01')`,
+    );
+  }
+  return f;
+}
+
+const upload = (f: UploadFixture, file: Uint8Array) => {
+  const body = new FormData();
+  body.set("file", new File([file as BlobPart], "determinations.xlsx", { type: XLSX }));
+  return f.app.request("/specimens/upload", { method: "POST", headers: { origin: ORIGIN }, body });
+};
+
+async function preview(f: UploadFixture, bytes: Uint8Array) {
+  const res = await upload(f, bytes);
+  expect(res.status).toBe(303);
+  const href = res.headers.get("location")!;
+  const html = await (await f.app.request(href)).text();
+  return { href, html, digest: /name="digest" value="([0-9a-f]+)"/.exec(html)?.[1] ?? null };
+}
+
+const record = (f: UploadFixture, href: string, digest: string) => {
+  const body = new FormData();
+  body.set("digest", digest);
+  return f.app.request(`${href}/apply-determinations`, { method: "POST", headers: { origin: ORIGIN }, body });
+};
+
+async function notesOf(f: UploadFixture, href: string): Promise<Map<string, string>> {
+  const m = matrixOf(new Uint8Array(await (await f.app.request(`${href}/notes`)).arrayBuffer()));
+  const note = m[0]!.indexOf(NOTE_COLUMN);
+  const at = m[0]!.indexOf("specimenId");
+  return new Map(m.slice(1).map((r) => [r[at]!, r[note] ?? ""]));
+}
+
+async function person(f: UploadFixture, name: string, expert = false): Promise<number> {
+  const [given, family] = name.split(" ");
+  const [[id]] = (await rows(f.conn, `INSERT INTO person (display_name, given_name, family_name) VALUES ('${name}', '${given}', '${family}') RETURNING entity_id`)) as [[number]];
+  if (expert) await markEveryName(f.conn, id);
+  return id;
+}
+
+async function specimen(f: UploadFixture, number: number): Promise<number> {
+  const [[id]] = (await rows(f.conn, `INSERT INTO specimen (sample_id, specimen_number, field_number) VALUES (${f.ids.sampleA}, ${number}, 'OBA1${number}') RETURNING entity_id`)) as [[number]];
+  return id;
+}
+
+const planOf = async (f: UploadFixture, bytes: Uint8Array) => {
+  const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+  if (!parsed.ok) throw new Error("refused");
+  return determinationPlan(f.db, parsed.plan);
+};
+
+const animalCount = async (f: UploadFixture) => Number((await rows(f.conn, "SELECT count(*) FROM animal"))[0]![0]);
+const written = async (f: UploadFixture) =>
+  (await rows(f.conn, `SELECT d.specimen_id, a.scientific_name, d.is_expert FROM determination d JOIN animal a ON a.entity_id = d.animal_id WHERE d.channel = 'worksheet_import' ORDER BY d.entity_id`)).map((r) => r.map(String));
+
+/** The expert's columns for a2, which has no determination. */
+const expertSays = (f: UploadFixture, name: string, by = "Ed Expert") => ({ id: f.ids.a2, set: { scientificName: name, identifiedBy: by, dateIdentified: IN("08") } });
+
+describe("a name the tree lacks and Ecdysis accepts, in the expert's columns", () => {
+  it("is ready in the preview, which says it will be added, and planning writes nothing", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const before = await animalCount(f);
+    const { href, digest, html } = await preview(f, edited(await f.file(), [expertSays(f, "Bombus sonorus")]));
+    expect(digest).not.toBeNull();
+    expect(html).toContain(p.determinationsRecord(1));
+    const notes = await notesOf(f, href);
+    expect(notes.get(String(f.ids.a2))).toContain(n.willRecordNewName("Bombus sonorus", n.detail("Ed Expert", true, IN("08"))));
+    expect(await animalCount(f)).toBe(before);
+    expect(await rows(f.conn, "SELECT count(*) FROM determination WHERE channel = 'worksheet_import'")).toEqual([[0n]]);
+  });
+
+  it("is added when applied, under the genus, with its Ecdysis id, and the determination is recorded against it", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const { href, digest } = await preview(f, edited(await f.file(), [expertSays(f, "Bombus sonorus")]));
+    const res = await record(f, href, digest!);
+    expect(res.status).toBe(303);
+    expect(await rows(f.conn, `SELECT s.rank, CAST(s.ecdysis_tid AS INTEGER), g.scientific_name FROM animal s JOIN animal g ON g.entity_id = s.parent_id WHERE s.scientific_name = 'Bombus sonorus'`)).toEqual([["species", 1002, "Bombus"]]);
+    expect(await written(f)).toEqual([[String(f.ids.a2), "Bombus sonorus", "true"]]);
+    expect(await rows(f.conn, "SELECT count(*) FROM upload_applied")).toEqual([[1n]]);
+    expect(await rows(f.conn, "SELECT count(*) FROM animal_ecdysis_stale")).toEqual([[0n]]);
+  });
+
+  it("brings in a genus the tree lacks with the species, and two rows with one new name add it once", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const a4 = await specimen(f, 7);
+    const bytes = edited(await f.file(), [
+      expertSays(f, "Exomalopsis solidaginis"),
+      { id: a4, set: { scientificName: "Exomalopsis solidaginis", identifiedBy: "Ed Expert", dateIdentified: IN("08") } },
+    ]);
+    const { href, digest } = await preview(f, bytes);
+    expect(digest).not.toBeNull();
+    expect((await record(f, href, digest!)).status).toBe(303);
+    expect(await rows(f.conn, `SELECT rank, scientific_name FROM animal WHERE scientific_name LIKE 'Exomalopsis%' ORDER BY rank DESC`)).toEqual([["species", "Exomalopsis solidaginis"], ["genus", "Exomalopsis"]]);
+    expect((await written(f)).map((r) => r[1])).toEqual(["Exomalopsis solidaginis", "Exomalopsis solidaginis"]);
+  });
+
+  it("is added as a genus, when the file names only the genus", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const { href, digest } = await preview(f, edited(await f.file(), [expertSays(f, "Exomalopsis")]));
+    expect((await record(f, href, digest!)).status).toBe(303);
+    expect(await written(f)).toEqual([[String(f.ids.a2), "Exomalopsis", "true"]]);
+  });
+
+  it("changes the plan's digest when the set of names to add changes", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const bytes = edited(await f.file(), [expertSays(f, "Bombus sonorus")]);
+    const one = await planOf(f, bytes);
+    await f.conn.run("UPDATE ecdysis_taxon SET tid = 2002, accepted_tid = 2002 WHERE tid = 1002");
+    const other = await planOf(f, bytes);
+    expect(one.lines).toHaveLength(1);
+    expect(other.lines).toHaveLength(1);
+    expect(other.digest).not.toBe(one.digest);
+  });
+});
+
+describe("what stays held", () => {
+  it("the same name in the volunteer's columns", async () => {
+    const f = await withEcdysis();
+    await person(f, "Pat Plain");
+    const bytes = edited(await f.file(), [{ id: f.ids.a2, set: { volunteerScientificName: "Bombus sonorus", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("08") } }]);
+    const plan = await planOf(f, bytes);
+    expect(plan.lines).toEqual([]);
+    expect(plan.plan.held.map((h) => h.reason)).toEqual(["staff_name_unknown"]);
+  });
+
+  it.each([
+    ["a subspecies", "Bombus sonorus alba", "staff_subspecies_unknown"],
+    ["a synonym in Ecdysis", "Bombus oldname", "staff_name_unknown"],
+    ["a name with two accepted entries", "Bombus dupe", "staff_name_unknown"],
+    ["a name Ecdysis does not hold", "Bombus nonesuch", "staff_name_unknown"],
+    ["a name the reader holds", "Bombus sonorus group", "staff_name_species_group"],
+  ])("%s", async (_what, name, reason) => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const plan = await planOf(f, edited(await f.file(), [expertSays(f, name)]));
+    expect(plan.lines).toEqual([]);
+    expect(plan.plan.held.map((h) => h.reason)).toEqual([reason]);
+  });
+});
+
+describe("the preview and the apply use one rule", () => {
+  it("adoptableNames leaves out what adoptEcdysisNames would refuse, and does not write", async () => {
+    const f = await withEcdysis();
+    const before = await animalCount(f);
+    const found = await adoptableNames(f.db, ["Bombus sonorus", "Bombus oldname", "Bombus dupe", "Bombus sonorus alba", "Bombus vosnesenskii", "Exomalopsis"]);
+    expect([...found.keys()]).toEqual(["Bombus sonorus", "Exomalopsis"]);
+    expect(found.get("Bombus sonorus")).toMatchObject({ tid: 1002, rank: "species" });
+    expect(await animalCount(f)).toBe(before);
+  });
+
+  it("writes nothing, and shows the preview again, when the name stopped being one Ecdysis accepts after the preview", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const { href, digest } = await preview(f, edited(await f.file(), [expertSays(f, "Bombus sonorus")]));
+    await f.conn.run("UPDATE ecdysis_taxon SET status = 'synonym', accepted_tid = 1001, admitted_parent_tid = NULL WHERE tid = 1002");
+    const before = await animalCount(f);
+    const res = await record(f, href, digest!);
+    expect(res.status).not.toBe(303);
+    expect(await animalCount(f)).toBe(before);
+    expect(await written(f)).toEqual([]);
+    expect(await rows(f.conn, "SELECT count(*) FROM upload_applied")).toEqual([[0n]]);
+  });
+
+  it("uses the node someone else added in the meantime, when exactly one spells the name", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const parsed = await planUpload(f.db, edited(await f.file(), [expertSays(f, "Bombus sonorus")]), { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    const plan = await determinationPlan(f.db, parsed.plan);
+    await f.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id) SELECT 'species', 'Bombus sonorus', entity_id FROM animal WHERE scientific_name = 'Bombus'`);
+    const rec = { fileName: "x.xlsx", uploadedAt: new Date(), sheet: "specimens", now: new Date(), uploadId: 1 };
+    expect(await f.db.transaction().execute((trx) => recordWithAdoptions(trx, plan.lines, rec))).toBe(true);
+    expect(await rows(f.conn, "SELECT count(*) FROM animal WHERE scientific_name = 'Bombus sonorus'")).toEqual([[1n]]);
+    expect(await written(f)).toEqual([[String(f.ids.a2), "Bombus sonorus", "true"]]);
+  });
+
+  it("rolls the new nodes back with the rest when recording is refused", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const parsed = await planUpload(f.db, edited(await f.file(), [expertSays(f, "Bombus sonorus")]), { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    const plan = await determinationPlan(f.db, parsed.plan);
+    // A determination arrives on the specimen after the plan.
+    await f.conn.run(
+      `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_name, verbatim_identification, sex, determined_on)
+       SELECT ${f.ids.a2}, entity_id, true, 'worksheet_import', 'Someone', 'Bombus', 'female', DATE '2024-05-03' FROM animal WHERE scientific_name = 'Bombus'`,
+    );
+    const before = await animalCount(f);
+    const rec = { fileName: "x.xlsx", uploadedAt: new Date(), sheet: "specimens", now: new Date(), uploadId: 1 };
+    await expect(
+      f.db.transaction().execute(async (trx) => {
+        const done = await recordWithAdoptions(trx, plan.lines, rec);
+        if (!done) throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+    expect(await animalCount(f)).toBe(before);
+  });
+});

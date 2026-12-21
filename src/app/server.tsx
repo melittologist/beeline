@@ -116,7 +116,7 @@ import {
   type ParsedUpload,
 } from "./upload-plan.js";
 import { draftPlan, draftState, fileSpecimenIds, type DraftWho } from "./upload-drafts.js";
-import { determinationPlan, recordDeterminations, recordedRows, type RecordedRow } from "./upload-determinations.js";
+import { determinationPlan, recordWithAdoptions, recordedRows, type RecordedRow } from "./upload-determinations.js";
 import { notesFile, samplesClaimedSummary, samplesNotes, staffNotes, volunteerNotes } from "./upload-notes.js";
 import { canAnnotate } from "./xlsx-annotate.js";
 import { ownIdentifications, ownVersion, withOwnIdentification } from "./own-identification.js";
@@ -3599,7 +3599,7 @@ export function createApp({
         const now = new Date();
         return db.transaction().execute(async (trx) => {
           await trx.insertInto("upload_applied").values({ upload_id: row.entity_id, applied_by: row.uploaded_by, applied_at: now.toISOString(), draft_count: dets.lines.length }).execute();
-          const done = await recordDeterminations(trx, dets.lines, { uploadId: row.entity_id, fileName: row.file_name, uploadedAt: new Date(row.uploaded_at), sheet: kept.upload.sheetName, now });
+          const done = await recordWithAdoptions(trx, dets.lines, { uploadId: row.entity_id, fileName: row.file_name, uploadedAt: new Date(row.uploaded_at), sheet: kept.upload.sheetName, now });
           // Throwing rolls back the row saying the upload was applied with the rest.
           if (!done) throw new StalePlan();
           return true;

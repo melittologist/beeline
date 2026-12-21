@@ -3460,6 +3460,9 @@ export const en = {
       detail: (by: string, expert: boolean, date: string) =>
         `${by === "" ? "no determiner" : `${by}, ${expert ? "an expert" : "not an expert"}`}${date === "" ? ", no date identified" : `, identified ${date}`}`,
       willRecord: (name: string, detail: string) => `Will be recorded as a new determination: ${name}, by ${detail}.`,
+      /** For a name the tree lacks and Ecdysis accepts, which applying adds to Beeline's list before it records the determination. */
+      willRecordNewName: (name: string, detail: string) =>
+        `Will be recorded as a new determination: ${name} (a name Beeline will add from Ecdysis), by ${detail}.`,
       /** Added to willRecord for a change in the expert columns whose determiner is not marked as an expert for the name. */
       willCountAsVolunteers: (by: string) =>
         `${by === "" ? "It has no determiner" : `${by} is not marked as an expert for this name`}, so it will count as a volunteer's determination, not an expert's.`,
