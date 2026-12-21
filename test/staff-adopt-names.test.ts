@@ -240,7 +240,8 @@ describe("the preview and the apply use one rule", () => {
     await f.conn.run("UPDATE ecdysis_taxon SET status = 'synonym', accepted_tid = 1001, admitted_parent_tid = NULL WHERE tid = 1002");
     const before = await animalCount(f);
     const res = await record(f, href, digest!);
-    expect(res.status).not.toBe(303);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain(p.determinationsChanged);
     expect(await animalCount(f)).toBe(before);
     expect(await written(f)).toEqual([]);
     expect(await rows(f.conn, "SELECT count(*) FROM upload_applied")).toEqual([[0n]]);
