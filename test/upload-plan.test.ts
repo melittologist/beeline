@@ -507,7 +507,9 @@ describe("a unit is listed only when it is complete", () => {
       const f = await sharedUploadFixture();
       for (const word of DETERMINATION_SEXES) expect((await edit(f, { sex: word, caste: "" })).differences, word).toHaveLength(word === "female" ? 0 : 1);
       expect((await edit(f, { sex: "" })).differences).toHaveLength(1);
-      for (const bad of ["queen", "f", "unknown"]) expect(heldOf(await edit(f, { sex: bad }), "sex_unknown"), bad).toHaveLength(1);
+      for (const bad of ["fem", "unknown"]) expect(heldOf(await edit(f, { sex: bad }), "sex_unknown"), bad).toHaveLength(1);
+      // The staff file also reads the one-letter words and a caste word (src/determination-fields.ts): these are not held.
+      for (const word of ["queen", "f", "m"]) expect(heldOf(await edit(f, { sex: word, caste: "" }), "sex_unknown"), word).toEqual([]);
     });
 
     it("is judged on Beeline's own value for a column the file is not read for, so an edit there cannot hold it", async () => {
@@ -524,7 +526,10 @@ describe("a unit is listed only when it is complete", () => {
 
     it("needs a caste Beeline knows, or none", async () => {
       const f = await sharedUploadFixture();
-      for (const bad of ["king", "queen", "w"]) expect(heldOf(await edit(f, { caste: bad }), "caste_unknown"), bad).toHaveLength(1);
+      for (const bad of ["king", "w"]) expect(heldOf(await edit(f, { caste: bad }), "caste_unknown"), bad).toHaveLength(1);
+      // "queen" is read as gyne.
+      expect(heldOf(await edit(f, { caste: "queen" }), "caste_unknown")).toEqual([]);
+      expect((await edit(f, { caste: "queen" })).differences).toHaveLength(1);
       expect((await edit(f, { caste: "worker" })).differences).toHaveLength(1);
       expect((await edit(f, { caste: "gyne" })).differences).toHaveLength(1);
     });

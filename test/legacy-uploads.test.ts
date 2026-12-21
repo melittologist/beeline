@@ -289,6 +289,15 @@ describe("a changed identification is recorded with no date", () => {
     expect(dets.lines.map((l) => [l.name, l.determinedOn, l.precision, l.determinerName])).toEqual([["Bombus", null, null, "Dee Determiner"]]);
   });
 
+  it("takes the readings of src/determination-fields.ts: a sex of f with a caste of queen is recorded as female and gyne", async () => {
+    const f = await uploadFixture();
+    const matrix = await exportMatrix(f);
+    const compared = await plan(f, edit(matrix, { [A1]: { sex: "f", caste: "queen" } }));
+    expect(compared.held.filter((h) => h.reason === "sex_unknown" || h.reason === "caste_unknown")).toEqual([]);
+    const dets = await determinationPlan(f.db, compared);
+    expect(dets.lines.map((l) => [l.specimenId, l.sex, l.caste])).toEqual([[f.ids.a1, "female", "gyne"]]);
+  });
+
   it("is recorded through the app, from the CSV, as a new determination with no date", async () => {
     const f = await uploadFixture();
     const matrix = await exportMatrix(f);

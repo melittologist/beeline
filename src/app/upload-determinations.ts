@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
+import { readSexAndCaste } from "../determination-fields.js";
 import { linesCountingAsExpert } from "../expert-determiners.js";
 import { nameStaffBlocks } from "./listings.js";
 import { adoptEcdysisNamesIn } from "../adopt-ecdysis.js";
@@ -85,6 +86,8 @@ export interface DeterminationLine {
   qualifier: string | null;
   sex: string | null;
   caste: string | null;
+  /** The sex and caste cells as the file says them (or Beeline's own, for a column the file lacks), lower case: what the note compares the recorded sex and caste with. Not part of the digest. */
+  said?: { sex: string | null; caste: string | null };
   determinerId: number | null;
   determinerName: string | null;
   /**
@@ -538,7 +541,7 @@ async function planOn(
       const cell = cellOf(d, column);
       return cell === undefined ? now : textOf(cell.value) || null;
     };
-    const sex = keep("sex", was?.sex ?? null);
+    const sexCell = keep("sex", was?.sex ?? null);
     // In old Beeline's format a qualifier is written inside the name ("Lasioglossum nr. tenax"), so a new name has none of the earlier one's.
     // A volunteer's name has no qualifier column: the earlier one's goes only with the earlier name.
     const qualifier = inlineQualifier ?? ((legacy || d.unit === "volunteer_determination") && nameChanged ? null : baseQualifier);
@@ -549,7 +552,16 @@ async function planOn(
       continue;
     }
     // With the caste column, the file's cell. Without it, the standing caste is carried over only while the bee is the same name and sex.
-    const caste = cellOf(d, "caste") !== undefined ? textOf(cellOf(d, "caste")!.value) || null : was !== undefined && !nameChanged && !changed(d, "sex") ? was.caste : null;
+    const casteCell = cellOf(d, "caste") !== undefined ? textOf(cellOf(d, "caste")!.value) || null : was !== undefined && !nameChanged && !changed(d, "sex") ? was.caste : null;
+    // What is recorded is what the reader makes of the two cells (src/determination-fields.ts): "f" is female, "queen" is gyne, a caste word in
+    // the sex column is the caste, and a caste with no sex gives the sex. The plan has already held a pair the reader refuses, and a standing
+    // determination satisfies the same CHECK, so a hold here is not expected; it is held all the same.
+    const said = readSexAndCaste(sexCell, casteCell);
+    if (said.kind === "hold") {
+      hold(d, said.code, said.code === "sex_unknown" ? "sex" : "caste", `${sexCell ?? ""}\n${casteCell ?? ""}`);
+      continue;
+    }
+    const { sex, caste } = said;
     const dateCell = cellOf(d, "dateIdentified");
     let determinedOn: string | null;
     let precision: "month" | "year" | null;
@@ -589,6 +601,7 @@ async function planOn(
       qualifier,
       sex,
       caste,
+      said: { sex: sexCell, caste: casteCell },
       determinerId,
       determinerName,
       isExpert: false,

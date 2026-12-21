@@ -266,7 +266,10 @@ export function staffNotes(
     if (willRecord !== undefined && (!applied || did === undefined)) {
       if (applied) parts.push(n.notRecordedNow);
       for (const l of applied ? [] : willRecord) {
-        parts.push((l.adopt === undefined ? n.willRecord : n.willRecordNewName)(l.name, n.detail(by(l.determinerName), l.isExpert, dateText(l.determinedOn, l.precision))));
+        // Where the sex and caste recorded are not what the cells say ("f", "queen", a caste that gives the sex), the note says what they are.
+        const asCells = l.said === undefined || ((l.said.sex ?? "") === (l.sex ?? "") && (l.said.caste ?? "") === (l.caste ?? ""));
+        const detail = n.detail(by(l.determinerName), l.isExpert, dateText(l.determinedOn, l.precision)) + (asCells ? "" : n.recordedAs(l.sex, l.caste));
+        parts.push((l.adopt === undefined ? n.willRecord : n.willRecordNewName)(l.name, detail));
         // A change in the expert columns by someone staff have not marked for the name is recorded as a volunteer's.
         if (l.block === "expert" && !l.isExpert) parts.push(n.willCountAsVolunteers(by(l.determinerName)));
       }
