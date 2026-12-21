@@ -99,7 +99,10 @@ describe("sample_state", () => {
     const dir = await mkdtemp(join(tmpdir(), "migration-0142-"));
     await copyFile(join(MIGRATIONS_DIR, "0142-sample-change.sql"), join(dir, "9999-under-test.sql"));
     expect(await migrate(conn, { dir })).toEqual(["9999-under-test.sql"]);
-    expect(await entries()).toEqual(built);
-    expect(await schemaDrift(conn)).toEqual([]);
+    // Migration 0156 restates the comment on change_id and on the table (they now say each entry names a row of `change`), so what 0142 alone leaves
+    // differs from a fresh build in those two comments, and test/change.test.ts checks the restated one.
+    const withoutChangeIdComment = (cols: unknown[][]) => cols.map((c) => (c[0] === "change_id" ? [...c.slice(0, 3), null] : c));
+    expect(withoutChangeIdComment(await entries())).toEqual(withoutChangeIdComment(built));
+    expect((await schemaDrift(conn)).filter((d) => !/^comment differs: sample_change(\.change_id)?$/.test(d))).toEqual([]);
   });
 });

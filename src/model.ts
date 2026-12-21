@@ -1798,6 +1798,25 @@ export interface SampleChangeTable {
   job_run_id: number | null;
 }
 
+/** One row for each act that wrote to the store's history (schema/184, ADR 0009 step 3). The key has no default: commitAct (src/change.ts) draws it. */
+export interface ChangeTable {
+  entity_id: number;
+  changed_at: RequiredTimestamp;
+  author_person_id: number | null;
+  author: string | null;
+  source: string;
+  reason: string | null;
+  job_run_id: number | null;
+}
+
+/** The entries of sample_change that disagree with their act in change (schema/185); empty when all is well. */
+export interface ChangeFaultView {
+  change_id: number;
+  seq: number;
+  fault: string;
+  differs: string | null;
+}
+
 /**
  * What the sample change log last said about a sample (beeline-j5bd), as text. Read and written by the passes in
  * src/sample-change.ts. No foreign key to sample; null means the log has never stated the field, and a value that is
@@ -2926,6 +2945,8 @@ export interface Database {
   sample_hold: SampleHoldTable;
   sample_state: SampleStateTable;
   sample_change: SampleChangeTable;
+  change: ChangeTable;
+  change_fault: ChangeFaultView;
   sample_print_release_event: SamplePrintReleaseEventTable;
   sample_place_stamped: SamplePlaceStampedTable;
   sample_print_release: SamplePrintReleaseView;

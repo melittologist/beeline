@@ -26,6 +26,7 @@ import { fetchPlantNames, NIGHTLY_PLANT_NAME_REQUESTS, type FetchPlantNamesOptio
 import { fetchPlaces, type FetchPlacesOptions } from "../../fetch-places.js";
 import type { Database } from "../../model.js";
 import { duckdbReader, recordPersonChanges } from "../../person-change.js";
+import { describeMissingChanges, RECORD_MISSING_CHANGES_JOB, recordMissingChanges } from "../../change.js";
 import { recordSampleChanges, type SampleLogPaths } from "../../sample-change.js";
 import { promoteObservations } from "../../promote-observations.js";
 import { checkObservationFields, checkObservationLocalities, checkObservationPlaces } from "../../refresh-observation-fields.js";
@@ -1380,6 +1381,18 @@ export function buildJobs(
           writeChanges(ctx.conn, path, rulings, changesDir(dir), config.sampleChangesPath),
         );
         return describeChanges(summary);
+      },
+    },
+    {
+      // Writes the row of `change` that an act lacks (ADR 0009, step 3, beeline-bwhx): the acts of a release older than
+      // that table, after going back and forward again, and anything the boot's report of change_fault names. Started
+      // by an administrator and by nothing else: no schedule, no waiting work, no deploy hook. It writes only `change`,
+      // under ids that already exist, and a second run writes none.
+      name: RECORD_MISSING_CHANGES_JOB,
+      schedule: { kind: "onDemand" },
+      window: "night",
+      async run(ctx) {
+        return ctx.step("write the missing rows", async () => describeMissingChanges(await recordMissingChanges(duckdbReader(ctx.conn))));
       },
     },
     {

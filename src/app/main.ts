@@ -5,6 +5,7 @@ import { openAppDb, seedAdmins } from "./db.js";
 import { CURATED_OVERLAY, mergeOverlays, readOverlay } from "../person-overlay.js";
 import { cachedPipelineJwt } from "../inat-jwt.js";
 import { kyselyReader, recordPersonChanges } from "../person-change.js";
+import { reportChangeFaults } from "../change.js";
 import { bootSampleHistory, bootStopReason, readSampleChanges } from "../sample-change.js";
 import { loadDeterminerAliasesAtBoot } from "../determiner-aliases.js";
 import { loadPlantListAtBoot } from "../load-plant-list.js";
@@ -195,6 +196,10 @@ try {
   // being kept, and going on would record the next edits against nothing.
   await stopSampleHistory(err);
 }
+// Every entry the sample history just recorded or found should agree with its act in `change` (ADR 0009, step 3).
+// A fault is reported and does not stop the boot: nothing reads `change` yet, and the job record-missing-changes
+// writes the rows that are missing.
+await reportChangeFaults(kyselyReader(db), (err) => reportError(err, { step: "boot", check: "change_fault" }));
 // Parse the old, frozen file now rather than on the first sample page after a deploy, which paid for it (~1.5 s on
 // the sandbox). It never changes, so the parse and its index are kept for good (readSampleLog).
 await readSampleChanges(config.sampleChangesPath).catch((err: Error) =>
