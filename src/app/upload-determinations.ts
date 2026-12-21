@@ -6,6 +6,7 @@ import { linesCountingAsExpert } from "../expert-determiners.js";
 import { nameStaffBlocks } from "./listings.js";
 import { adoptEcdysisNamesIn } from "../adopt-ecdysis.js";
 import { isWriteConflict } from "../write-conflict.js";
+import { shortNameFits } from "../determiner-name.js";
 import { adoptionCandidates, namesToLookUp, resolveStaffName } from "./staff-name.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
@@ -205,11 +206,16 @@ async function recordOf(db: Kysely<Database> | Transaction<Database>, ids: reado
 /** A determiner's name as compared: lower case, full stops removed, runs of whitespace made one space, trimmed. */
 export const determinerKey = (text: string): string => text.toLowerCase().replace(/\./g, "").replace(/\s+/g, " ").trim();
 
-/** The determiners' names a file gives, each to the people who could be meant: those the alias file names for it and those whose display name it is, by determinerKey. Two or more people are ambiguous. */
+/**
+ * The determiners' names a file gives, each to the people who could be meant: those the alias file names for it and those whose display
+ * name it is, by determinerKey. When neither names anyone, the people whose name it can shorten (shortNameFits: "O. Carril" for Olivia
+ * Messinger Carril). Two or more people are ambiguous.
+ */
 async function peopleNamed(db: Kysely<Database>, names: readonly string[]): Promise<Map<string, Array<{ id: number; name: string }>>> {
   const a = loadAliases();
   const byKey = new Map<string, Array<{ id: number; name: string }>>();
-  const r = await sql<{ id: number; name: string }>`SELECT entity_id AS id, display_name AS name FROM person WHERE display_name IS NOT NULL`.execute(db);
+  const r = await sql<{ id: number; name: string; given: string | null; family: string | null }>`
+    SELECT entity_id AS id, display_name AS name, given_name AS given, family_name AS family FROM person WHERE display_name IS NOT NULL`.execute(db);
   for (const p of r.rows) {
     const k = determinerKey(p.name);
     (byKey.get(k) ?? byKey.set(k, []).get(k)!).push({ id: Number(p.id), name: p.name });
@@ -220,6 +226,11 @@ async function peopleNamed(db: Kysely<Database>, names: readonly string[]): Prom
     for (const [alias, person] of a.determiner) if (determinerKey(alias) === determinerKey(n)) keys.add(determinerKey(person));
     const people = new Map<number, { id: number; name: string }>();
     for (const k of keys) for (const p of byKey.get(k) ?? []) people.set(p.id, p);
+    if (people.size === 0) {
+      for (const p of r.rows) {
+        if (shortNameFits(n, { display_name: p.name, given_name: p.given, family_name: p.family })) people.set(Number(p.id), { id: Number(p.id), name: p.name });
+      }
+    }
     out.set(n, [...people.values()]);
   }
   return out;
