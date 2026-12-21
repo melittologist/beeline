@@ -2361,11 +2361,23 @@ describe("the specimens Excel download (beeline-kgyd)", () => {
       const csvAt = (heading: string) => csv[0]!.indexOf(heading);
       const idAt = csvAt("specimenId");
       const csvOf = new Map(csv.slice(1).map((r) => [r[idAt], r]));
+      const tiered = await rows(
+        conn,
+        `SELECT specimen_id FROM determination_of_record WHERE counts_as_expert OR (channel = 'ecdysis_import' AND source_said_expert)`,
+      );
+      const firstTier = new Set(tiered.map((r) => String(r[0])));
       sheet.rows.slice(1).forEach((row, i) => {
         expect(row.row).toBe(i + 2);
-        const mine = csvOf.get(row.cells.get(heads.indexOf("specimenId"))!.text)!;
+        const specimenIdOf = row.cells.get(heads.indexOf("specimenId"))!.text;
+        const mine = csvOf.get(specimenIdOf)!;
         expect(mine, `${query} row ${i + 2}`).toBeDefined();
         heads.forEach((heading, at) => {
+          // The volunteer's columns and the versions are the staff file's own, and the expert's block is the record only where the
+          // record is an expert's (test/staff-two-determinations.test.ts): the CSV has none of them to compare.
+          if (heading.startsWith("volunteer") || heading === "specimenVersion") return;
+          // The expert's block is blank where the specimen's record is not in the first tier (an expert's, or Ecdysis's own call); where it is,
+          // every cell of the block is the record's, blanks included.
+          if (["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified"].includes(heading) && !firstTier.has(specimenIdOf)) return;
           // Null is a cell left out, and the row says it as nothing.
           expect(row.cells.get(at)?.text ?? "", `${query} row ${i + 2} ${heading}`).toBe(mine[csvAt(heading)]!);
         });
@@ -2649,7 +2661,7 @@ describe("the specimens Excel file's tabs, shading and suggestions (beeline-kgyd
       expect(xml).not.toContain(`sqref="${letter("identifiedBy")}2:`);
       expect(xml).not.toContain("identifiers!");
       // The suggestions never warn: only the vocabularies this file reads do.
-      expect([...xml.matchAll(/errorStyle="warning"/g)]).toHaveLength(4);
+      expect([...xml.matchAll(/errorStyle="warning"/g)]).toHaveLength(6);
     });
 
     it("warns, and does not refuse, in the columns that take a few words that this file reads, naming the column", async () => {
@@ -2692,15 +2704,21 @@ describe("the specimens Excel file's tabs, shading and suggestions (beeline-kgyd
       expect(head).toEqual([
         "fieldNumber", "sampleNumber", "specimenNumber", "recordedBy", "eventDate", "samplingProtocol", "locality", "county", "stateProvince",
         "decimalLatitude", "decimalLongitude", "coordinateUncertaintyInMeters", "minimumElevationInMeters", "maximumElevationInMeters", "associatedTaxa", "hostFamily",
-        "scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified", "disposition", "occurrenceRemarks",
-        "specimenId", "specimenVersion",
+        "scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified",
+        "volunteerScientificName", "volunteerSex", "volunteerCaste", "volunteerIdentifiedBy", "volunteerDateIdentified",
+        "disposition", "occurrenceRemarks",
+        "specimenId", "specimenVersion", "volunteerVersion",
       ]);
-      expect(grey).toEqual([...SPECIMENS_LAYOUT.recognise, "specimenId", "specimenVersion"]);
-      expect(bold).toEqual(["scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified", "disposition", "occurrenceRemarks"]);
+      expect(grey).toEqual([...SPECIMENS_LAYOUT.recognise, "specimenId", "specimenVersion", "volunteerVersion"]);
+      expect(bold).toEqual([
+        "scientificName", "identificationQualifier", "sex", "caste", "identifiedBy", "dateIdentified",
+        "volunteerScientificName", "volunteerSex", "volunteerCaste", "volunteerIdentifiedBy", "volunteerDateIdentified",
+        "disposition", "occurrenceRemarks",
+      ]);
       // The shaded set is the complement of what the comparison reads from this file, worked out here from its own rules:
       // every column that belongs to a unit the layout reads is white, every other is grey.
       expect(grey).toEqual(head.filter((c) => !SPECIMENS_LAYOUT.read.includes(c)));
-      for (const c of SPECIMENS_LAYOUT.read) expect(["determination", "disposition"], c).toContain(columnRule(c)!.kind);
+      for (const c of SPECIMENS_LAYOUT.read) expect(["determination", "volunteer_determination", "disposition"], c).toContain(columnRule(c)!.kind);
       // The whole of a grey column is grey, a white column's cells are plain, in the first data row too.
       head.forEach((c, at) => expect(["3", "5"].includes(styleOf(`${columnName(at)}2`)!), c).toBe(grey.includes(c)));
       // Nothing is locked, so a person may still sort and filter.

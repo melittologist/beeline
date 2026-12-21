@@ -289,6 +289,41 @@ describe("loading again", () => {
     expect((await determinations()).map((r) => r[1])).toEqual(["Bombus", "Bombus vosnesenskii"]);
   });
 
+  describe("a determination staff typed into their specimens file", () => {
+    // Staff's upload names Ada as the determiner of a different name and is provenanced as 'upload:<id>', recorded 2026-05-01.
+    const staffTyped = async () => {
+      await conn.run(
+        `INSERT INTO determination (specimen_id, animal_id, verbatim_identification, sex, determiner_id, is_expert, channel, recorded_at)
+         SELECT sp.entity_id, (SELECT entity_id FROM animal WHERE scientific_name = 'Halictus confusus'), 'Halictus confusus', 'female', ${ada}, false, 'worksheet_import', TIMESTAMPTZ '2026-05-01 00:00:00Z'
+         FROM specimen sp WHERE field_number = '26000001'`,
+      );
+      await conn.run(
+        `INSERT INTO worksheet_determination (determination_id, file_id, file_name, file_modified_at, sheet, row_number, loaded_at)
+         SELECT d.entity_id, 'upload:7', 'specimens.xlsx', TIMESTAMPTZ '2026-05-01 00:00:00Z', 'specimens', 2, TIMESTAMPTZ '2026-05-01 00:00:00Z'
+         FROM determination d WHERE d.channel = 'worksheet_import'`,
+      );
+    };
+    const sheetModified = async (modified: string) => {
+      await exportOf([{ id: "f1", name: "Collector 2025", modified, rows: [[26000001, "female", "Apidae", "Bombus", null]] }]);
+      await decide({ f1: { determiner: "name:Ada Collector" } });
+      return load();
+    };
+
+    test("does not make a sheet edited after it already loaded", async () => {
+      await staffTyped();
+      const result = await sheetModified("2026-06-01T10:00:00Z");
+      expect(result.statuses.map((s) => s.status)).toEqual(["recorded"]);
+      expect(result.recorded).toBe(1);
+    });
+
+    test("is newer in Beeline than a sheet last edited before it, which does not load over it", async () => {
+      await staffTyped();
+      const result = await sheetModified("2026-02-01T10:00:00Z");
+      expect(result.statuses.map((s) => s.status)).toEqual(["newer_in_beeline"]);
+      expect(result.recorded).toBe(0);
+    });
+  });
+
   test("an entry already transcribed is not recorded twice; one changed in Beeline since is left alone", async () => {
     await conn.run(
       `INSERT INTO determination (specimen_id, animal_id, sex, determiner_id, is_expert, channel)

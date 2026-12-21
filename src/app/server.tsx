@@ -303,6 +303,7 @@ import {
   sampleCsvRow,
   SPECIMEN_CSV_HEADER,
   specimenCsvRow,
+  specimensFileCells,
   listingYears,
   DETERMINATION_STATES,
   type DeterminationState,
@@ -1491,13 +1492,13 @@ export function createApp({
 
   // The Excel file is the one download of the specimens listing (beeline-kgyd.5):
   // the query, the reader, the paging and the host names are read here.
-  const specimenDownload = async (c: Context<AppEnv>) => {
+  const specimenDownload = async (c: Context<AppEnv>, withStaffBlocks = false) => {
     const { personId, reader, query } = await listingRequest(c);
     countListingView(listingAttributes("specimens", "xlsx", query, viewer(c)));
     const hostNames = hostNamesOnce(db);
     return {
       fetch: async (limit: number, offset: number) =>
-        listSpecimens(db, query, personId, reader, { limit, offset, withTotal: false, hostNames: await hostNames() }),
+        listSpecimens(db, query, personId, reader, { limit, offset, withTotal: false, hostNames: await hostNames(), withStaffBlocks }),
       timing: csvGenerationTiming("specimens"),
     };
   };
@@ -1513,10 +1514,10 @@ export function createApp({
   // is that person's, so the view is theirs.
   app.get("/specimens.xlsx", async (c) => {
     const staff = c.get("admin");
-    const { fetch, timing } = await specimenDownload(c);
+    const { fetch, timing } = await specimenDownload(c, staff);
     // The tabs are read when the file is asked for.
     const workbook = await specimenWorkbook(db, c.get("m"), undefined, staff ? "staff" : "volunteer");
-    // The values specimenCsvRow writes for the same headings, a few of its columns.
+    // The values specimenCsvRow writes for the same headings, a few of its columns. (Staff's file is written by specimensFileCells.)
     const at = workbook.header.map((h) => SPECIMEN_CSV_HEADER.indexOf(h as (typeof SPECIMEN_CSV_HEADER)[number]));
     const acting = c.get("acting");
     const ownOf = acting.impersonating ? acting.personId : c.get("session").personId;
@@ -1529,8 +1530,13 @@ export function createApp({
           return { ...listed, rows: listed.rows.map((r) => withOwnIdentification(r, own.get(r.specimen_id))) };
         };
     const toRow = (r: SpecimenRow, page: Page<SpecimenRow>) => {
+      // Staff's file: the expert's determination and the volunteer's, side by side (specimensFileCells).
+      if (staff) {
+        const cells = specimensFileCells(r, page);
+        return workbook.header.map((h) => cells.get(h));
+      }
       const written = specimenCsvRow(r, page);
-      if (!staff) written[versionAt] = ownVersion(r);
+      written[versionAt] = ownVersion(r);
       return at.map((i) => written[i]);
     };
     return c.body(xlsxStream("specimens", workbook.header, rows, toRow, timing, workbook.options), 200, {
@@ -3369,7 +3375,7 @@ export function createApp({
       // Staff's determinations become new determinations (beeline-kgyd.14); someone no longer staff is only shown the comparison.
       if (!c.get("admin")) return { kind: "staff" as const, plan: compared, dets: null, noted: staffNotes(m, kept.upload, compared) };
       const dets = await determinationPlan(db, compared);
-      const recorded = row.applied_at === null ? new Map<number, RecordedRow>() : await recordedRows(db, row.entity_id);
+      const recorded = row.applied_at === null ? new Map<number, RecordedRow[]>() : await recordedRows(db, row.entity_id);
       const noted = staffNotes(m, kept.upload, dets.plan, { ready: dets.lines, split: dets.ready, recorded, applied: row.applied_at !== null });
       return { kind: "staff" as const, plan: dets.plan, dets, noted };
     }

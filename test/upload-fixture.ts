@@ -6,7 +6,7 @@ import type { InatClient } from "../src/app/auth.js";
 import { createApp, type JobsDep } from "../src/app/server.js";
 import { readXlsxHere, type ReadLimits } from "../src/app/xlsx-reader.js";
 import { buildWorkbook, type TestCell } from "./workbook.js";
-import { ALL, EMPTY_QUERY, SPECIMEN_CSV_HEADER, STAFF_READER, hostNamesOnce, listSpecimens, specimenCsvRow, textCell } from "../src/app/listings.js";
+import { ALL, EMPTY_QUERY, SPECIMEN_CSV_HEADER, STAFF_FILE_KNOWN, STAFF_READER, hostNamesOnce, listSpecimens, specimensFileCells, textCell } from "../src/app/listings.js";
 import { writeXlsx } from "../src/app/xlsx.js";
 import type { Layout } from "../src/app/upload-plan.js";
 import type { UploadArchive } from "../src/app/upload-archive.js";
@@ -190,8 +190,9 @@ export async function uploadFixture(
   /** The Excel file for editing specimens, as the staff member asked for it. */
   const file = async () => new Uint8Array(await (await app.request("/specimens.xlsx?scope=all")).arrayBuffer());
   /**
-   * Every column of the CSV, in a workbook whose tab is the specimens file's, with the values the app writes: an
-   * older download. The comparison still holds rules for a sample's dates, place and coordinates, which no file reads
+   * Every column of the CSV and the staff file's own (the volunteer's determination and its version), in a workbook whose
+   * tab is the specimens file's, with the values the staff file writes for them (`specimensFileCells`): the expert's
+   * determination in the Darwin Core block, not the record. The comparison still holds rules for a sample's dates, place and coordinates, which no file reads
    * today; the tests of those rules read this file with every such column named as read (`allRead`).
    */
   const download = async () => {
@@ -200,8 +201,12 @@ export async function uploadFixture(
       offset: 0,
       withTotal: false,
       hostNames: await hostNamesOnce(db)(),
+      withStaffBlocks: true,
     });
-    return writeXlsx({ sheetName: "specimens", header: SPECIMEN_CSV_HEADER }, page.rows.map((r) => specimenCsvRow(r, page).map(textCell)));
+    return writeXlsx({ sheetName: "specimens", header: STAFF_FILE_KNOWN }, page.rows.map((r) => {
+      const cells = specimensFileCells(r, page);
+      return STAFF_FILE_KNOWN.map((h) => textCell(cells.get(h)));
+    }));
   };
   return { instance, conn, db, app, appAs, paths, staffer, volunteer, delegate, ids, download, file };
 }

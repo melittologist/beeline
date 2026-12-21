@@ -152,8 +152,12 @@ const rowsOf = (items: readonly HeldItem[]) => {
 function reasonsOf(m: Messages, items: readonly HeldItem[]): string {
   const n = m.uploads.notes;
   const said = new Set<string>();
+  // The words name the expert's columns; a volunteer's row has columns of its own (volunteerScientificName and the rest).
+  const named = (h: HeldItem, text: string) =>
+    h.unit === "volunteer_determination" ? text.replace(/\b(scientificName|identifiedBy|dateIdentified|sex|caste)\b/g, (c) => `volunteer${c[0]!.toUpperCase()}${c.slice(1)}`) : text;
   for (const h of items) {
     said.add(
+      named(h,
       h.reason === "column_missing"
         ? n.columnMissing(h.detail)
         : h.reason === "determiner_unknown"
@@ -161,9 +165,10 @@ function reasonsOf(m: Messages, items: readonly HeldItem[]): string {
           : h.reason === "name_columns_disagree"
             ? // The detail is what the name columns say, a line break, then what scientificName says.
               n.reason[h.reason]!.replace("{parts}", () => h.detail.split("\n")[0] || n.nothing).replace("{name}", () => h.detail.split("\n")[1] || n.nothing)
-            : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous" || h.reason === "determiner_ambiguous" || h.reason === "date_before_collection" || h.reason === "field_number_unknown"
+            : h.reason === "staff_name_unknown" || h.reason === "staff_name_ambiguous" || h.reason === "determiner_ambiguous" || h.reason === "volunteer_named_expert" || h.reason === "date_before_collection" || h.reason === "field_number_unknown"
               ? n.reason[h.reason]!.replace("{name}", () => h.detail)
               : (n.reason[h.reason] ?? h.reason),
+      ),
     );
   }
   return [...said].join(" ");
@@ -211,10 +216,12 @@ export function staffNotes(
   m: Messages,
   upload: ParsedUpload,
   plan: UploadPlan,
-  determinations: { ready: readonly DeterminationLine[]; split: SeasonSplit; recorded: ReadonlyMap<number, RecordedRow>; applied: boolean } | null = null,
+  determinations: { ready: readonly DeterminationLine[]; split: SeasonSplit; recorded: ReadonlyMap<number, readonly RecordedRow[]>; applied: boolean } | null = null,
 ): Noted<StaffSummary> {
   const n = m.uploads.notes;
-  const ready = new Map((determinations?.ready ?? []).map((l) => [l.row, l]));
+  // A row can have two determinations to record, one from each block.
+  const ready = new Map<number, DeterminationLine[]>();
+  for (const l of determinations?.ready ?? []) (ready.get(l.row) ?? ready.set(l.row, []).get(l.row)!).push(l);
   const by = (who: string | null) => who ?? "";
   const held = rowsOf(plan.held);
   const differs = new Map<number, string[]>();
@@ -233,10 +240,10 @@ export function staffNotes(
     otherPrograms: plan.otherPrograms ?? [],
     // Once applied, nothing is ready: what was recorded is counted apart, and a row that was not is not ready either.
     ready: determinations === null || determinations.applied ? { active: 0, settled: 0, unplaced: 0 } : determinations.split,
-    recorded: determinations?.recorded.size ?? 0,
+    recorded: [...(determinations?.recorded.values() ?? [])].reduce((total, rows) => total + rows.length, 0),
     recordedSplit: { active: 0, settled: 0, unplaced: 0 },
   };
-  for (const r of determinations?.recorded.values() ?? []) summary.recordedSplit[r.settled ? "settled" : "active"]++;
+  for (const rows of determinations?.recorded.values() ?? []) for (const r of rows) summary.recordedSplit[r.settled ? "settled" : "active"]++;
   const applied = determinations?.applied === true;
   const notes = new Map<number, string>();
   for (const { row } of upload.rows) {
@@ -245,20 +252,30 @@ export function staffNotes(
     const changed = differs.get(row);
     const ignored = notRead.get(row);
     const did = determinations?.recorded.get(row);
-    if (did !== undefined) parts.push(n.recorded(did.name, n.detail(by(did.by), did.expert, did.date)));
+    for (const d of did ?? []) parts.push(n.recorded(d.name, n.detail(by(d.by), d.expert, d.date)));
     // "Not recorded" is for a determination that was not recorded; anything else wrong with the row is only unusable.
     if (wrong !== undefined) {
-      const ofDetermination = applied && did === undefined ? wrong.filter((h) => h.unit === "determination") : [];
+      // Per determination: a row can have one recorded and the other held, and the held one was not recorded.
+      const ofDetermination = applied ? wrong.filter((h) => h.unit === "determination" || h.unit === "volunteer_determination") : [];
       const rest = wrong.filter((h) => !ofDetermination.includes(h));
       if (ofDetermination.length > 0) parts.push(n.notRecorded(reasonsOf(m, ofDetermination)));
       if (rest.length > 0) parts.push(n.cantUse(reasonsOf(m, rest)));
     }
     const willRecord = ready.get(row);
     // After applying, a row that was ready but is not among those recorded was not recorded: it is never said to be waiting.
-    if (willRecord !== undefined && (!applied || did === undefined)) parts.push(applied ? n.notRecordedNow : n.willRecord(willRecord.name, n.detail(by(willRecord.determinerName), willRecord.isExpert, dateText(willRecord.determinedOn, willRecord.precision))));
+    if (willRecord !== undefined && (!applied || did === undefined)) {
+      if (applied) parts.push(n.notRecordedNow);
+      for (const l of applied ? [] : willRecord) {
+        parts.push(n.willRecord(l.name, n.detail(by(l.determinerName), l.isExpert, dateText(l.determinedOn, l.precision))));
+        // A change in the expert columns by someone staff have not marked for the name is recorded as a volunteer's.
+        if (l.block === "expert" && !l.isExpert) parts.push(n.willCountAsVolunteers(by(l.determinerName)));
+      }
+    }
     if (changed !== undefined) parts.push(n.differs(changed.join("; ")));
     if (ignored !== undefined) parts.push(n.notRead(cellsText(m, ignored)));
-    if (did !== undefined) summary.same++;
+    const heldDetermination = wrong?.some((h) => h.unit === "determination" || h.unit === "volunteer_determination") === true;
+    if (did !== undefined && !heldDetermination) summary.same++;
+    else if (did !== undefined) summary.cantUse++;
     else if (wrong !== undefined || (applied && willRecord !== undefined)) summary.cantUse++;
     else if (changed !== undefined) summary.differ++;
     else if (ignored !== undefined) summary.grey++;

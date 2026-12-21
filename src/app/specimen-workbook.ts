@@ -18,7 +18,7 @@ import type { ColumnChoices, ExtraSheet, XlsxWriterOptions } from "./xlsx.js";
  * part of the CSV.
  */
 
-/** Who the file is for: staff, with the identification of record, or anyone else, with their own. */
+/** Who the file is for: staff, with the expert's determination and the volunteer's, or anyone else, with their own. */
 export type Audience = "staff" | "volunteer";
 
 export const layoutOf = (audience: Audience): Layout => (audience === "staff" ? SPECIMENS_LAYOUT : VOLUNTEER_LAYOUT);
@@ -105,7 +105,9 @@ function aboutRows(m: Messages, audience: Audience): Rows {
   const vocabularies = choicesOf(audience);
   const takes = (column: string): string => {
     if (column === "scientificName") return audience === "staff" ? a.scientificName : v.scientificName;
+    if (column === "volunteerScientificName") return a.volunteerScientificName;
     if (column === "identifiedBy") return a.identifiedBy;
+    if (column === "volunteerIdentifiedBy") return a.volunteerIdentifiedBy;
     if (column === "occurrenceRemarks") return a.occurrenceRemarks;
     if (column === "caste" && audience === "volunteer") return v.caste;
     const words = vocabularies[column];
@@ -123,8 +125,8 @@ function aboutRows(m: Messages, audience: Audience): Rows {
     return [
       [a.purposeTopic, v.purpose],
       [v.draftsTopic, v.drafts],
-      [a.columnsTopic, a.columns],
-      [a.leaveTopic, a.leave],
+      [a.columnsTopic, v.columns],
+      [v.leaveTopic, v.leave],
       ...layout.read.map((c): Array<string | null> => [c, takes(c)]),
       [v.lookupTopic, v.lookup],
     ];
@@ -132,6 +134,7 @@ function aboutRows(m: Messages, audience: Audience): Rows {
   return [
     [a.purposeTopic, a.purpose],
     [a.columnsTopic, a.columns],
+    [a.determinationsTopic, a.determinations],
     [a.leaveTopic, a.leave],
     ...layout.read.map((c): Array<string | null> => [c, takes(c)]),
     [a.lookupTopic, a.lookup],
@@ -157,7 +160,18 @@ export interface SpecimenWorkbook {
  * any length, so these columns wrap: a long value makes its row taller and
  * never reaches the next cell.
  */
-export const WRAPPED_COLUMNS: readonly string[] = ["recordedBy", "samplingProtocol", "locality", "county", "associatedTaxa", "scientificName", "identifiedBy", "occurrenceRemarks"];
+export const WRAPPED_COLUMNS: readonly string[] = [
+  "recordedBy",
+  "samplingProtocol",
+  "locality",
+  "county",
+  "associatedTaxa",
+  "scientificName",
+  "identifiedBy",
+  "volunteerScientificName",
+  "volunteerIdentifiedBy",
+  "occurrenceRemarks",
+];
 
 /** How wide each wrapped column is drawn, in characters (the rest are 16): wide enough that most rows stay one line, narrow enough to leave the sheet readable. */
 export const COLUMN_WIDTHS: Readonly<Record<string, number>> = {
@@ -168,6 +182,8 @@ export const COLUMN_WIDTHS: Readonly<Record<string, number>> = {
   associatedTaxa: 56,
   scientificName: 36,
   identifiedBy: 24,
+  volunteerScientificName: 36,
+  volunteerIdentifiedBy: 24,
   occurrenceRemarks: 40,
 };
 
@@ -204,6 +220,8 @@ export async function specimenWorkbook(
     },
   );
   choices.scientificName = { sheet: NAMES_TAB, column: "scientificName" };
+  // The volunteer's name is chosen from the same list.
+  if (layout.headings.includes("volunteerScientificName")) choices.volunteerScientificName = { sheet: NAMES_TAB, column: "scientificName" };
   // identifiedBy takes no list. A list that only suggests does not exist in every program: Google Sheets marks any
   // name not on it "Invalid: input must fall within specified range", and an identifier Beeline has not met is
   // ordinary (Peter, 2026-11-17, typing his own name). The identifiers tab is for looking a spelling up.

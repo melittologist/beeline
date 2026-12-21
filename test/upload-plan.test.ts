@@ -25,7 +25,7 @@ import {
 } from "../src/app/upload-plan.js";
 import { readXlsxHere } from "../src/app/xlsx-reader.js";
 import { determinationPlan } from "../src/app/upload-determinations.js";
-import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample } from "./helpers.js";
+import { CURRENT_SEASON, SETTLED_SEASON, insertCleanSample, markEveryName, rows } from "./helpers.js";
 import { bytesOf, edited, matrixOf, sharedUploadFixture, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 import { buildWorkbook, serialOf, serialOf1904, type TestCell } from "./workbook.js";
 
@@ -368,8 +368,9 @@ describe("dates", () => {
     // a3 is known to the month only.
     await f.conn.run(`UPDATE determination SET determined_on_precision = 'month' WHERE specimen_id = ${a3}`);
     const download = await f.download();
-    const read = async (id: number, value: TestCell) => plan(f, edited(download, [{ id, set: { dateIdentified: value } }]));
-    const valueOf = (p: UploadPlan) => p.differences[0]!.cells.find((c) => c.column === "dateIdentified")!.value;
+    // a3's determination is a volunteer's, so it is in the volunteer's columns (beeline-rzpu).
+    const read = async (id: number, value: TestCell) => plan(f, edited(download, [{ id, set: { [id === a3 ? "volunteerDateIdentified" : "dateIdentified"]: value } }]));
+    const valueOf = (p: UploadPlan) => p.differences[0]!.cells.find((c) => c.column === "dateIdentified" || c.column === "volunteerDateIdentified")!.value;
     nothingDiffers(await read(a1, "2024-05-03"));
     expect(valueOf(await read(a1, "2024-05"))).toEqual({ kind: "moment", date: "2024-05", precision: "month" });
     expect(valueOf(await read(a1, "2024"))).toEqual({ kind: "moment", date: "2024", precision: "year" });
@@ -398,8 +399,9 @@ describe("dates", () => {
     const collected = await plan(f, edited(download, onSample(f, { eventDate: { date: serialOf(`${CURRENT_SEASON}-07-15`) } })));
     expect(collected.sampleDifferences[0]!.cells.find((c) => c.column === "eventDate")!.value).toEqual({ kind: "days", start: `${CURRENT_SEASON}-07-15`, end: `${CURRENT_SEASON}-07-15` });
     // The workbook's own date system counts the same day: the 1904 serial of a day is 1,462 less.
-    const mac = await plan(f, edited(download, [{ id: b1, set: { dateIdentified: { date: serialOf1904("2025-07-01") } } }], { sheets: { date1904: true } }));
-    expect(valueOf(mac, "dateIdentified")).toEqual({ kind: "moment", date: "2025-07-01", precision: "day" });
+    // b1's determination is a volunteer's, so its date is in the volunteer's column.
+    const mac = await plan(f, edited(download, [{ id: b1, set: { volunteerDateIdentified: { date: serialOf1904("2025-07-01") } } }], { sheets: { date1904: true } }));
+    expect(valueOf(mac, "volunteerDateIdentified")).toEqual({ kind: "moment", date: "2025-07-01", precision: "day" });
     // It is validated as typed text is: a day after today makes the identification incomplete.
     const future = await plan(f, edited(download, [{ id: a1, set: { dateIdentified: { date: serialOf(`${CURRENT_SEASON + 1}-01-02`) } } }]));
     expect(heldOf(future, "date_identified_future")).toHaveLength(1);
@@ -1318,13 +1320,15 @@ describe("a staff member's determinations are held for their own reasons", () =>
     const bytes = edited(await f.file(), [
       { id: a1, set: { scientificName: "Bombus" } },
       { id: a2, set: { scientificName: "Not a bee" } },
-      { id: a3, set: { identifiedBy: "Nobody Known", dateIdentified: `${CURRENT_SEASON}-08` } },
-      { id: b1, set: { dateIdentified: "1999-01-01" } },
+      // a3's and b1's determinations are volunteers', so they are in the volunteer's columns (beeline-rzpu).
+      { id: a3, set: { volunteerIdentifiedBy: "Nobody Known", volunteerDateIdentified: `${CURRENT_SEASON}-08` } },
+      { id: b1, set: { volunteerDateIdentified: "1999-01-01" } },
     ]);
+    // Another volunteer name for b1 arrives after the comparison: the volunteer block's determination moved.
     const dets = await detPlan(f, bytes, () =>
       f.conn.run(
         `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_name, verbatim_identification)
-         SELECT ${b1}, entity_id, true, 'ecdysis_import', 'Late Expert', 'Bombus' FROM animal WHERE scientific_name = 'Bombus'`,
+         SELECT ${b1}, entity_id, false, 'in_app', 'Late Volunteer', 'Bombus' FROM animal WHERE scientific_name = 'Bombus'`,
       ).then(() => undefined),
     );
     expect(reasons(dets)).toEqual([[2, "date_unsaid"], [3, "staff_name_not_a_bee"], [4, "determiner_unknown"], [5, "determination_changed_since"]]);
@@ -1343,11 +1347,26 @@ describe("a staff member's determinations are held for their own reasons", () =>
     const dets = await detPlan(
       f,
       edited(await f.file(), [
-        { id: f.ids.a3, set: { scientificName: "Bombus", dateIdentified: `${CURRENT_SEASON}-08` } },
+        { id: f.ids.a3, set: { volunteerScientificName: "Bombus", volunteerDateIdentified: `${CURRENT_SEASON}-08` } },
         { id: f.ids.a1, set: { identifiedBy: "Twin Name", dateIdentified: `${CURRENT_SEASON}-08` } },
       ]),
     );
     expect(reasons(dets)).toEqual([[2, "determiner_ambiguous"], [4, "determiner_unsaid"]]);
+  });
+
+  it("holds a volunteer's determination whose person is marked as an expert for the name, since it would count as an expert's", async () => {
+    const f = await uploadFixture();
+    const [[ed]] = (await rows(f.conn, `INSERT INTO person (display_name, given_name, family_name) VALUES ('Ed Expert', 'Ed', 'Expert') RETURNING entity_id`)) as [[number]];
+    await markEveryName(f.conn, ed);
+    const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a2, set: { volunteerScientificName: "Bombus", volunteerIdentifiedBy: "Ed Expert", volunteerDateIdentified: `${CURRENT_SEASON}-08` } }]));
+    expect(reasons(dets)).toEqual([[3, "volunteer_named_expert"]]);
+    expect(dets.lines).toEqual([]);
+  });
+
+  it("holds a qualifier written inside a volunteer's name, which has no qualifier", async () => {
+    const f = await uploadFixture();
+    const dets = await detPlan(f, edited(await f.file(), [{ id: f.ids.a2, set: { volunteerScientificName: "Bombus cf. vosnesenskii", volunteerIdentifiedBy: "Sam Staff", volunteerDateIdentified: `${CURRENT_SEASON}-08` } }]));
+    expect(reasons(dets)).toEqual([[3, "volunteer_name_qualifier"]]);
   });
 
   it("holds a name that is one of two nodes, as an alias and its target are", async () => {
