@@ -96,7 +96,7 @@ describe("a staff member's determinations", () => {
     const notes = await notesOf(f, href);
     expect(notes.get(String(f.ids.a1))).toContain(n.willRecord("Bombus", n.detail("Dee Determiner", false, IN("08-01"))));
     expect(notes.get(String(f.ids.a2))).toContain(n.willRecord("Bombus vosnesenskii", n.detail("Sam Staff", false, IN("08"))));
-    expect(notes.get(String(f.ids.a3))).toContain(n.cantUse(n.reason.staff_name_unknown!.replace("{name}", "Not a bee")));
+    expect(notes.get(String(f.ids.a3))).toContain(n.cantUse(n.reason.staff_name_not_a_bee!));
     expect(notes.get(String(f.ids.b1))).toContain(n.cantUse(n.determinerUnknown("Nobody Known")));
   });
 
@@ -127,7 +127,7 @@ describe("a staff member's determinations", () => {
     const notes = await notesOf(f, href);
     expect(notes.get(String(f.ids.a1))).toBe(n.recorded("Bombus", n.detail("Dee Determiner", false, IN("08-01"))));
     expect(notes.get(String(f.ids.a2))).toBe(n.recorded("Bombus vosnesenskii", n.detail("Sam Staff", false, IN("08"))));
-    expect(notes.get(String(f.ids.a3))).toContain(n.notRecorded(n.reason.staff_name_unknown!.replace("{name}", "Not a bee")));
+    expect(notes.get(String(f.ids.a3))).toContain(n.notRecorded(n.reason.staff_name_not_a_bee!));
     expect(notes.get(String(f.ids.b1))).toContain(n.notRecorded(n.determinerUnknown("Nobody Known")));
     // A second submission of the same page records nothing more.
     expect((await record(f, href, digest!)).status).toBe(303);
