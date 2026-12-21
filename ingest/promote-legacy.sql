@@ -761,6 +761,8 @@ SELECT s.sample_id, CASE WHEN d.is_trap THEN 'trap' ELSE 'net' END,
        -- it is here because a staff correction writes Mexico's as the
        -- export does (legacyCountry, src/app/sample-edit.ts), and a rebuild
        -- must read it back.
+       -- This CASE repeats the table in src/country-codes.ts, which a plain
+       -- SQL file cannot read; test/country-codes.test.ts fails if they differ.
        CASE nullif(s.country, '') WHEN 'CA' THEN 'CAN' WHEN 'NZ' THEN 'NZL' WHEN 'MX' THEN 'MEX'
                                   ELSE nullif(s.country, '') END,
        nullif(s.state_province, ''),

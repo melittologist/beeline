@@ -6,6 +6,7 @@ import type { CsvTiming } from "./request-timing.js";
 import { PROGRAM_MEMBERSHIP, type AreaKind, type Database, type DeterminationQualifier, type SampleKind } from "../model.js";
 import { observationFromSearch } from "./observation-search.js";
 import { likeContains, likePrefix } from "./like-pattern.js";
+import { alpha2FromAlpha3 } from "../country-codes.js";
 import { labelName } from "../person-name.js";
 import { dateText } from "../label-text.js";
 import { orcidUrl } from "../orcid.js";
@@ -3627,10 +3628,7 @@ const eventDate = (start: Date | string, end: Date | string) => {
 };
 
 /** dwc:countryCode is ISO 3166-1 alpha-2; the store keeps alpha-3. */
-const ALPHA2: Record<string, string> = { USA: "US", CAN: "CA", MEX: "MX", NZL: "NZ" };
-const countryCode = (country: string | null) => (country === null ? null : (ALPHA2[country] ?? country));
-/** The store's alpha-3 for an alpha-2 code the download writes, the inverse of the table above; undefined for a code the download never writes. */
-export const alpha3Of = (alpha2: string): string | undefined => Object.entries(ALPHA2).find(([, two]) => two === alpha2)?.[0];
+const countryCode = (country: string | null) => (country === null ? null : alpha2FromAlpha3(country));
 
 /**
  * dwc:associatedTaxa: the floral host, in the term's own quoted form
