@@ -37,6 +37,6 @@ export function shortNameFits(written: string, person: NamedPerson): boolean {
   const familyWords = family.length > 0 ? family : display.slice(-1);
   const givenWords = givens.length > 0 ? givens : display.length > 1 ? display.slice(0, 1) : [];
   if (familyWords.length === 0 || givenWords.length === 0) return false;
-  if (surname.length < 2 || surname !== familyWords[familyWords.length - 1]) return false;
+  if (surname !== familyWords[familyWords.length - 1]) return false;
   return given.length === 1 ? givenWords[0]!.startsWith(given) : givenWords[0] === given;
 }

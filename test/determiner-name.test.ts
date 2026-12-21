@@ -31,4 +31,9 @@ describe("shortNameFits", () => {
     expect(shortNameFits("J. Benitez", { display_name: "José Benítez" })).toBe(true);
     expect(shortNameFits("J. Benitez", { display_name: "Benítez" })).toBe(false);
   });
+
+  it("fits a one-letter family name", () => {
+    expect(shortNameFits("A. O", { display_name: "Ana O", given_name: "Ana", family_name: "O" })).toBe(true);
+    expect(shortNameFits("A. O", olivia)).toBe(false);
+  });
 });
