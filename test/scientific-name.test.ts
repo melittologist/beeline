@@ -154,6 +154,14 @@ describe("reading a written scientific name", () => {
     expect(held("Lasioglossum zephyrum or sisymbrii")).toBe("either_or");
     expect(held("DIADASIA AUSTRALIS OR RINCONIS")).toBe("either_or");
     expect(held("Diadasia australis Or rinconis")).toBe("either_or");
+    expect(held("Xylocopa californica arizonensis OR Californica")).toBe("either_or");
+    expect(held("Xylocopa californica arizonensis or californica")).toBe("either_or");
+  });
+
+  test("a hybrid sign after the name is never an author's name, in either case", () => {
+    expect(held("Halictus ligatus X Poeyi")).toBe("hybrid");
+    expect(held("Halictus ligatus x poeyi")).toBe("hybrid");
+    expect(read("Halictus ligatus X. Smith")[2]).toBe("ligatus");
   });
 
   test("text in capitals throughout is read in lower case, so its authorship is held rather than dropped", () => {
@@ -173,6 +181,8 @@ describe("reading a written scientific name", () => {
       expect(held(`Bombus vosnesenskii ${w}`)).toBe("sex_or_caste");
     }
     expect(held("Bombus vosnesenskii Queen")).toBe("sex_or_caste");
+    expect(held("Osmia lignaria Say, 1837 Queen")).toBe("sex_or_caste");
+    expect(held("Osmia lignaria (Say, 1837) female")).toBe("sex_or_caste");
     expect(held("Bombus vosnesenskii FEMALE")).toBe("sex_or_caste");
   });
 
@@ -190,7 +200,8 @@ describe("reading a written scientific name", () => {
 
   test("the whole remainder must be authorship: a qualifier or other word after it is held, not dropped", () => {
     expect(held("Osmia lignaria (Say, 1837) cf.")).toBe("unreadable");
-    expect(held("Osmia lignaria Say, 1837 queen")).toBe("unreadable");
+    expect(held("Osmia lignaria Say, 1837 queen")).toBe("sex_or_caste");
+    expect(held("Osmia lignaria Say, 1837 sensu lato")).toBe("unreadable");
     expect(read("Osmia lignaria (Say, 1837)")[4]).toBe("species");
     expect(read("Osmia lignaria H.S.Smith, 1907")[4]).toBe("species");
   });

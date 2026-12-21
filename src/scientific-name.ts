@@ -193,6 +193,16 @@ export function readScientificName(text: string): NameReading {
     }
   }
 
+  // A hybrid sign, an "or", or a sex or caste word is never part of an author's name, in any case and wherever it
+  // stands after the name: "Halictus ligatus X Poeyi", "Xylocopa californica arizonensis OR Californica",
+  // "Osmia lignaria Say, 1837 Queen". Without this, a capitalised one would pass as authorship and be dropped.
+  for (const t of rest) {
+    const w = t.replace(/^\(+/, "").replace(/[),;]+$/, "");
+    if (/^(x|×)$/i.test(w)) return hold("hybrid", verbatim);
+    if (/^or$/i.test(w)) return hold("either_or", verbatim);
+    if (SEX_OR_CASTE.test(w)) return hold("sex_or_caste", verbatim);
+  }
+
   // Whatever is left must be authorship, all of it. Otherwise it is text we don't understand, and it is held, not dropped.
   if (rest.length > 0 && !isAuthorship(rest)) return hold("unreadable", verbatim);
 
