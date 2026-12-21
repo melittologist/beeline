@@ -278,6 +278,27 @@ describe("the preview and the apply use one rule", () => {
     expect(plan.plan.held).toEqual([]);
   });
 
+  it("does not try a name that resolves through the alias file, even when Ecdysis accepts its other spelling", async () => {
+    // ingest/taxon-aliases.csv maps Coelioxys moesta to the tree's Coelioxys moestus. Ecdysis accepting moesta too must not add a
+    // second node, which would leave the name meaning two.
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    await f.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id) SELECT 'genus', 'Coelioxys', entity_id FROM animal WHERE scientific_name = 'Apidae'`);
+    await f.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id) SELECT 'species', 'Coelioxys moestus', entity_id FROM animal WHERE scientific_name = 'Coelioxys'`);
+    for (const [tid, rank, name, parent] of [[4001, "genus", "Coelioxys", 1000], [4002, "species", "Coelioxys moesta", 4001]] as const) {
+      await f.conn.run(
+        `INSERT INTO ecdysis_taxon (tid, rank, name, status, accepted_tid, parent_tid, admitted_parent_tid, fetched_on)
+         VALUES (${tid}, '${rank}', '${name}', 'accepted', ${tid}, ${parent}, ${parent}, DATE '2026-12-01')`,
+      );
+    }
+    const before = await animalCount(f);
+    const plan = await planOf(f, edited(await f.file(), [expertSays(f, "Coelioxys moesta")]));
+    const [[moestus]] = (await rows(f.conn, "SELECT entity_id FROM animal WHERE scientific_name = 'Coelioxys moestus'")) as [[number]];
+    expect(plan.lines.map((l) => [l.animalId, l.adopt])).toEqual([[moestus, undefined]]);
+    expect(plan.plan.held).toEqual([]);
+    expect(await animalCount(f)).toBe(before);
+  });
+
   it("writes nothing when Ecdysis replaced the name's entry after the preview", async () => {
     const f = await withEcdysis();
     await person(f, "Ed Expert", true);

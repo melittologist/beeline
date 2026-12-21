@@ -384,7 +384,13 @@ async function planOn(
   // volunteer's columns keep a name the tree lacks held; the expert columns are a taxonomist's name, as in Ecdysis, whose loader adopts
   // bee names too. The old format adds nothing.
   const expertTexts = [...new Set(mine.filter((d) => !legacy && d.unit === "determination" && changed(d, "scientificName")).map((d) => textOf(cellOf(d, "scientificName")?.value)))].filter((t) => t !== "");
-  const lacking = adopted !== null ? [] : [...new Set(expertTexts.flatMap((t) => adoptionCandidates(t, loadAliases())))].filter((n) => !nodes.has(n));
+  // Only a text the tree cannot resolve at all: one that resolves through the alias file (Coelioxys moesta to the node moestus) is not
+  // tried, since adding its other spelling would leave the text naming two nodes.
+  const unresolved = (t: string) => {
+    const r = resolveStaffName(t, nameCandidates(t), loadAliases(), nodes);
+    return !r.ok && r.reason === "staff_name_unknown";
+  };
+  const lacking = adopted !== null ? [] : [...new Set(expertTexts.filter(unresolved).flatMap((t) => adoptionCandidates(t, loadAliases())))].filter((n) => !nodes.has(n));
   const byName = [...new Set(mine.filter((d) => changed(d, "identifiedBy") || unshown(d)).map((d) => textOf(cellOf(d, "identifiedBy")?.value)))].filter((t) => t !== "");
   const people = await peopleNamed(db, byName);
   const above = new Map<number, boolean>();
