@@ -4,7 +4,8 @@ import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database } from "../model.js";
 import { linesCountingAsExpert } from "../expert-determiners.js";
 import { nameStaffBlocks } from "./listings.js";
-import { adoptableNames, adoptEcdysisNamesIn } from "../adopt-ecdysis.js";
+import { adoptEcdysisNamesIn } from "../adopt-ecdysis.js";
+import { isWriteConflict } from "../write-conflict.js";
 import { adoptionCandidates, namesToLookUp, resolveStaffName } from "./staff-name.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
@@ -76,10 +77,9 @@ export interface DeterminationLine {
   animalId: number | null;
   /**
    * Set instead of `animalId` for a name the tree lacks and Ecdysis accepts, in the expert columns: recording adds it first
-   * (adoptEcdysisNamesIn). `under` is the nearest node the tree holds above it, which stands in for it when working out whether a
-   * mark makes the determiner an expert for the name; recording works that out again against the node itself.
+   * (recordWithAdoptions), and checks that Ecdysis's id for the name is still this one.
    */
-  adopt?: { name: string; tid: number; rank: string; under: number };
+  adopt?: { name: string; tid: number };
   /** The scientific name of the node, as the note says it. */
   name: string;
   qualifier: string | null;
@@ -267,7 +267,65 @@ const saysAlready = (e: Standing, l: DeterminationLine) =>
   e.animalId === l.animalId && e.adoptTid === l.adopt?.tid && (l.block === "volunteer" || e.qualifier === l.qualifier) && e.sex === l.sex && e.caste === l.caste && sameDeterminer(e, l) &&
   e.determinedOn === l.determinedOn && e.precision === l.precision;
 
-export async function determinationPlan(db: Kysely<Database>, compared: UploadPlan): Promise<DeterminationPlan> {
+/** Runs work in the app's turn for saving drafts and applying uploads (inDraftTurn in src/app/determine.ts). */
+export type Turn = <T>(work: () => Promise<T>) => Promise<T>;
+
+/** Carries a plan out of a transaction that is rolled back. */
+class TrialPlan extends Error {
+  constructor(readonly plan: DeterminationPlan) {
+    super("trial plan");
+  }
+}
+
+/**
+ * What recording the file would write (see the comment at the top of the file). Names the expert's columns give that the tree lacks
+ * are first held, as any name the tree lacks is. If there are any, the plan is worked out a second time inside a transaction that
+ * adds them from Ecdysis by the adoption itself (adoptEcdysisNamesIn: its rules, the family check before each insert, and the tree's
+ * filing, which can move a new species under a subgenus) and is then rolled back, so the preview shows what applying will do,
+ * including whether a mark makes the determiner an expert for the name where it ends up, without a second copy of those rules
+ * (beeline-gfyv; Peter, 2026-12-21). That pass costs about 1.3 s on production's store; a file with no such names pays nothing. It
+ * runs in `turn`, the one an upload is applied in (inDraftTurn), so a preview's trial never overlaps another upload adding the same
+ * names. A job that writes the tree at the same moment (the overnight commit adds names too) can make the trial lose a write
+ * conflict; it is tried once more, and a second conflict is thrown, as a conflict anywhere else in the app is.
+ */
+export async function determinationPlan(db: Kysely<Database>, compared: UploadPlan, options: { turn?: Turn } = {}): Promise<DeterminationPlan> {
+  const first = await planOn(db, compared, null);
+  if (first.lacking.length === 0) return first.plan;
+  const trial = async (): Promise<DeterminationPlan> => {
+    try {
+      await db.transaction().execute(async (trx) => {
+        const added = await adoptEcdysisNamesIn(trx, first.lacking);
+        if (added.length === 0) throw new TrialPlan(first.plan);
+        const nodes = await nodesNamed(trx as unknown as Kysely<Database>, added.map((a) => a.name));
+        const adopted = new Map<number, { name: string; tid: number }>();
+        for (const a of added) for (const n of nodes.get(a.name) ?? []) adopted.set(n.id, { name: a.name, tid: a.tid });
+        throw new TrialPlan((await planOn(trx as unknown as Kysely<Database>, compared, adopted)).plan);
+      });
+    } catch (err) {
+      if (err instanceof TrialPlan) return err.plan;
+      throw err;
+    }
+    throw new Error("the trial transaction ended without a plan");
+  };
+  const once = () => (options.turn === undefined ? trial() : options.turn(trial));
+  try {
+    return await once();
+  } catch (err) {
+    if (!isWriteConflict(err)) throw err;
+    return once();
+  }
+}
+
+/**
+ * The plan, worked out on `db`. `adopted` is null on the first pass; on the second it is the nodes the trial transaction added, by id,
+ * each with the name and Ecdysis id recording will add it by. `lacking` is the names to try adding: those the expert's columns give
+ * that the tree lacks.
+ */
+async function planOn(
+  db: Kysely<Database>,
+  compared: UploadPlan,
+  adopted: ReadonlyMap<number, { name: string; tid: number }> | null,
+): Promise<{ plan: DeterminationPlan; lacking: string[] }> {
   const isDetermination = (d: SpecimenDifference) => d.unit === "determination" || d.unit === "volunteer_determination";
   // Rows held only because the file's version is not the specimen's now: worked out too, so that one that says nothing new is not held (UploadPlan.stale).
   const stale = new Map((compared.stale ?? []).map((x) => [x.difference, x.held]));
@@ -313,13 +371,12 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   const unshown = (d: SpecimenDifference) => legacy && wasOf(d) === undefined;
   const nameTexts = [...new Set(mine.filter((d) => changed(d, "scientificName") || unshown(d)).map((d) => textOf(cellOf(d, "scientificName")?.value)))].filter((t) => t !== "");
   const nodes = await nodesNamed(db, [...new Set(nameTexts.flatMap((t) => namesToLookUp(t, nameCandidates(t), loadAliases())))]);
-  // Names the tree lacks that Ecdysis would supply, for the expert columns only. A bee's name the tree lacks waits for a taxonomist, which
-  // is why the volunteer picker never offers one (beeline-4wx3, `notABee` in src/bee-families.ts), so the volunteer's columns keep a
-  // name the tree lacks held; the expert columns are a taxonomist's name, as in Ecdysis, whose loader adopts bee names too. Read only:
-  // nothing is written until the plan is applied, by the same rules (adoptableNames).
+  // Names the tree lacks, in the expert columns only, for determinationPlan to try adding from Ecdysis. A bee's name the tree lacks waits
+  // for a taxonomist, which is why the volunteer picker never offers one (beeline-4wx3, `notABee` in src/bee-families.ts), so the
+  // volunteer's columns keep a name the tree lacks held; the expert columns are a taxonomist's name, as in Ecdysis, whose loader adopts
+  // bee names too. The old format adds nothing.
   const expertTexts = [...new Set(mine.filter((d) => !legacy && d.unit === "determination" && changed(d, "scientificName")).map((d) => textOf(cellOf(d, "scientificName")?.value)))].filter((t) => t !== "");
-  const lacking = [...new Set(expertTexts.flatMap((t) => adoptionCandidates(t, loadAliases())))].filter((n) => !nodes.has(n));
-  const adoptable = await adoptableNames(db, lacking);
+  const lacking = adopted !== null ? [] : [...new Set(expertTexts.flatMap((t) => adoptionCandidates(t, loadAliases())))].filter((n) => !nodes.has(n));
   const byName = [...new Set(mine.filter((d) => changed(d, "identifiedBy") || unshown(d)).map((d) => textOf(cellOf(d, "identifiedBy")?.value)))].filter((t) => t !== "");
   const people = await peopleNamed(db, byName);
   const above = new Map<number, boolean>();
@@ -391,7 +448,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     if (was !== undefined && !nameChanged) animalId = was.animalId;
     else {
       const text = textOf(nameCell?.value);
-      const resolved = resolveStaffName(text, nameCandidates(text), loadAliases(), nodes, !legacy && d.unit === "determination" ? adoptable : undefined);
+      const resolved = resolveStaffName(text, nameCandidates(text), loadAliases(), nodes);
       if (!resolved.ok) {
         hold(d, resolved.reason, "scientificName", resolved.detail);
         continue;
@@ -401,10 +458,16 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
         hold(d, "volunteer_name_qualifier", "scientificName", text);
         continue;
       }
-      if ("adopt" in resolved) {
-        animalId = null;
-        adopt = resolved.adopt;
-      } else animalId = resolved.animalId;
+      animalId = resolved.animalId;
+      // A node only the trial transaction holds: the expert's columns add it, and the volunteer's columns hold it as the tree lacks it.
+      const added = adopted?.get(animalId);
+      if (added !== undefined) {
+        if (legacy || d.unit !== "determination") {
+          hold(d, "staff_name_unknown", "scientificName", text);
+          continue;
+        }
+        adopt = added;
+      }
       inlineQualifier = resolved.qualifier;
       if (legacy && was !== undefined && animalId === was.animalId) {
         // The export writes a qualifier inside the name ("Lasioglossum nr. tenax"). The same node with the same qualifier is the same
@@ -466,7 +529,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     const qualifier = inlineQualifier ?? ((legacy || d.unit === "volunteer_determination") && nameChanged ? null : baseQualifier);
     // A qualifier modifies a species: on a genus or a family it asserts nothing (schema/115, determination_misplaced_qualifier). The reader
     // also refuses one on a subspecies, which is stricter than schema/115 by choice.
-    if (qualifier !== null && (adopt !== undefined ? adopt.rank !== "species" : await aboveSpecies(animalId!))) {
+    if (qualifier !== null && (await aboveSpecies(animalId!))) {
       hold(d, "staff_qualifier_above_species", "identificationQualifier", qualifier);
       continue;
     }
@@ -522,17 +585,19 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
       ...(!legacy && d.unit === "determination" ? { volunteerStandingId: d.volunteerBlockId ?? null } : {}),
       settled: settled.has(d.sampleId),
     });
-    if (animalId !== null) wanted.push(animalId);
+    wanted.push(animalId!);
   }
   await namesOf([...new Set(wanted)]);
-  for (const l of lines) l.name = l.adopt?.name ?? nodeNames.get(l.animalId!) ?? l.verbatim;
+  for (const l of lines) l.name = nodeNames.get(l.animalId!) ?? l.verbatim;
   // Expert, if and only if the determiner is marked for the name given (src/expert-determiners.ts; Peter, 2026-12-14 and 2026-12-15).
-  // A line with no linked person is judged as the saved row will be: by the person the alias table gives its written name.
-  // A name still to be added has no node to be marked, so it counts under the node it would hang from.
-  const counting = await linesCountingAsExpert(db, lines.map((l) => ({ ...l, animalId: l.adopt?.under ?? l.animalId! })));
+  // A line with no linked person is judged as the saved row will be: by the person the alias table gives its written name. A name the
+  // trial added is judged on its node where the filing put it, as recording will judge it.
+  const counting = await linesCountingAsExpert(db, lines as Array<DeterminationLine & { animalId: number }>);
   lines.forEach((l, i) => {
     l.isExpert = counting.has(i);
   });
+  // The trial's nodes go with its transaction: a line names its new name by the name and Ecdysis id, not by a node.
+  for (const l of lines) if (l.adopt !== undefined) l.animalId = null;
   // A volunteer's determination by someone marked for the name would count as an expert's: held, so that it is put in the expert columns.
   for (const l of lines) if (l.block === "volunteer" && l.isExpert) hold(l.difference, "volunteer_named_expert", "volunteerIdentifiedBy", l.determinerName ?? "");
   lines = lines.filter((l) => !(l.block === "volunteer" && l.isExpert));
@@ -593,7 +658,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     differences: compared.differences.filter((d) => !dropped.has(d)),
     held: held.sort((a, b) => a.row - b.row),
   };
-  return { plan, lines: kept, ready, by, digest: digestOf(kept) };
+  return { plan: { plan, lines: kept, ready, by, digest: digestOf(kept) }, lacking };
 }
 
 /** A short hash of what recording would write, in the file's order. */
@@ -644,7 +709,10 @@ export async function recordWithAdoptions(trx: Transaction<Database>, lines: rea
   const names = [...new Set(lines.flatMap((l) => (l.adopt === undefined ? [] : [l.adopt.name])))];
   if (names.length === 0) return recordDeterminations(trx, lines, rec);
   // One adoption for every name, so the tree is filed once.
-  await adoptEcdysisNamesIn(trx, names);
+  const added = new Map((await adoptEcdysisNamesIn(trx, names)).map((a) => [a.name, a.tid]));
+  const planned = new Map(lines.flatMap((l) => (l.adopt === undefined ? [] : [[l.adopt.name, l.adopt.tid] as const])));
+  // A name added now must be the Ecdysis entry the preview showed: a fetch of Ecdysis between the two can replace it.
+  for (const [name, tid] of added) if (planned.get(name) !== tid) return false;
   const nodes = await nodesNamed(trx as unknown as Kysely<Database>, names);
   const resolved = new Map<string, number>();
   for (const name of names) {

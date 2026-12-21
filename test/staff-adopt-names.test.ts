@@ -2,7 +2,6 @@ import { describe as describeInOrder, expect, it } from "vitest";
 import { en } from "../src/app/messages/en.js";
 import { NOTE_COLUMN, planUpload } from "../src/app/upload-plan.js";
 import { determinationPlan, recordWithAdoptions } from "../src/app/upload-determinations.js";
-import { adoptableNames, adoptEcdysisNamesIn } from "../src/adopt-ecdysis.js";
 import { CURRENT_SEASON, markEveryName, rows } from "./helpers.js";
 import { UPLOAD_TODAY, edited, matrixOf, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 
@@ -186,20 +185,12 @@ describe("what stays held", () => {
 });
 
 describe("the preview and the apply use one rule", () => {
-  it("adoptableNames leaves out what adoptEcdysisNames would refuse, and does not write", async () => {
-    const f = await withEcdysis();
-    const before = await animalCount(f);
-    const found = await adoptableNames(f.db, ["Bombus sonorus", "Bombus oldname", "Bombus dupe", "Bombus sonorus alba", "Bombus vosnesenskii", "Exomalopsis"]);
-    expect([...found.keys()].sort()).toEqual(["Bombus sonorus", "Exomalopsis"]);
-    expect(found.get("Bombus sonorus")).toMatchObject({ tid: 1002, rank: "species" });
-    expect(await animalCount(f)).toBe(before);
-  });
-
-  it("leaves out a name whose parent the tree holds in another family than Ecdysis's, which the adoption would refuse", async () => {
+  it("holds a name whose parent the tree holds in another family than Ecdysis's, which the adoption refuses", async () => {
     // Ecdysis files the tribe Osmiini, and the genus Hoplitis in it, in Megachilidae. The tree spells Osmiini too, filed in one
     // family or the other: only under Megachilidae may Hoplitis hang from it.
-    const placed = async (family: string) => {
+    const plan = async (family: string) => {
       const f = await withEcdysis();
+      await person(f, "Ed Expert", true);
       await f.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('family', 'Megachilidae')`);
       await f.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id) SELECT 'tribe', 'Osmiini', entity_id FROM animal WHERE scientific_name = '${family}'`);
       for (const [tid, rank, name, parent] of [[2000, "family", "Megachilidae", null], [2001, "tribe", "Osmiini", 2000], [2002, "genus", "Hoplitis", 2001]] as const) {
@@ -208,12 +199,38 @@ describe("the preview and the apply use one rule", () => {
            VALUES (${tid}, '${rank}', '${name}', 'accepted', ${tid}, ${parent ?? "NULL"}, ${parent ?? "NULL"}, DATE '2026-12-01')`,
         );
       }
-      const offered = (await adoptableNames(f.db, ["Hoplitis"])).has("Hoplitis");
-      const added = (await f.db.transaction().execute((trx) => adoptEcdysisNamesIn(trx, ["Hoplitis"]))).map((a) => a.name).includes("Hoplitis");
-      return { offered, added };
+      const before = await animalCount(f);
+      const planned = await planOf(f, edited(await f.file(), [expertSays(f, "Hoplitis")]));
+      expect(await animalCount(f)).toBe(before);
+      return { ready: planned.lines.map((l) => l.adopt?.name), held: planned.plan.held.map((h) => h.reason) };
     };
-    expect(await placed("Megachilidae")).toEqual({ offered: true, added: true });
-    expect(await placed("Apidae")).toEqual({ offered: false, added: false });
+    expect(await plan("Megachilidae")).toEqual({ ready: ["Hoplitis"], held: [] });
+    expect(await plan("Apidae")).toEqual({ ready: [], held: ["staff_name_unknown"] });
+  });
+
+  it("judges the identifier on the node where the filing puts the new name, as recording does", async () => {
+    // Discover Life files Bombus sonorus in the subgenus Thoracobombus, which the tree holds, and the identifier is marked for that
+    // subgenus alone. Added under Bombus, the species is filed under the subgenus, so the identification is an expert's; judged on
+    // the genus the name would hang from, it would not be, and applying would then refuse what the preview showed.
+    const f = await withEcdysis();
+    const ed = await person(f, "Ed Expert");
+    await f.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id) SELECT 'subgenus', 'Bombus (Thoracobombus)', entity_id FROM animal WHERE scientific_name = 'Bombus'`);
+    await f.conn.run(
+      `INSERT INTO discoverlife_name (line_number, name, rank, relation, accepted_name, family, genus, subgenus, release, fetched_on)
+       VALUES (1, 'Bombus sonorus', 'species', 'accepted', 'Bombus sonorus', 'Apidae', 'Bombus', 'Thoracobombus', 'test', DATE '2026-12-01')`,
+    );
+    await f.conn.run(
+      `INSERT INTO person_expert_event (person_id, is_expert, decided_by, animal_id)
+       SELECT ${ed}, true, 'test', entity_id FROM animal WHERE scientific_name = 'Bombus (Thoracobombus)'`,
+    );
+    await f.conn.run("DELETE FROM expert_coverage");
+    await f.conn.run("INSERT INTO expert_coverage SELECT * FROM expert_coverage_rule");
+    const { href, digest } = await preview(f, edited(await f.file(), [expertSays(f, "Bombus sonorus")]));
+    const notes = await notesOf(f, href);
+    expect(notes.get(String(f.ids.a2))).toContain(n.willRecordNewName("Bombus sonorus", n.detail("Ed Expert", true, IN("08"))));
+    expect((await record(f, href, digest!)).status).toBe(303);
+    expect(await written(f)).toEqual([[String(f.ids.a2), "Bombus sonorus", "true"]]);
+    expect(await rows(f.conn, `SELECT p.scientific_name FROM animal_tree s JOIN animal p ON p.entity_id = s.filed_under_id WHERE s.scientific_name = 'Bombus sonorus'`)).toEqual([["Bombus (Thoracobombus)"]]);
   });
 
   it("writes nothing, and shows the preview again, when the name stopped being one Ecdysis accepts after the preview", async () => {
@@ -227,6 +244,28 @@ describe("the preview and the apply use one rule", () => {
     expect(await animalCount(f)).toBe(before);
     expect(await written(f)).toEqual([]);
     expect(await rows(f.conn, "SELECT count(*) FROM upload_applied")).toEqual([[0n]]);
+  });
+
+  it("writes nothing when Ecdysis replaced the name's entry after the preview", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const plan = await planOf(f, edited(await f.file(), [expertSays(f, "Bombus sonorus")]));
+    expect(plan.lines.map((l) => l.adopt)).toEqual([{ name: "Bombus sonorus", tid: 1002 }]);
+    // A later fetch: the entry the preview showed is now a synonym of another accepted entry at the same spelling.
+    await f.conn.run(`UPDATE ecdysis_taxon SET status = 'synonym', accepted_tid = 3002, admitted_parent_tid = NULL WHERE tid = 1002`);
+    await f.conn.run(
+      `INSERT INTO ecdysis_taxon (tid, rank, name, status, accepted_tid, parent_tid, admitted_parent_tid, fetched_on)
+       VALUES (3002, 'species', 'Bombus sonorus', 'accepted', 3002, 1001, 1001, DATE '2026-12-08')`,
+    );
+    const before = await animalCount(f);
+    const rec = { fileName: "x.xlsx", uploadedAt: new Date(), sheet: "specimens", now: new Date(), uploadId: 1 };
+    await expect(
+      f.db.transaction().execute(async (trx) => {
+        if (!(await recordWithAdoptions(trx, plan.lines, rec))) throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+    expect(await animalCount(f)).toBe(before);
+    expect(await written(f)).toEqual([]);
   });
 
   it("uses the node someone else added in the meantime, when exactly one spells the name", async () => {

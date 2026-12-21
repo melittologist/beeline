@@ -1,5 +1,5 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
-import { CompiledQuery, sql, type Kysely, type Transaction } from "kysely";
+import { CompiledQuery, type Transaction } from "kysely";
 import type { Database } from "./model.js";
 import { rebuildExpertCoverage } from "./expert-coverage.js";
 import { matchAndFileAnimals } from "./load-ecdysis-taxonomy.js";
@@ -34,129 +34,6 @@ import { matchAndFileAnimals } from "./load-ecdysis-taxonomy.js";
  * after, as every writer of the tree does.
  */
 
-
-/**
- * The rules for which names are adopted, as SQL that both adoptEcdysisNames (which writes) and adoptableNames (which only reads, so the
- * staff upload's preview can say what applying will add) are built from: the two cannot disagree about a name. Each reads a relation
- * `adopt_request(name)`: a temp table in one, a CTE in the other.
- *
- * The names to adopt: one accepted Ecdysis insect name at the spelling, no node spelled so at any rank, not a subspecies, nothing but
- * ASCII, and not one of the genera Ecdysis spells like a subgenus (src/load-ecdysis-taxonomy.ts).
- */
-const ADOPT_START_SELECT = `
-    SELECT t.tid, t.name
-    FROM adopt_request q
-    JOIN ecdysis_taxon t ON t.name = q.name AND t.status = 'accepted'
-    WHERE t.rank <> 'subspecies'
-      AND t.name = regexp_replace(t.name, '[^ -~]', '', 'g')
-      AND NOT (t.rank = 'genus' AND t.name LIKE '%(%')
-      AND NOT EXISTS (SELECT 1 FROM animal a WHERE a.scientific_name = q.name)
-      AND (SELECT count(*) FROM ecdysis_taxon u WHERE u.name = q.name AND u.status = 'accepted') = 1`;
-
-/**
- * Each one's chain up to the nearest node the tree holds: the CTEs `held` and `up`, reading `adopt_start`. The walk stops at a held
- * node, so the anchor is the last step and everything below it is to be created.
- */
-const ADOPT_CHAIN_CTES = `
-    held AS (
-      SELECT a.ecdysis_tid AS tid, a.entity_id FROM animal a WHERE a.ecdysis_tid IS NOT NULL
-      UNION ALL
-      SELECT t.tid, a.entity_id
-      FROM ecdysis_taxon t JOIN animal a ON a.rank = t.rank AND a.scientific_name = t.name
-      WHERE t.status = 'accepted'
-    ),
-    up AS (
-      SELECT s.name AS start, s.tid, 0 AS depth, (SELECT min(h.entity_id) FROM held h WHERE h.tid = s.tid) AS node
-      FROM adopt_start s
-      UNION ALL
-      SELECT up.start, t.admitted_parent_tid, up.depth + 1, (SELECT min(h.entity_id) FROM held h WHERE h.tid = t.admitted_parent_tid)
-      FROM up JOIN ecdysis_taxon t ON t.tid = up.tid
-      WHERE up.node IS NULL AND t.admitted_parent_tid IS NOT NULL
-    )`;
-const ADOPT_CHAIN_SELECT = `
-    SELECT up.*, t.rank, t.name, t.author, r.ordinal
-    FROM up JOIN ecdysis_taxon t ON t.tid = up.tid JOIN animal_rank r ON r.rank = t.rank`;
-
-const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
-const valuesOf = (names: readonly string[]) => `(VALUES ${names.map((n) => `(${literal(n)})`).join(", ")}) v(name)`;
-
-/** A name the tree lacks and adoptEcdysisNames would add: its Ecdysis id, and the node of the tree it would hang from. */
-export interface AdoptableName {
-  tid: number;
-  rank: string;
-  /** The nearest node the tree already holds on the way up from the name, which any mark covering that node covers the name under. */
-  under: number;
-}
-
-/**
- * Which of these names adoptEcdysisNames would adopt, worked out without writing anything: the names that pass its rules and whose
- * chain of ancestors reaches a node the tree holds, under a parent in the family Ecdysis files it in (the check adoptEcdysisNames
- * makes before each insert, made here for the one node of each chain that hangs from a node the tree already holds). A name it would
- * not adopt is not in the result, so the preview holds it rather than offering a plan that applying could never carry out.
- */
-export async function adoptableNames(db: Kysely<Database> | Transaction<Database>, names: readonly string[]): Promise<Map<string, AdoptableName>> {
-  const out = new Map<string, AdoptableName>();
-  const CHUNK = 500;
-  const distinct = [...new Set(names)];
-  for (let i = 0; i < distinct.length; i += CHUNK) {
-    const r = await sql<{ name: string; tid: bigint | number; rank: string; under: bigint | number }>`${sql.raw(`
-      WITH RECURSIVE adopt_request AS (SELECT name FROM ${valuesOf(distinct.slice(i, i + CHUNK))}),
-      adopt_start AS (${ADOPT_START_SELECT}),
-      ${ADOPT_CHAIN_CTES},
-      chain AS (${ADOPT_CHAIN_SELECT}),
-      -- The node the tree holds that each name's chain reaches, and the highest node the name would create, which hangs from it. The
-      -- nodes below that one hang from nodes made in the same adoption, so it is the one whose parent adoptEcdysisNames can refuse.
-      reached AS (
-        SELECT start, node AS under FROM (
-          SELECT c.start, c.node, row_number() OVER (PARTITION BY c.start ORDER BY c.depth) AS k FROM chain c WHERE c.node IS NOT NULL
-        ) z WHERE k = 1
-      ),
-      top AS (
-        SELECT start, tid FROM (
-          SELECT c.start, c.tid, row_number() OVER (PARTITION BY c.start ORDER BY c.depth DESC) AS k FROM chain c WHERE c.node IS NULL
-        ) z WHERE k = 1
-      ),
-      -- That node's Ecdysis anchor: up from it past subfamilies, tribes and subtribes, as adoptEcdysisNames walks it.
-      anchor_up AS (
-        SELECT top.start, t.admitted_parent_tid AS tid, 1 AS depth FROM top JOIN ecdysis_taxon t ON t.tid = top.tid
-        UNION ALL
-        SELECT a.start, t.admitted_parent_tid, a.depth + 1 FROM anchor_up a JOIN ecdysis_taxon t ON t.tid = a.tid
-        WHERE t.rank IN ('subfamily', 'tribe', 'subtribe') AND a.depth < 8
-      ),
-      anchor_tid AS (
-        SELECT start, tid FROM (
-          SELECT u.start, u.tid, row_number() OVER (PARTITION BY u.start ORDER BY u.depth) AS k
-          FROM anchor_up u JOIN ecdysis_taxon t ON t.tid = u.tid WHERE t.rank NOT IN ('subfamily', 'tribe', 'subtribe')
-        ) z WHERE k = 1
-      ),
-      -- The tree's node for the anchor, matched as adoptEcdysisNames matches it: by Ecdysis id, or by rank and spelling. Two joins
-      -- rather than one join on an OR, which would compare every node with every name in the thesaurus.
-      anchor_node AS (
-        SELECT f.start, min(m.entity_id) AS node
-        FROM anchor_tid f
-        JOIN (SELECT a.entity_id, a.ecdysis_tid AS tid FROM animal a WHERE a.ecdysis_tid IN (SELECT tid FROM anchor_tid)
-              UNION ALL
-              SELECT a.entity_id, x.tid FROM ecdysis_taxon x JOIN animal a ON a.rank = x.rank AND a.scientific_name = x.name
-              WHERE x.tid IN (SELECT tid FROM anchor_tid)) m ON m.tid = f.tid
-        GROUP BY f.start
-      )
-      SELECT s.name, s.tid, t.rank, r.under
-      FROM adopt_start s
-      JOIN ecdysis_taxon t ON t.tid = s.tid
-      -- Only a name whose chain reaches the tree.
-      JOIN reached r ON r.start = s.name
-      -- The parent the tree holds sits in the family Ecdysis files the new node in, as adoptEcdysisNames requires before it inserts
-      -- (beeline-stoi): the parent is the anchor, or the anchor is the parent's own anchor in the tree.
-      JOIN anchor_node an ON an.start = s.name
-      LEFT JOIN animal_anchor x ON x.entity_id = r.under
-      WHERE (r.under = an.node OR x.anchor_id = an.node)
-        -- A name whose Ecdysis id a node already holds under another spelling is not one to add.
-        AND NOT EXISTS (SELECT 1 FROM chain c WHERE c.start = s.name AND c.depth = 0 AND c.node IS NOT NULL)`)}`.execute(db);
-    for (const x of r.rows) out.set(x.name, { tid: Number(x.tid), rank: x.rank, under: Number(x.under) });
-  }
-  return out;
-}
-
 /**
  * adoptEcdysisNames inside a Kysely transaction, which is how the web app writes. The adoption is raw SQL over several statements and
  * temp tables (and runs the tree's filing, src/load-ecdysis-taxonomy.ts), written for a DuckDB connection, and Kysely's transaction
@@ -186,9 +63,44 @@ export interface AdoptedName {
 
 export async function adoptEcdysisNames(conn: DuckDBConnection, names: readonly string[]): Promise<AdoptedName[]> {
   if (names.length === 0) return [];
-  await conn.run(`CREATE OR REPLACE TEMP TABLE adopt_request AS SELECT DISTINCT name FROM ${valuesOf(names)}`);
-  await conn.run(`CREATE OR REPLACE TEMP TABLE adopt_start AS ${ADOPT_START_SELECT}`);
-  await conn.run(`CREATE OR REPLACE TEMP TABLE adopt_chain AS WITH RECURSIVE ${ADOPT_CHAIN_CTES} ${ADOPT_CHAIN_SELECT}`);
+  const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
+  await conn.run(`CREATE OR REPLACE TEMP TABLE adopt_request AS
+                  SELECT DISTINCT name FROM (VALUES ${names.map((n) => `(${literal(n)})`).join(", ")}) v(name)`);
+  // The names to adopt: one accepted Ecdysis insect name at the spelling, no
+  // node spelled so at any rank, not a subspecies, nothing but ASCII, and not
+  // one of the genera Ecdysis spells like a subgenus (src/load-ecdysis-taxonomy.ts).
+  await conn.run(`
+    CREATE OR REPLACE TEMP TABLE adopt_start AS
+    SELECT t.tid, t.name
+    FROM adopt_request q
+    JOIN ecdysis_taxon t ON t.name = q.name AND t.status = 'accepted'
+    WHERE t.rank <> 'subspecies'
+      AND t.name = regexp_replace(t.name, '[^ -~]', '', 'g')
+      AND NOT (t.rank = 'genus' AND t.name LIKE '%(%')
+      AND NOT EXISTS (SELECT 1 FROM animal a WHERE a.scientific_name = q.name)
+      AND (SELECT count(*) FROM ecdysis_taxon u WHERE u.name = q.name AND u.status = 'accepted') = 1`);
+  // Each one's chain up to the nearest node the tree holds. The walk stops at
+  // a held node, so the anchor is the last step and everything below it is
+  // to be created.
+  await conn.run(`
+    CREATE OR REPLACE TEMP TABLE adopt_chain AS
+    WITH RECURSIVE held AS (
+      SELECT a.ecdysis_tid AS tid, a.entity_id FROM animal a WHERE a.ecdysis_tid IS NOT NULL
+      UNION ALL
+      SELECT t.tid, a.entity_id
+      FROM ecdysis_taxon t JOIN animal a ON a.rank = t.rank AND a.scientific_name = t.name
+      WHERE t.status = 'accepted'
+    ),
+    up AS (
+      SELECT s.name AS start, s.tid, 0 AS depth, (SELECT min(h.entity_id) FROM held h WHERE h.tid = s.tid) AS node
+      FROM adopt_start s
+      UNION ALL
+      SELECT up.start, t.admitted_parent_tid, up.depth + 1, (SELECT min(h.entity_id) FROM held h WHERE h.tid = t.admitted_parent_tid)
+      FROM up JOIN ecdysis_taxon t ON t.tid = up.tid
+      WHERE up.node IS NULL AND t.admitted_parent_tid IS NOT NULL
+    )
+    SELECT up.*, t.rank, t.name, t.author, r.ordinal
+    FROM up JOIN ecdysis_taxon t ON t.tid = up.tid JOIN animal_rank r ON r.rank = t.rank`);
   // Only chains that reached the tree are adopted.
   await conn.run(`
     CREATE OR REPLACE TEMP TABLE adopt_reached AS

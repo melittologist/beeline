@@ -3374,7 +3374,7 @@ export function createApp({
       const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...legacyDep, ...(c.get("admin") ? {} : { view: { reader: readerOf(c) } }) });
       // Staff's determinations become new determinations (beeline-kgyd.14); someone no longer staff is only shown the comparison.
       if (!c.get("admin")) return { kind: "staff" as const, plan: compared, dets: null, noted: staffNotes(m, kept.upload, compared) };
-      const dets = await determinationPlan(db, compared);
+      const dets = await determinationPlan(db, compared, { turn: inDraftTurn });
       const recorded = row.applied_at === null ? new Map<number, RecordedRow[]>() : await recordedRows(db, row.entity_id);
       const noted = staffNotes(m, kept.upload, dets.plan, { ready: dets.lines, split: dets.ready, recorded, applied: row.applied_at !== null });
       return { kind: "staff" as const, plan: dets.plan, dets, noted };
@@ -3589,7 +3589,7 @@ export function createApp({
     // A second submission whose page was worked out after the first recorded sees the recorded rows as the same as Beeline has: it is told what was recorded.
     const stale = async () => ((await applied()) ? c.redirect(uploadHref(row.entity_id), 303) : previewPage(c, row, kept, await uploadOutcome(c, row, kept), true));
     const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...legacyDep });
-    const dets = await determinationPlan(db, compared);
+    const dets = await determinationPlan(db, compared, { turn: inDraftTurn });
     if (dets.digest !== asked || dets.lines.length === 0) return stale();
     // One turn at a time, the turn that saves a volunteer's drafts (src/app/determine.ts): two recordings cannot both write.
     let recorded = false;

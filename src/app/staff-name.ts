@@ -65,17 +65,11 @@ export function adoptionCandidates(text: string, a: NameAliases): string[] {
 
 export type NameResolution =
   | { ok: true; animalId: number; qualifier: NameQualifier | null }
-  /** The tree lacks the name, and Ecdysis supplies it: the caller adds it when it records. */
-  | { ok: true; adopt: { name: string; tid: number; rank: string; under: number }; qualifier: NameQualifier | null }
   | { ok: false; reason: HoldReason; detail: string };
 
 type Nodes = Map<string, Array<{ id: number; name: string }>>;
 
-/**
- * `adoptable` is the names, among those adoptionCandidates gives, that Ecdysis would supply (adoptableNames in src/adopt-ecdysis.ts). A
- * caller that passes it is one whose name a taxonomist makes; one that does not (the volunteer's columns) has a name the tree lacks held.
- */
-export function resolveStaffName(text: string, exact: readonly string[], a: NameAliases, nodes: Nodes, adoptable?: ReadonlyMap<string, { tid: number; rank: string; under: number }>): NameResolution {
+export function resolveStaffName(text: string, exact: readonly string[], a: NameAliases, nodes: Nodes): NameResolution {
   const pick = (names: readonly string[], qualifier: NameQualifier | null, none: HoldReason): NameResolution => {
     const seen = new Map<number, string>();
     for (const name of names) for (const n of nodes.get(name) ?? []) seen.set(n.id, n.name);
@@ -91,11 +85,5 @@ export function resolveStaffName(text: string, exact: readonly string[], a: Name
   if (r.kind === "none") return first;
   if (r.kind === "hold") return { ok: false, reason: HOLD_FOR[r.code], detail: text };
   // A subspecies the tree lacks is held: filing it at its species would change what the file said.
-  const found = pick(treeNames(r.parts, a), r.parts.qualifier, r.parts.rank === "subspecies" ? "staff_subspecies_unknown" : "staff_name_unknown");
-  if (found.ok || found.reason !== "staff_name_unknown" || adoptable === undefined) return found;
-  // A name the tree lacks that Ecdysis accepts: exactly one spelling the file can mean, or it stays held.
-  const supplied = adoptionCandidates(text, a).filter((n) => adoptable.has(n));
-  if (new Set(supplied).size !== 1) return found;
-  const name = supplied[0]!;
-  return { ok: true, adopt: { name, ...adoptable.get(name)! }, qualifier: r.parts.qualifier };
+  return pick(treeNames(r.parts, a), r.parts.qualifier, r.parts.rank === "subspecies" ? "staff_subspecies_unknown" : "staff_name_unknown");
 }
