@@ -2,7 +2,7 @@ import { describe as describeInOrder, expect, it } from "vitest";
 import { en } from "../src/app/messages/en.js";
 import { NOTE_COLUMN, planUpload } from "../src/app/upload-plan.js";
 import { determinationPlan, recordWithAdoptions } from "../src/app/upload-determinations.js";
-import { adoptableNames } from "../src/adopt-ecdysis.js";
+import { adoptableNames, adoptEcdysisNamesIn } from "../src/adopt-ecdysis.js";
 import { CURRENT_SEASON, markEveryName, rows } from "./helpers.js";
 import { UPLOAD_TODAY, edited, matrixOf, uploadFixture, type UploadFixture } from "./upload-fixture.js";
 
@@ -190,9 +190,30 @@ describe("the preview and the apply use one rule", () => {
     const f = await withEcdysis();
     const before = await animalCount(f);
     const found = await adoptableNames(f.db, ["Bombus sonorus", "Bombus oldname", "Bombus dupe", "Bombus sonorus alba", "Bombus vosnesenskii", "Exomalopsis"]);
-    expect([...found.keys()]).toEqual(["Bombus sonorus", "Exomalopsis"]);
+    expect([...found.keys()].sort()).toEqual(["Bombus sonorus", "Exomalopsis"]);
     expect(found.get("Bombus sonorus")).toMatchObject({ tid: 1002, rank: "species" });
     expect(await animalCount(f)).toBe(before);
+  });
+
+  it("leaves out a name whose parent the tree holds in another family than Ecdysis's, which the adoption would refuse", async () => {
+    // Ecdysis files the tribe Osmiini, and the genus Hoplitis in it, in Megachilidae. The tree spells Osmiini too, filed in one
+    // family or the other: only under Megachilidae may Hoplitis hang from it.
+    const placed = async (family: string) => {
+      const f = await withEcdysis();
+      await f.conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('family', 'Megachilidae')`);
+      await f.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id) SELECT 'tribe', 'Osmiini', entity_id FROM animal WHERE scientific_name = '${family}'`);
+      for (const [tid, rank, name, parent] of [[2000, "family", "Megachilidae", null], [2001, "tribe", "Osmiini", 2000], [2002, "genus", "Hoplitis", 2001]] as const) {
+        await f.conn.run(
+          `INSERT INTO ecdysis_taxon (tid, rank, name, status, accepted_tid, parent_tid, admitted_parent_tid, fetched_on)
+           VALUES (${tid}, '${rank}', '${name}', 'accepted', ${tid}, ${parent ?? "NULL"}, ${parent ?? "NULL"}, DATE '2026-12-01')`,
+        );
+      }
+      const offered = (await adoptableNames(f.db, ["Hoplitis"])).has("Hoplitis");
+      const added = (await f.db.transaction().execute((trx) => adoptEcdysisNamesIn(trx, ["Hoplitis"]))).map((a) => a.name).includes("Hoplitis");
+      return { offered, added };
+    };
+    expect(await placed("Megachilidae")).toEqual({ offered: true, added: true });
+    expect(await placed("Apidae")).toEqual({ offered: false, added: false });
   });
 
   it("writes nothing, and shows the preview again, when the name stopped being one Ecdysis accepts after the preview", async () => {
@@ -227,10 +248,11 @@ describe("the preview and the apply use one rule", () => {
     const parsed = await planUpload(f.db, edited(await f.file(), [expertSays(f, "Bombus sonorus")]), { today: UPLOAD_TODAY });
     if (!parsed.ok) throw new Error("refused");
     const plan = await determinationPlan(f.db, parsed.plan);
-    // A determination arrives on the specimen after the plan.
+    // An expert's determination arrives on the specimen after the plan, so the expert's columns the plan was worked out against have changed.
     await f.conn.run(
-      `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_name, verbatim_identification, sex, determined_on)
-       SELECT ${f.ids.a2}, entity_id, true, 'worksheet_import', 'Someone', 'Bombus', 'female', DATE '2024-05-03' FROM animal WHERE scientific_name = 'Bombus'`,
+      `INSERT INTO determination (specimen_id, animal_id, is_expert, channel, determiner_id, determiner_name, verbatim_identification, sex, determined_on)
+       SELECT ${f.ids.a2}, a.entity_id, true, 'worksheet_import', p.entity_id, 'Ed Expert', 'Bombus', 'female', DATE '2024-05-03'
+       FROM animal a, person p WHERE a.scientific_name = 'Bombus' AND p.display_name = 'Ed Expert'`,
     );
     const before = await animalCount(f);
     const rec = { fileName: "x.xlsx", uploadedAt: new Date(), sheet: "specimens", now: new Date(), uploadId: 1 };
