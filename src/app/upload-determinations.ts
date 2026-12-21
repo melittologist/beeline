@@ -294,12 +294,20 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
   const trial = async (): Promise<DeterminationPlan> => {
     try {
       await db.transaction().execute(async (trx) => {
-        const added = await adoptEcdysisNamesIn(trx, first.lacking);
-        if (added.length === 0) throw new TrialPlan(first.plan);
-        const nodes = await nodesNamed(trx as unknown as Kysely<Database>, added.map((a) => a.name));
-        const adopted = new Map<number, { name: string; tid: number }>();
-        for (const a of added) for (const n of nodes.get(a.name) ?? []) adopted.set(n.id, { name: a.name, tid: a.tid });
-        throw new TrialPlan((await planOn(trx as unknown as Kysely<Database>, compared, adopted)).plan);
+        const inTrial = trx as unknown as Kysely<Database>;
+        const nodeIds = async () => (await sql<{ id: number; name: string }>`SELECT entity_id AS id, scientific_name AS name FROM animal`.execute(inTrial)).rows;
+        const before = new Set((await nodeIds()).map((n) => Number(n.id)));
+        const added = new Map((await adoptEcdysisNamesIn(trx, first.lacking)).map((a) => [a.name, a.tid]));
+        // Every node the trial made: a name the file asked to add, or one made on the way (an ancestor, a subgenus the filing made),
+        // which no row may resolve to, since applying adds only what the expert's columns name.
+        const made = new Map<number, { name: string; tid: number } | null>();
+        for (const n of await nodeIds()) {
+          if (before.has(Number(n.id))) continue;
+          const tid = added.get(n.name);
+          made.set(Number(n.id), tid === undefined ? null : { name: n.name, tid });
+        }
+        // Planned again even when nothing was made: another upload may have added a name since the first pass.
+        throw new TrialPlan((await planOn(inTrial, compared, made)).plan);
       });
     } catch (err) {
       if (err instanceof TrialPlan) return err.plan;
@@ -317,14 +325,14 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
 }
 
 /**
- * The plan, worked out on `db`. `adopted` is null on the first pass; on the second it is the nodes the trial transaction added, by id,
- * each with the name and Ecdysis id recording will add it by. `lacking` is the names to try adding: those the expert's columns give
- * that the tree lacks.
+ * The plan, worked out on `db`. `adopted` is null on the first pass; on the second it is every node the trial transaction made, by id:
+ * a name the file asked to add, with the name and Ecdysis id recording will add it by, or null for a node made on the way. `lacking` is
+ * the names to try adding: those the expert's columns give that the tree lacks.
  */
 async function planOn(
   db: Kysely<Database>,
   compared: UploadPlan,
-  adopted: ReadonlyMap<number, { name: string; tid: number }> | null,
+  adopted: ReadonlyMap<number, { name: string; tid: number } | null> | null,
 ): Promise<{ plan: DeterminationPlan; lacking: string[] }> {
   const isDetermination = (d: SpecimenDifference) => d.unit === "determination" || d.unit === "volunteer_determination";
   // Rows held only because the file's version is not the specimen's now: worked out too, so that one that says nothing new is not held (UploadPlan.stale).
@@ -459,10 +467,11 @@ async function planOn(
         continue;
       }
       animalId = resolved.animalId;
-      // A node only the trial transaction holds: the expert's columns add it, and the volunteer's columns hold it as the tree lacks it.
-      const added = adopted?.get(animalId);
-      if (added !== undefined) {
-        if (legacy || d.unit !== "determination") {
+      // A node only the trial transaction holds. The expert's columns add a name they give; a node made on the way, and any such node in
+      // the volunteer's columns, is held as the tree lacks it.
+      if (adopted?.has(animalId) === true) {
+        const added = adopted.get(animalId)!;
+        if (added === null || legacy || d.unit !== "determination") {
           hold(d, "staff_name_unknown", "scientificName", text);
           continue;
         }

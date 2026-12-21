@@ -246,6 +246,38 @@ describe("the preview and the apply use one rule", () => {
     expect(await rows(f.conn, "SELECT count(*) FROM upload_applied")).toEqual([[0n]]);
   });
 
+  it("holds a volunteer's row that names a node the trial made on the way, such as a new genus", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    await person(f, "Pat Plain");
+    const a4 = await specimen(f, 7);
+    const plan = await planOf(
+      f,
+      edited(await f.file(), [
+        expertSays(f, "Exomalopsis solidaginis"),
+        { id: a4, set: { volunteerScientificName: "Exomalopsis", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("08") } },
+      ]),
+    );
+    expect(plan.lines.map((l) => [l.specimenId, l.animalId, l.adopt?.name])).toEqual([[f.ids.a2, null, "Exomalopsis solidaginis"]]);
+    expect(plan.plan.held.map((h) => [h.reason, h.everyRow.length])).toEqual([["staff_name_unknown", 1]]);
+  });
+
+  it("resolves a name another upload added between the first pass and the trial", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    const parsed = await planUpload(f.db, edited(await f.file(), [expertSays(f, "Bombus sonorus")]), { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    // The turn is where the other upload gets in first.
+    const turn = async <T,>(work: () => Promise<T>): Promise<T> => {
+      await f.conn.run(`INSERT INTO animal (rank, scientific_name, parent_id, ecdysis_tid) SELECT 'species', 'Bombus sonorus', entity_id, 1002 FROM animal WHERE scientific_name = 'Bombus'`);
+      return work();
+    };
+    const plan = await determinationPlan(f.db, parsed.plan, { turn });
+    const [[node]] = (await rows(f.conn, "SELECT entity_id FROM animal WHERE scientific_name = 'Bombus sonorus'")) as [[number]];
+    expect(plan.lines.map((l) => [l.animalId, l.adopt])).toEqual([[node, undefined]]);
+    expect(plan.plan.held).toEqual([]);
+  });
+
   it("writes nothing when Ecdysis replaced the name's entry after the preview", async () => {
     const f = await withEcdysis();
     await person(f, "Ed Expert", true);

@@ -3589,7 +3589,14 @@ export function createApp({
     // A second submission whose page was worked out after the first recorded sees the recorded rows as the same as Beeline has: it is told what was recorded.
     const stale = async () => ((await applied()) ? c.redirect(uploadHref(row.entity_id), 303) : previewPage(c, row, kept, await uploadOutcome(c, row, kept), true));
     const compared = await comparePlan(db, kept.upload, { uploader: row.uploaded_by, ...legacyDep });
-    const dets = await determinationPlan(db, compared, { turn: inDraftTurn });
+    let dets: Awaited<ReturnType<typeof determinationPlan>>;
+    try {
+      dets = await determinationPlan(db, compared, { turn: inDraftTurn });
+    } catch (err) {
+      // The plan's trial of the names to add lost a write conflict twice: nothing was recorded, and choosing Record again will do.
+      if (isWriteConflict(err)) return c.text(m.uploads.page.determinationsConflict, 409);
+      throw err;
+    }
     if (dets.digest !== asked || dets.lines.length === 0) return stale();
     // One turn at a time, the turn that saves a volunteer's drafts (src/app/determine.ts): two recordings cannot both write.
     let recorded = false;
