@@ -351,6 +351,28 @@ describe("a staff member's determinations", () => {
     expect((await written(f)).map((r) => [r[0], r[2]])).toEqual([[String(f.ids.a2), "Lincoln Best"]]);
   });
 
+  it("reads aliases from the store's table, not from the file, and leaves out a released one", async () => {
+    const f = await uploadFixture();
+    await person(f, "Tabletop Person");
+    await person(f, "Released Person");
+    // The file has A.S.Jackson for August Jackson, whose given name "Gus" no short name of A.S.Jackson fits; the table lacks the row.
+    const gus = await person(f, "August Jackson");
+    await f.conn.run(`UPDATE person SET given_name = 'Gus' WHERE entity_id = ${gus}`);
+    await f.conn.run(`DELETE FROM determiner_alias WHERE alias_key = 'a.s.jackson'`);
+    await f.conn.run(`INSERT INTO determiner_alias (alias_key, alias, person, released) VALUES ('tt', 'TT', 'Tabletop Person', FALSE), ('rel', 'Rel', 'Released Person', TRUE)`);
+    const bytes = edited(await f.file(), [
+      { id: f.ids.a1, set: { scientificName: "Bombus", identifiedBy: "TT", dateIdentified: IN("08") } },
+      { id: f.ids.a2, set: { scientificName: "Bombus", identifiedBy: "A.S.Jackson", dateIdentified: IN("08") } },
+      { id: f.ids.a3, set: { scientificName: "Bombus", identifiedBy: "Rel", dateIdentified: IN("08") } },
+    ]);
+    const { href, digest } = await preview(f, bytes);
+    const notes = await notesOf(f, href);
+    expect(notes.get(String(f.ids.a2))).toContain("doesn't know a person named A.S.Jackson");
+    expect(notes.get(String(f.ids.a3))).toContain("doesn't know a person named Rel");
+    await record(f, href, digest!);
+    expect((await written(f)).map((r) => [r[0], r[2]])).toEqual([[String(f.ids.a1), "Tabletop Person"]]);
+  });
+
   it("matches a determiner ignoring capitals, full stops and spacing, and holds two people whose names differ only in capitals", async () => {
     const f = await uploadFixture();
     await person(f, "Lincoln Best");
