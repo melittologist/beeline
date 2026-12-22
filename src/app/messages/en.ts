@@ -2297,7 +2297,7 @@ export const en = {
       untick: "Clear selection",
       addToBatch: "Add to list",
       removeFromBatch: "Remove from list",
-      sexLabel: "Sex of the selected specimens",
+      sexLabel: "Sex or caste of the selected specimens",
       /** The name box in the bar, for a screen reader: its grey text changes with the count and is not a label. */
       nameLabel: "Name for the selected specimens",
     },
@@ -2309,7 +2309,7 @@ export const en = {
       fieldNumber: "Field number",
       sample: "Sample",
       name: "Identified as",
-      sex: "Caste",
+      sex: "Sex or caste",
       saved: "Entered",
       sampleHeading: (sampleNumber: string, when: string) => `Sample ${sampleNumber} · ${when}`,
       onHost: "on",
@@ -2322,7 +2322,7 @@ export const en = {
       addNameTo: (fieldNumber: string) => `Add a name to ${fieldNumber}`,
       changeName: (name: string, fieldNumber: string) => `${name}: change the name of ${fieldNumber}`,
       nameOf: (fieldNumber: string) => `Name of ${fieldNumber}`,
-      sexOf: (fieldNumber: string) => `Caste of ${fieldNumber}`,
+      sexOf: (fieldNumber: string) => `Sex or caste of ${fieldNumber}`,
       /** A specimen whose label never carried a field number, or whose number a canceled print run took back. */
       noNumber: "no field number",
       showMore: (more: number, left: number) => `Show ${n(more)} more (${n(left)} left)`,
@@ -2342,9 +2342,8 @@ export const en = {
       /** Beeline was unavailable, and the page is sending this row again on its own (beeline-ipu5). */
       waiting: "Waiting to save",
     },
-    /** The column is "Caste" and a queen is a gyne, the museum databases' words (Peter, 2026-10-31). */
+    /** The options of the "Sex or caste" column. A queen is a gyne, the museum databases' word (Peter, 2026-10-31). */
     sex: {
-      label: "Caste",
       female: "Female",
       male: "Male",
       queen: "Gyne",
