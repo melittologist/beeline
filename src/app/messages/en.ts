@@ -3459,6 +3459,9 @@ export const en = {
       /** The determiner, and whether they are an expert, as it will be or was recorded, then the date. */
       detail: (by: string, expert: boolean, date: string) =>
         `${by === "" ? "no determiner" : `${by}, ${expert ? "an expert" : "not an expert"}`}${date === "" ? ", no date identified" : `, identified ${date}`}`,
+      /** Added to the end of the detail where the sex and caste recorded are not the words of the file's cells, so that nobody records a sex or caste they did not read. */
+      recordedAs: (sex: string | null, caste: string | null) =>
+        [sex === null ? null : `sex ${sex}`, caste === null ? null : `caste ${caste}`].filter((w) => w !== null).map((w) => `, ${w}`).join(""),
       willRecord: (name: string, detail: string) => `Will be recorded as a new determination: ${name}, by ${detail}.`,
       /** For a name the tree lacks and Ecdysis accepts, which applying adds to Beeline's list before it records the determination. */
       willRecordNewName: (name: string, detail: string) =>

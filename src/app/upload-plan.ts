@@ -1,5 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { DETERMINATION_CASTES, DETERMINATION_QUALIFIERS, DETERMINATION_SEXES, type Database } from "../model.js";
+import { readSexAndCaste, readWrittenDate } from "../determination-fields.js";
 import { DISPOSITIONS } from "../load-dispositions.js";
 import {
   ALL,
@@ -926,10 +927,12 @@ function readText(reads: Reads, text: string, type: CellType): CellValue | CellP
       return items.length === 0 ? BLANK : { kind: "list", items };
     }
     case "moment": {
-      if (/^\d{4}$/.test(text)) return { kind: "moment", date: text, precision: "year" };
-      const month = /^(\d{4})-(\d{2})$/.exec(text);
-      if (month !== null) return Number(month[2]) >= 1 && Number(month[2]) <= 12 ? { kind: "moment", date: text, precision: "month" } : "date_unreadable";
-      return validDay(text) === null ? "date_unreadable" : { kind: "moment", date: text, precision: "day" };
+      // Typed text is ambiguous, so only the forms the download itself writes are read (sheetForms false).
+      const when = readWrittenDate(text, { sheetForms: false });
+      if (when.kind !== "date") return "date_unreadable";
+      // A day before the year 1000 was never read here, and a typo such as 0024-05-01 should not pass.
+      if (when.precision === "day" && Number(when.first.slice(0, 4)) < 1000) return "date_unreadable";
+      return { kind: "moment", date: text, precision: when.precision };
     }
   }
 }
@@ -1061,16 +1064,23 @@ interface DeterminationColumns {
 const EXPERT_BLOCK: DeterminationColumns = { name: "scientificName", qualifier: "identificationQualifier", sex: "sex", caste: "caste", when: "dateIdentified" };
 export const VOLUNTEER_BLOCK: DeterminationColumns = { name: "volunteerScientificName", qualifier: null, sex: "volunteerSex", caste: "volunteerCaste", when: "volunteerDateIdentified" };
 
-function determinationComplete(cells: UnitCells, today: string, c: DeterminationColumns): Incomplete | null {
+function determinationComplete(cells: UnitCells, today: string, c: DeterminationColumns, strictWords: boolean): Incomplete | null {
   if (blank(cells, c.name)) return { reason: "name_blank", column: c.name };
   const qualifier = c.qualifier === null ? null : wordOf(cells, c.qualifier);
   if (c.qualifier !== null && qualifier !== null && !(DETERMINATION_QUALIFIERS as readonly string[]).includes(qualifier)) return { reason: "qualifier_unknown", column: c.qualifier };
-  const sex = wordOf(cells, c.sex);
-  if (sex !== null && !(DETERMINATION_SEXES as readonly string[]).includes(sex)) return { reason: "sex_unknown", column: c.sex };
-  const caste = wordOf(cells, c.caste);
-  if (caste !== null && !(DETERMINATION_CASTES as readonly string[]).includes(caste)) return { reason: "caste_unknown", column: c.caste };
-  // The CHECK on determination: a drone is male and a male is a drone, where both are said.
-  if (caste !== null && sex !== null && (caste === "drone") !== (sex === "male")) return { reason: "caste_sex", column: c.caste };
+  if (strictWords) {
+    // The volunteer's own file reads only the words the CHECKs allow: src/app/upload-drafts.ts takes the cells' text as it is, so a word the
+    // reader would read ("queen", "f") must stay held there, or saveDrafts would save the draft without it.
+    const sex = wordOf(cells, c.sex);
+    if (sex !== null && !(DETERMINATION_SEXES as readonly string[]).includes(sex)) return { reason: "sex_unknown", column: c.sex };
+    const caste = wordOf(cells, c.caste);
+    if (caste !== null && !(DETERMINATION_CASTES as readonly string[]).includes(caste)) return { reason: "caste_unknown", column: c.caste };
+    // The CHECK on determination: a drone is male and a male is a drone, where both are said.
+    if (caste !== null && sex !== null && (caste === "drone") !== (sex === "male")) return { reason: "caste_sex", column: c.caste };
+  } else {
+    const said = readSexAndCaste(wordOf(cells, c.sex), wordOf(cells, c.caste));
+    if (said.kind === "hold") return { reason: said.code, column: said.code === "sex_unknown" ? c.sex : c.caste };
+  }
   const when = cells.get(c.when)!.value;
   if (when.kind === "moment") {
     // The first day of the period said: a year or month that has begun is not in the future.
@@ -1080,9 +1090,9 @@ function determinationComplete(cells: UnitCells, today: string, c: Determination
   return null;
 }
 
-export const UNIT_RULES: Record<Unit, (cells: UnitCells, today: string) => Incomplete | null> = {
-  determination: (cells, today) => determinationComplete(cells, today, EXPERT_BLOCK),
-  volunteer_determination: (cells, today) => determinationComplete(cells, today, VOLUNTEER_BLOCK),
+export const UNIT_RULES: Record<Unit, (cells: UnitCells, today: string, strictWords?: boolean) => Incomplete | null> = {
+  determination: (cells, today, strictWords = false) => determinationComplete(cells, today, EXPERT_BLOCK, strictWords),
+  volunteer_determination: (cells, today) => determinationComplete(cells, today, VOLUNTEER_BLOCK, false),
   disposition(cells) {
     const disposition = textOf(cells, "disposition");
     if (disposition !== "" && !(DISPOSITIONS as readonly string[]).includes(disposition)) return { reason: "disposition_unknown", column: "disposition" };
@@ -1116,12 +1126,12 @@ export const UNIT_RULES: Record<Unit, (cells: UnitCells, today: string) => Incom
 };
 
 /** The unit's first unusable cell, else the first thing its rule finds wrong. */
-function incomplete(unit: Unit, cells: UnitCells, today: string): Incomplete | null {
+function incomplete(unit: Unit, cells: UnitCells, today: string, strictWords = false): Incomplete | null {
   for (const column of columnsOfUnit(unit)) {
     const problem = cells.get(column)!.problem;
     if (problem !== null) return { reason: problem, column };
   }
-  return UNIT_RULES[unit](cells, today);
+  return UNIT_RULES[unit](cells, today, strictWords);
 }
 
 // --- What Beeline says now ---
@@ -1488,7 +1498,7 @@ export async function comparePlan(
         continue;
       }
       if (touchedCells.length === 0) continue;
-      const wrong = incomplete(unit, full, today);
+      const wrong = incomplete(unit, full, today, upload.layout === VOLUNTEER_LAYOUT);
       let why: { reason: HoldReason; column: string; detail: string } | null =
         wrong === null ? null : { reason: wrong.reason, column: wrong.column, detail: full.get(wrong.column)!.fileText };
       if (why === null) {

@@ -289,6 +289,28 @@ describe("a changed identification is recorded with no date", () => {
     expect(dets.lines.map((l) => [l.name, l.determinedOn, l.precision, l.determinerName])).toEqual([["Bombus", null, null, "Dee Determiner"]]);
   });
 
+  it("takes the readings of src/determination-fields.ts: a sex of f with a caste of queen is recorded as female and gyne", async () => {
+    const f = await uploadFixture();
+    const matrix = await exportMatrix(f);
+    const compared = await plan(f, edit(matrix, { [A1]: { sex: "f", caste: "queen" } }));
+    expect(compared.held.filter((h) => h.reason === "sex_unknown" || h.reason === "caste_unknown")).toEqual([]);
+    const dets = await determinationPlan(f.db, compared);
+    expect(dets.lines.map((l) => [l.specimenId, l.sex, l.caste])).toEqual([[f.ids.a1, "female", "gyne"]]);
+  });
+
+  it("records nothing for a row that only spells the standing sex or caste another way, though the standing determination is dated", async () => {
+    const f = await uploadFixture();
+    await f.conn.run(`UPDATE determination SET caste = 'gyne' WHERE specimen_id = ${f.ids.a1}`);
+    const matrix = await exportMatrix(f);
+    for (const cells of [{ sex: "f" }, { caste: "queen" }, { sex: "f", caste: "queen" }] as Array<Record<string, string>>) {
+      const compared = await plan(f, edit(matrix, { [A1]: cells }));
+      const dets = await determinationPlan(f.db, compared);
+      expect(dets.lines, JSON.stringify(cells)).toEqual([]);
+      expect(dets.plan.held.filter((h) => h.row === rowOf(matrix, A1)), JSON.stringify(cells)).toEqual([]);
+      expect(dets.plan.counts.withDifferences.active + dets.plan.counts.withDifferences.settled, JSON.stringify(cells)).toBe(0);
+    }
+  });
+
   it("is recorded through the app, from the CSV, as a new determination with no date", async () => {
     const f = await uploadFixture();
     const matrix = await exportMatrix(f);

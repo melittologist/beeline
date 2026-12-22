@@ -467,6 +467,21 @@ describe("what keeps its own reason", () => {
     expect(digest).toBeNull();
   });
 
+  it("keeps holding the words only staff's file reads: queen as a caste, f as a sex, a caste word as a sex", async () => {
+    const f = await uploadFixture("volunteer");
+    await f.conn.run(`INSERT OR REPLACE INTO animal_caste (rank, scientific_name, has_castes) VALUES ('genus', 'Bombus', true)`);
+    const bytes = edited(await ownFile(f), [
+      { id: f.ids.a2, set: { scientificName: "Bombus", sex: "female", caste: "queen" } },
+      { id: f.ids.b1, set: { scientificName: "Bombus", sex: "f" } },
+      { id: f.ids.a3, set: { scientificName: "Bombus", sex: "worker" } },
+    ]);
+    const { digest, notes } = await preview(f, bytes);
+    expect(notes.get(String(f.ids.a2))).toBe(n.notSaved(n.reason.caste_unknown!));
+    expect(notes.get(String(f.ids.b1))).toBe(n.notSaved(n.reason.sex_unknown!));
+    expect(notes.get(String(f.ids.a3))).toBe(n.notSaved(n.reason.sex_unknown!));
+    expect(digest).toBeNull();
+  });
+
   it("still shows the upload of someone no longer staff, read as staff's file, with no place now withheld from them, and saves none of it", async () => {
     const f = await uploadFixture("staffer");
     const res = await upload(f, edited(await f.download(), [{ id: f.ids.a2, set: { scientificName: "Bombus", locality: "Elsewhere" } }]));
