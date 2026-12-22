@@ -110,6 +110,12 @@ describe("a staff member's written names", () => {
     expect(await outcome(f, { scientificName: "Lassioglossum (Dialictus) sp." })).toMatchObject({ name: "Lasioglossum (Dialictus)" });
   });
 
+  it("holds a sex or caste word in the epithet's place as one, and reads a genus with its author as the genus (beeline-3lea)", async () => {
+    const f = await withTree(await uploadFixture());
+    expect(await outcome(f, { scientificName: "Bombus queen" })).toEqual({ held: ["staff_name_sex_or_caste"] });
+    expect(await outcome(f, { scientificName: "Bombus Fabricius, 1775" })).toMatchObject({ name: "Bombus" });
+  });
+
   it("still records a name the tree holds exactly as written, as before", async () => {
     const f = await withTree(await uploadFixture());
     expect(await outcome(f, { scientificName: "Bombus vosnesenskii" })).toEqual({ name: "Bombus vosnesenskii", qualifier: null, verbatim: "Bombus vosnesenskii" });
