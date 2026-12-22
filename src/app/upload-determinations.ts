@@ -601,7 +601,8 @@ async function planOn(
       // whether the file left the date as it was or has no dateIdentified column at all.
       if (determinedOn !== null && (nameChanged || byChanged)) {
         hold(d, "date_unsaid", "dateIdentified", determinedOn);
-        continue;
+        // A stale row goes on to be compared with what the specimen's determinations say, and keeps the hold the comparison gave it if none does (beeline-ll0i).
+        if (!stale.has(d)) continue;
       }
     } else {
       const when = dateCell.value;
@@ -611,7 +612,7 @@ async function planOn(
       const began = started.get(d.sampleId);
       if (determinedOn !== null && began !== undefined && dateText(determinedOn, precision) < began.slice(0, dateText(determinedOn, precision).length)) {
         hold(d, "date_before_collection", "dateIdentified", dateText(determinedOn, precision));
-        continue;
+        if (!stale.has(d)) continue;
       }
     }
     const rawName = textOf(nameCell?.value);

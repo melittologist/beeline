@@ -557,7 +557,8 @@ export async function loadWorksheets(conn: DuckDBConnection, opts: LoadWorksheet
             AND (d.channel = 'in_app'
                  -- A determination staff typed into their specimens file (file_id 'upload:<id>') is newer in Beeline too: a sheet
                  -- last edited before it does not load over it.
-                 OR EXISTS (SELECT 1 FROM worksheet_determination w WHERE w.determination_id = d.entity_id AND w.file_id LIKE 'upload:%'))) THEN 'newer_in_beeline'
+                 -- Only a volunteer's entry: an expert's (the staff file's expert columns) is not one of this volunteer's sheets, so it is no newer than theirs (beeline-ll0i).
+                 OR (NOT d.is_expert AND EXISTS (SELECT 1 FROM worksheet_determination w WHERE w.determination_id = d.entity_id AND w.file_id LIKE 'upload:%')))) THEN 'newer_in_beeline'
         WHEN (SELECT d.animal_id = c.animal_id AND d.sex IS NOT DISTINCT FROM c.sex AND d.caste IS NOT DISTINCT FROM c.caste
               FROM determination d
               WHERE d.specimen_id = c.specimen_id AND d.determiner_id = c.determiner_id AND NOT d.is_expert

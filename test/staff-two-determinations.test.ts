@@ -234,6 +234,37 @@ describe("a file loaded again", () => {
 });
 
 describe("each block is checked against its own determination", () => {
+  it("takes a stale volunteer row that still says what a determination says, even where its date is before the collecting (beeline-ll0i)", async () => {
+    const f = await uploadFixture();
+    const bytes = edited(await f.file(), [{ id: f.ids.a3, set: { volunteerIdentifiedBy: "Sam Staff", volunteerDateIdentified: "2024-05-04" } }]);
+    const [[sam]] = (await rows(f.conn, `SELECT entity_id FROM person WHERE display_name = 'Sam Staff'`)) as [[number]];
+    await determine(f, f.ids.a3, { channel: "worksheet_import", expert: false, by: "Sam Staff", person: sam, on: "2024-05-04", at: "2030-01-01 00:00:00Z" });
+    await determine(f, f.ids.a3, { channel: "worksheet_import", expert: false, by: "Vi Volunteer", name: "Bombus", on: "2024-06-01", at: "2031-01-01 00:00:00Z" });
+    const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    expect(parsed.plan.held.map((h) => h.reason)).toEqual(["specimen_changed_since"]);
+    const plan = await determinationPlan(f.db, parsed.plan);
+    expect(plan.lines).toEqual([]);
+    expect(plan.plan.held).toEqual([]);
+  });
+
+  it("takes a stale volunteer row that still says what a determination says, even where its date is left as downloaded (beeline-ll0i)", async () => {
+    const f = await uploadFixture();
+    // The editor gives a3 a new identifier and leaves the date as it was, which on its own is held as date_unsaid.
+    const bytes = edited(await f.file(), [{ id: f.ids.a3, set: { volunteerIdentifiedBy: "Sam Staff" } }]);
+    // Then the same determination reaches Beeline another way (the file was loaded once before, say), and another follows it.
+    const [[sam]] = (await rows(f.conn, `SELECT entity_id FROM person WHERE display_name = 'Sam Staff'`)) as [[number]];
+    await determine(f, f.ids.a3, { channel: "worksheet_import", expert: false, by: "Sam Staff", person: sam, on: "2024-05-03", at: "2030-01-01 00:00:00Z" });
+    // A later one by someone else is what the volunteer block shows now, so the file's cells differ from it as well as from the version.
+    await determine(f, f.ids.a3, { channel: "worksheet_import", expert: false, by: "Vi Volunteer", name: "Bombus", on: "2024-06-01", at: "2031-01-01 00:00:00Z" });
+    const parsed = await planUpload(f.db, bytes, { today: UPLOAD_TODAY });
+    if (!parsed.ok) throw new Error("refused");
+    expect(parsed.plan.held.map((h) => h.reason)).toEqual(["specimen_changed_since"]);
+    const plan = await determinationPlan(f.db, parsed.plan);
+    expect(plan.lines).toEqual([]);
+    expect(plan.plan.held).toEqual([]);
+  });
+
   it("does not hold an expert edit because a volunteer's name arrived after the download", async () => {
     const f = await uploadFixture();
     await person(f, "Ed Expert", true);
