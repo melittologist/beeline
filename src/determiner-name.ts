@@ -1,8 +1,9 @@
 /**
  * Reads a determiner's name as a file writes it, and says which person it names (beeline-ps3d). This is the reader for the
  * determiner, as src/scientific-name.ts is for a scientific name and src/determination-fields.ts for a date, a sex and a caste. It
- * looks at text and rows handed to it, never at the database or a file. So far only the staff specimens upload uses it
- * (src/app/upload-determinations.ts); the other channels still match the alias file in SQL.
+ * looks at text and rows handed to it, never at the database or a file. So far the staff specimens upload
+ * (src/app/upload-determinations.ts) and the expert sheet loader (src/load-determination-sheet.ts) use it; the other channels still match
+ * the alias file in SQL.
  *
  * `readDeterminer` compares by `determinerKey` on both sides. Whether the alias lines for the text name one person or two, and
  * which people could be meant, is described on the function. `shortNameFits` is its last step:
