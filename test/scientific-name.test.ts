@@ -208,10 +208,12 @@ describe("reading a written scientific name", () => {
     expect(read("Apidae Latreille, 1802")).toEqual(["Apidae", null, null, null, "family", null]);
     const r = readScientificName("Apidae Latreille, 1802");
     expect(r.kind === "name" && r.parts.verbatim).toBe("Apidae Latreille, 1802");
+    expect(read("Osmia cf. lignaria Say, 1837")).toEqual(["Osmia", null, "lignaria", null, "species", "cf."]);
+    expect(read("Bombus (Pyrobombus) vosnesenskii Radoszkowski, 1862")).toEqual(["Bombus", "Pyrobombus", "vosnesenskii", null, "species", null]);
     // a species with a capitalised epithet and its author is still a species, not the genus
     expect(read("Osmia Lignaria Say, 1837")).toEqual(["Osmia", null, "lignaria", null, "species", null]);
     expect(held("Andrena Fabricius, 1775 queen")).toBe("sex_or_caste");
-    expect(held("Andrena Cf. 1775")).toBe("qualifier_misplaced");
+    expect(held("Andrena Fabricius, 1775 cf.")).toBe("qualifier_misplaced");
   });
 
   test("a lower-case particle before a capitalised word is authorship", () => {

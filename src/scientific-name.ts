@@ -152,8 +152,9 @@ export function readScientificName(text: string): NameReading {
 
   // A genus or family and then its author ("Andrena Fabricius, 1775", "Apidae (Latreille, 1802)"): the genus or family, with the
   // authorship left in verbatim as for a species. A year is required: a capitalised word alone could as well be a misspelt subgenus.
-  // Its first word is not a plain word ("Fabricius," or "(Fabricius,"), so "Osmia Lignaria Say, 1837" is still a species with a capitalised epithet.
-  if (tokens.length > 0 && !WORD.test(tokens[0]!) && tokens.some((t) => /[0-9]{4}/.test(t))) {
+  // Its first word is a capitalised name and a comma ("Fabricius," or "(Fabricius,"), so "Osmia Lignaria Say, 1837" is still a species
+  // with a capitalised epithet, and "(Pyrobombus)" or "cf." still start a subgenus or a qualifier.
+  if (tokens.length > 0 && /^\(?\p{Lu}[\p{L}.'’-]*,$/u.test(tokens[0]!) && tokens.some((t) => /[0-9]{4}/.test(t))) {
     for (const t of tokens) {
       const reserved = reservedWord(t.replace(/^\(+/, "").replace(/[),;]+$/, ""));
       if (reserved !== null) return hold(reserved, verbatim);
