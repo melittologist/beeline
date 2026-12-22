@@ -7,8 +7,8 @@
  *
  * So far only the staff specimens upload uses it (src/app/upload-plan.ts and src/app/upload-determinations.ts), and the file in old
  * Beeline's format, which goes through the same code. The other channels still read these fields by their own rules: the Ecdysis loader,
- * the volunteers' worksheets, the expert's sheet, the volunteer's own upload and legacy promotion. The determiner's name will join this
- * module later. test/determination-fields.test.ts checks the sex and caste reading against legacy promotion's macros
+ * the volunteers' worksheets, the expert's sheet, the volunteer's own upload and legacy promotion. The determiner's name is read by
+ * src/determiner-name.ts. test/determination-fields.test.ts checks the sex and caste reading against legacy promotion's macros
  * (ingest/promote-determinations.sql).
  */
 import { DETERMINATION_CASTES, DETERMINATION_SEXES } from "./model.js";

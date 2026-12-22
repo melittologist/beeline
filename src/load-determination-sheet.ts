@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { unzipSync, strFromU8 } from "fflate";
 import { adoptEcdysisNames, type AdoptedName } from "./adopt-ecdysis.js";
 import { csvCell } from "./app/listings.js";
+import { determinerAliasRowsSql } from "./determiner-aliases.js";
 import { DEFAULT_DB } from "./person-change.js";
 import { readReceived } from "./received-files.js";
 
@@ -196,8 +197,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       SELECT trim(rank) AS rank, trim(alias) AS alias, trim(name) AS name
       FROM read_csv(${sqlString(opts.taxonAliases ?? DEFAULT_TAXON_ALIASES)}, header = true, all_varchar = true)`);
     await conn.run(`CREATE OR REPLACE TEMP TABLE ds_determiner_alias AS
-      SELECT trim(alias) AS alias, trim(person) AS person
-      FROM read_csv(${sqlString(opts.determinerAliases ?? DEFAULT_DETERMINER_ALIASES)}, header = true, all_varchar = true)`);
+      ${determinerAliasRowsSql(opts.determinerAliases ?? DEFAULT_DETERMINER_ALIASES)}`);
 
     // What each row asserts, and what confirms its number.
     await conn.run(`

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { adoptEcdysisNames, type AdoptedName } from "./adopt-ecdysis.js";
 import { BEE_FAMILIES } from "./bee-families.js";
+import { determinerAliasRowsSql } from "./determiner-aliases.js";
 import { DEFAULT_DB } from "./person-change.js";
 
 /**
@@ -292,7 +293,7 @@ export async function loadEcdysis(conn: DuckDBConnection, opts: LoadEcdysisOptio
     );
     await conn.run(
       `CREATE OR REPLACE TEMP TABLE ecd_alias AS
-       SELECT trim(alias) AS alias, trim(person) AS person FROM read_csv(${sqlString(aliases)}, header = true, all_varchar = true)`,
+       ${determinerAliasRowsSql(aliases)}`,
     );
 
     // The occurrence → specimen join, and what it leaves out.

@@ -2,6 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createKysely } from "../src/db.js";
+import { loadDeterminerAliases } from "../src/determiner-aliases.js";
 import type { InatClient } from "../src/app/auth.js";
 import { createApp, type JobsDep } from "../src/app/server.js";
 import { readXlsxHere, type ReadLimits } from "../src/app/xlsx-reader.js";
@@ -73,6 +74,8 @@ async function buildStore(unprinted: boolean) {
   const delegate = await person("Dana Delegate");
   await conn.run(`INSERT INTO person_admin (person_id) VALUES (${staffer})`);
   await conn.run(`INSERT INTO person_delegate (person_id, acts_for_id, granted_by) VALUES (${delegate}, ${volunteer}, 'staffer')`);
+  // The alias table is filled as a running app fills it at boot (the staff upload reads it, not the file), so the store holds the real list.
+  await loadDeterminerAliases(conn);
 
   await conn.run(`INSERT INTO animal (rank, scientific_name) VALUES ('genus', 'Bombus')`);
   await conn.run(

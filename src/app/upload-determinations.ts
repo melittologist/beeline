@@ -7,7 +7,7 @@ import { linesCountingAsExpert } from "../expert-determiners.js";
 import { nameStaffBlocks } from "./listings.js";
 import { adoptEcdysisNamesIn } from "../adopt-ecdysis.js";
 import { isWriteConflict } from "../write-conflict.js";
-import { shortNameFits } from "../determiner-name.js";
+import { readDeterminer, type DeterminerReading } from "../determiner-name.js";
 import { adoptionCandidates, namesToLookUp, resolveStaffName } from "./staff-name.js";
 import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, UploadPlan } from "./upload-plan.js";
 
@@ -22,8 +22,8 @@ import type { CellValue, HeldItem, HoldReason, SeasonSplit, SpecimenDifference, 
  * upload and the row of the file it came from, which is also how the page says afterwards what became of each row.
  *
  * Names and people are resolved as the loaders resolve them: a name through ingest/taxon-aliases.csv to exactly one
- * node of the tree; a determiner through ingest/determiner-aliases.csv, or by matching a person's display name
- * exactly. A cell the file left as it was keeps what the standing determination has, so nothing is looked up again
+ * node of the tree; a determiner through the store's determiner_alias table (the alias file, loaded by src/determiner-aliases.ts),
+ * or by matching a person's display name, read by src/determiner-name.ts. A cell the file left as it was keeps what the standing determination has, so nothing is looked up again
  * for it. A name the tree lacks is held, except in the expert columns of the staff file, where one that Ecdysis accepts is added to the tree
  * as the line is recorded (beeline-gfyv); an unknown determiner is held, not made.
  */
@@ -43,7 +43,6 @@ function readAliases(name: string): Array<Record<string, string>> {
 interface Aliases {
   genus: Map<string, string>;
   species: Map<string, string>;
-  determiner: Map<string, string>;
 }
 let aliases: Aliases | null = null;
 export function loadAliases(): Aliases {
@@ -53,7 +52,6 @@ export function loadAliases(): Aliases {
   aliases = {
     genus: by("genus"),
     species: by("species"),
-    determiner: new Map(readAliases("determiner-aliases.csv").map((r) => [r.alias!, r.person!])),
   };
   return aliases;
 }
@@ -206,37 +204,16 @@ async function recordOf(db: Kysely<Database> | Transaction<Database>, ids: reado
   return out;
 }
 
-/** A determiner's name as compared: lower case, full stops removed, runs of whitespace made one space, trimmed. */
-export const determinerKey = (text: string): string => text.toLowerCase().replace(/\./g, "").replace(/\s+/g, " ").trim();
-
 /**
- * The determiners' names a file gives, each to the people who could be meant: those the alias file names for it and those whose display
- * name it is, by determinerKey. When neither names anyone, the people whose name it can shorten (shortNameFits: "O. Carril" for Olivia
- * Messinger Carril). Two or more people are ambiguous.
+ * What each determiner's name a file gives means, read by readDeterminer (src/determiner-name.ts) from the people in the store and the
+ * store's determiner_alias table, leaving out the rows released because the person they were written for no longer has the name.
  */
-async function peopleNamed(db: Kysely<Database>, names: readonly string[]): Promise<Map<string, Array<{ id: number; name: string }>>> {
-  const a = loadAliases();
-  const byKey = new Map<string, Array<{ id: number; name: string }>>();
+async function peopleNamed(db: Kysely<Database>, names: readonly string[]): Promise<Map<string, DeterminerReading>> {
   const r = await sql<{ id: number; name: string; given: string | null; family: string | null }>`
     SELECT entity_id AS id, display_name AS name, given_name AS given, family_name AS family FROM person WHERE display_name IS NOT NULL`.execute(db);
-  for (const p of r.rows) {
-    const k = determinerKey(p.name);
-    (byKey.get(k) ?? byKey.set(k, []).get(k)!).push({ id: Number(p.id), name: p.name });
-  }
-  const out = new Map<string, Array<{ id: number; name: string }>>();
-  for (const n of names) {
-    const keys = new Set([determinerKey(n)]);
-    for (const [alias, person] of a.determiner) if (determinerKey(alias) === determinerKey(n)) keys.add(determinerKey(person));
-    const people = new Map<number, { id: number; name: string }>();
-    for (const k of keys) for (const p of byKey.get(k) ?? []) people.set(p.id, p);
-    if (people.size === 0) {
-      for (const p of r.rows) {
-        if (shortNameFits(n, { display_name: p.name, given_name: p.given, family_name: p.family })) people.set(Number(p.id), { id: Number(p.id), name: p.name });
-      }
-    }
-    out.set(n, [...people.values()]);
-  }
-  return out;
+  const people = r.rows.map((p) => ({ id: Number(p.id), name: p.name, given: p.given, family: p.family }));
+  const aliases = (await sql<{ alias: string; person: string }>`SELECT alias, person FROM determiner_alias WHERE NOT released`.execute(db)).rows;
+  return new Map(names.map((n) => [n, readDeterminer(n, aliases, people, { matchDisplayNames: true, shortNames: true })]));
 }
 
 /** Every node of the tree a file's name can mean, as the volunteer's drafts read it: not the scaffolding above the bees. */
@@ -530,17 +507,17 @@ async function planOn(
       }
     } else {
       const text = textOf(cellOf(d, "identifiedBy")?.value);
-      const found = text === "" ? [] : (people.get(text) ?? []);
-      if (found.length > 1) {
+      const found = text === "" ? undefined : people.get(text);
+      if (found?.kind === "ambiguous") {
         hold(d, "determiner_ambiguous", "identifiedBy", text);
         continue;
       }
-      if (found.length !== 1) {
+      if (found?.kind !== "person") {
         hold(d, "determiner_unknown", "identifiedBy", text);
         continue;
       }
-      determinerId = found[0]!.id;
-      determinerName = found[0]!.name;
+      determinerId = found.person.id;
+      determinerName = found.person.name;
       if (legacy && was !== undefined && was.determinerId === determinerId) byChanged = false;
     }
     // A column the file lacks keeps what the standing determination says; one it has, blank, says blank.
