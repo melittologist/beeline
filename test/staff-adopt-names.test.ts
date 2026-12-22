@@ -284,20 +284,64 @@ describe("the preview and the apply use one rule", () => {
     expect(await rows(f.conn, "SELECT count(*) FROM upload_applied")).toEqual([[0n]]);
   });
 
-  it("holds a volunteer's row that names a node the trial made on the way, such as a new genus", async () => {
+  it("credits a volunteer's row that names the genus added as the parent of the expert's new species", async () => {
     const f = await withEcdysis();
     await person(f, "Ed Expert", true);
+    await person(f, "Pat Plain");
+    const a4 = await specimen(f, 7);
+    const bytes = edited(await f.file(), [
+      expertSays(f, "Exomalopsis solidaginis"),
+      { id: a4, set: { volunteerScientificName: "Exomalopsis", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("08") } },
+    ]);
+    const plan = await planOf(f, bytes);
+    expect(plan.lines.map((l) => [l.specimenId, l.block, l.animalId, l.adopt?.name])).toEqual([
+      [f.ids.a2, "expert", null, "Exomalopsis solidaginis"],
+      [a4, "volunteer", null, "Exomalopsis"],
+    ]);
+    expect(plan.plan.held).toEqual([]);
+    const { href, digest } = await preview(f, bytes);
+    expect((await record(f, href, digest!)).status).toBe(303);
+    expect(await rows(f.conn, `SELECT rank, count(*) FROM animal WHERE scientific_name LIKE 'Exomalopsis%' GROUP BY rank ORDER BY rank`)).toEqual([["genus", 1n], ["species", 1n]]);
+    expect((await written(f)).map((r) => [r[0], r[1]])).toEqual([
+      [String(f.ids.a2), "Exomalopsis solidaginis"],
+      [String(a4), "Exomalopsis"],
+    ]);
+  });
+
+  it("credits that genus when the file also asks for the genus on an expert's row that is held", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    await person(f, "Pat Plain");
+    const a4 = await specimen(f, 7);
+    const a5 = await specimen(f, 8);
+    const plan = await planOf(
+      f,
+      edited(await f.file(), [
+        expertSays(f, "Exomalopsis solidaginis"),
+        { id: a5, set: { scientificName: "Exomalopsis", identifiedBy: "Nobody Known", dateIdentified: IN("08") } },
+        { id: a4, set: { volunteerScientificName: "Exomalopsis", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("08") } },
+      ]),
+    );
+    expect(plan.lines.map((l) => [l.specimenId, l.adopt?.name])).toEqual([
+      [f.ids.a2, "Exomalopsis solidaginis"],
+      [a4, "Exomalopsis"],
+    ]);
+    expect(plan.plan.held.map((h) => h.reason)).toEqual(["determiner_unknown"]);
+  });
+
+  it("holds that genus in the volunteer's columns when the expert's row that adds the species is held", async () => {
+    const f = await withEcdysis();
     await person(f, "Pat Plain");
     const a4 = await specimen(f, 7);
     const plan = await planOf(
       f,
       edited(await f.file(), [
-        expertSays(f, "Exomalopsis solidaginis"),
+        expertSays(f, "Exomalopsis solidaginis", "Nobody Known"),
         { id: a4, set: { volunteerScientificName: "Exomalopsis", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("08") } },
       ]),
     );
-    expect(plan.lines.map((l) => [l.specimenId, l.animalId, l.adopt?.name])).toEqual([[f.ids.a2, null, "Exomalopsis solidaginis"]]);
-    expect(plan.plan.held.map((h) => [h.reason, h.everyRow.length])).toEqual([["staff_name_unknown", 1]]);
+    expect(plan.lines).toEqual([]);
+    expect(plan.plan.held.map((h) => h.reason).sort()).toEqual(["determiner_unknown", "staff_name_unknown"]);
   });
 
   it("resolves a name another upload added between the first pass and the trial", async () => {

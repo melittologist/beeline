@@ -261,6 +261,13 @@ const saysAlready = (e: Standing, l: DeterminationLine) =>
 /** Runs work in the app's turn for saving drafts and applying uploads (inDraftTurn in src/app/determine.ts). */
 export type Turn = <T>(work: () => Promise<T>) => Promise<T>;
 
+/** A node the trial transaction made, as recording will add it: by its name and Ecdysis id, for the asked names it is or is above. */
+interface MadeNode {
+  name: string;
+  tid: number;
+  forNames: readonly string[];
+}
+
 /** Carries a plan out of a transaction that is rolled back. */
 class TrialPlan extends Error {
   constructor(readonly plan: DeterminationPlan) {
@@ -286,16 +293,32 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
     try {
       await db.transaction().execute(async (trx) => {
         const inTrial = trx as unknown as Kysely<Database>;
-        const nodeIds = async () => (await sql<{ id: number; name: string }>`SELECT entity_id AS id, scientific_name AS name FROM animal`.execute(inTrial)).rows;
+        const nodeIds = async () =>
+          (
+            await sql<{ id: number; name: string; tid: number | null; parent: number | null }>`
+              SELECT entity_id AS id, scientific_name AS name, ecdysis_tid AS tid, filed_under_id AS parent FROM animal_tree`.execute(inTrial)
+          ).rows;
         const before = new Set((await nodeIds()).map((n) => Number(n.id)));
         const added = new Map((await adoptEcdysisNamesIn(trx, first.lacking)).map((a) => [a.name, a.tid]));
-        // Every node the trial made: a name the file asked to add, or one made on the way (an ancestor, a subgenus the filing made),
-        // which no row may resolve to, since applying adds only what the expert's columns name.
-        const made = new Map<number, { name: string; tid: number } | null>();
-        for (const n of await nodeIds()) {
-          if (before.has(Number(n.id))) continue;
+        // Every node the trial made: a name the file asked to add (`forNames` is itself), or one made on the way. A parent made on the way
+        // with an Ecdysis id (a new genus above a new species) lists the asked names beneath it, which a volunteer's row may use it for
+        // (beeline-efym); anything else made on the way (a subgenus the filing made) is null, and no row may resolve to it.
+        const after = (await nodeIds()).filter((n) => !before.has(Number(n.id)));
+        const byId = new Map(after.map((n) => [Number(n.id), n]));
+        const forNames = new Map<number, string[]>();
+        for (const n of after) {
+          if (!added.has(n.name)) continue;
+          for (let up = n.parent === null ? undefined : byId.get(Number(n.parent)); up !== undefined; up = up.parent === null ? undefined : byId.get(Number(up.parent))) {
+            (forNames.get(Number(up.id)) ?? forNames.set(Number(up.id), []).get(Number(up.id))!).push(n.name);
+          }
+        }
+        const made = new Map<number, MadeNode | null>();
+        for (const n of after) {
           const tid = added.get(n.name);
-          made.set(Number(n.id), tid === undefined ? null : { name: n.name, tid });
+          const under = forNames.get(Number(n.id));
+          if (tid !== undefined) made.set(Number(n.id), { name: n.name, tid, forNames: [n.name, ...(under ?? [])] });
+          else if (under !== undefined && n.tid !== null) made.set(Number(n.id), { name: n.name, tid: Number(n.tid), forNames: under });
+          else made.set(Number(n.id), null);
         }
         // Planned again even when nothing was made: another upload may have added a name since the first pass.
         throw new TrialPlan((await planOn(inTrial, compared, made)).plan);
@@ -317,13 +340,13 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
 
 /**
  * The plan, worked out on `db`. `adopted` is null on the first pass; on the second it is every node the trial transaction made, by id:
- * a name the file asked to add, with the name and Ecdysis id recording will add it by, or null for a node made on the way. `lacking` is
- * the names to try adding: those the expert's columns give that the tree lacks.
+ * a name the file asked to add or a parent made above one, with the name and Ecdysis id recording will add it by, or null for anything
+ * else made on the way. `lacking` is the names to try adding: those the expert's columns give that the tree lacks.
  */
 async function planOn(
   db: Kysely<Database>,
   compared: UploadPlan,
-  adopted: ReadonlyMap<number, { name: string; tid: number } | null> | null,
+  adopted: ReadonlyMap<number, MadeNode | null> | null,
 ): Promise<{ plan: DeterminationPlan; lacking: string[] }> {
   const isDetermination = (d: SpecimenDifference) => d.unit === "determination" || d.unit === "volunteer_determination";
   // Rows held only because the file's version is not the specimen's now: worked out too, so that one that says nothing new is not held (UploadPlan.stale).
@@ -464,16 +487,17 @@ async function planOn(
         continue;
       }
       animalId = resolved.animalId;
-      // A node only the trial transaction holds. A name the expert's columns give is added; the volunteer's columns may use it too, since a
-      // taxonomist gives it in the same file (beeline-imel; checked below, once it is known which expert lines are recorded). A node made
-      // on the way is held as the tree lacks it.
+      // A node only the trial transaction holds. A name the expert's columns give is added; the volunteer's columns may use it too, and a
+      // parent made above it, since a taxonomist gives the name in the same file (beeline-imel, beeline-efym; checked below, once it is
+      // known which expert lines are recorded). Anything else made on the way is held as the tree lacks it.
       if (adopted?.has(animalId) === true) {
         const added = adopted.get(animalId)!;
-        if (added === null || legacy) {
+        const parentOnly = added !== null && !added.forNames.includes(added.name);
+        if (added === null || legacy || (parentOnly && d.unit !== "volunteer_determination")) {
           hold(d, "staff_name_unknown", "scientificName", text);
           continue;
         }
-        adopt = added;
+        adopt = { name: added.name, tid: added.tid };
       }
       inlineQualifier = resolved.qualifier;
       if (legacy && was !== undefined && animalId === was.animalId) {
@@ -660,8 +684,9 @@ async function planOn(
   // A name the volunteer's columns give that the tree lacks is added only when an expert line this file records adds it: a bee's name
   // the tree lacks waits for a taxonomist (beeline-4wx3), and an expert row that is held gives none.
   const vouched = new Set(kept.flatMap((l) => (l.block !== "volunteer" && l.adopt !== undefined ? [l.adopt.name] : [])));
+  const vouchedFor = new Map([...(adopted?.values() ?? [])].flatMap((m) => (m === null ? [] : [[m.name, m.forNames] as const])));
   kept = kept.filter((l) => {
-    if (l.block !== "volunteer" || l.adopt === undefined || vouched.has(l.adopt.name)) return true;
+    if (l.block !== "volunteer" || l.adopt === undefined || (vouchedFor.get(l.adopt.name) ?? [l.adopt.name]).some((n) => vouched.has(n))) return true;
     hold(l.difference, "staff_name_unknown", "scientificName", l.verbatim);
     return false;
   });
