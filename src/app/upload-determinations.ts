@@ -487,11 +487,12 @@ async function planOn(
         continue;
       }
       animalId = resolved.animalId;
-      // A node only the trial transaction holds. The expert's columns add a name they give; a node made on the way, and any such node in
-      // the volunteer's columns, is held as the tree lacks it.
+      // A node only the trial transaction holds. A name the expert's columns give is added; the volunteer's columns may use it too, since a
+      // taxonomist gives it in the same file (beeline-imel; checked below, once it is known which expert lines are recorded). A node made
+      // on the way is held as the tree lacks it.
       if (adopted?.has(animalId) === true) {
         const added = adopted.get(animalId)!;
-        if (added === null || legacy || d.unit !== "determination") {
+        if (added === null || legacy) {
           hold(d, "staff_name_unknown", "scientificName", text);
           continue;
         }
@@ -663,7 +664,7 @@ async function planOn(
     held = held.filter((h) => h !== stale.get(l.difference));
   }
   const keptFor = new Map<number, DeterminationLine[]>();
-  const kept = lines.filter((l) => {
+  let kept = lines.filter((l) => {
     // Two lines of one specimen that say the same (both blocks typed the same name) are one determination: the first is kept.
     const earlier = keptFor.get(l.specimenId) ?? [];
     const already = (everyDetermination.get(l.specimenId) ?? []).some((e) => saysAlready(e, l)) || earlier.some((e) => saysAlready(asStanding(e), l));
@@ -678,6 +679,14 @@ async function planOn(
     }
     keptFor.set(l.specimenId, [...earlier, l]);
     return true;
+  });
+  // A name the volunteer's columns give that the tree lacks is added only when an expert line this file records adds it: a bee's name
+  // the tree lacks waits for a taxonomist (beeline-4wx3), and an expert row that is held gives none.
+  const vouched = new Set(kept.flatMap((l) => (l.block !== "volunteer" && l.adopt !== undefined ? [l.adopt.name] : [])));
+  kept = kept.filter((l) => {
+    if (l.block !== "volunteer" || l.adopt === undefined || vouched.has(l.adopt.name)) return true;
+    hold(l.difference, "staff_name_unknown", "scientificName", l.verbatim);
+    return false;
   });
   for (const d of same) dropped.add(d);
   // A row counts as the same as Beeline has, not as differing, only when nothing else in it differs or is held: its other
