@@ -31,7 +31,10 @@ import { readReceived } from "./received-files.js";
  * `verbatimEventDate`, are there to confirm the number: a row whose collector
  * is none of its specimen's collectors, or whose date falls outside its
  * sample's, is held, because a number typed into a sheet is the likeliest
- * thing in it to be wrong.
+ * thing in it to be wrong. Every cell is trimmed of white space of every kind
+ * JavaScript's trim() removes (spaces, tabs, line breaks, no-break spaces), so
+ * the SQL and the readers see one text: a field number or a name with a line
+ * break after it is read, and a cell of only white space is blank.
  *
  * What is recorded is what the sheet says, and nothing is guessed:
  * - The name is the genus and the epithet, through ingest/taxon-aliases.csv
@@ -50,9 +53,16 @@ import { readReceived } from "./received-files.js";
  *   which ignores capitals, full stops and runs of spaces, with the alias file
  *   as the only way to a person (a display name or a short form does not
  *   name one). Two people the name could mean, or two alias lines that give
- *   it to different people, hold the row as `determiner_ambiguous`; the
- *   alias file cannot name a person by id, so a display name has to change
- *   before the sheet is loaded again.
+ *   it to different people, hold the row as `determiner_ambiguous`. Two
+ *   people count as one name when their display names differ only in
+ *   capitals, full stops or spacing. The detail in held.csv names each
+ *   person with their id. Two remedies: where two people match the name an
+ *   alias gives, a display name has to change (the alias file cannot name a
+ *   person by id) before the sheet is loaded again; where two alias lines
+ *   give the written name to different people, ingest/determiner-aliases.csv
+ *   has to be corrected. A person the file names in two spellings that
+ *   differ so, and who is not in the store, is created once, under the first
+ *   spelling in the order of alias and then person.
  * - The sex is read by readSexAndCaste (src/determination-fields.ts): female,
  *   male and gynandromorph, `f` and `m`, and a caste word in the sex column
  *   (queen, gyne, worker, drone), which is recorded as that caste with the sex
@@ -159,6 +169,16 @@ async function firstSheet(path: string): Promise<string> {
   return name.replace(/&(amp|lt|gt|quot|apos);/g, (_, e: string) => entities[e]!);
 }
 
+/**
+ * A cell without the white space around it, as JavaScript's trim() removes it, which is what the readers use. DuckDB's trim removes
+ * spaces only, and RE2's \s is ASCII and leaves out the vertical tab, so the rest is spelled out: no-break space, byte order mark,
+ * Ogham space mark, the en and em spaces, the line and paragraph separators, and the ideographic space.
+ */
+const TRIM_SQL = (col: string) => {
+  const white = String.raw`[\s\x{000B}\x{00A0}\x{FEFF}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]`;
+  return `regexp_replace(${col}, '^${white}+|${white}+$', '', 'g')`;
+};
+
 /** A family name folded to letters, so O'Loughlin and OLoughlin are one. */
 const FOLD = (col: string) => `lower(regexp_replace(${col}, '[^A-Za-z]', '', 'g'))`;
 
@@ -177,7 +197,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
   }
   const col = (...names: string[]) => {
     const name = names.find((n) => present.has(n));
-    return name === undefined ? "CAST(NULL AS VARCHAR)" : `nullif(trim("${name}"), '')`;
+    return name === undefined ? "CAST(NULL AS VARCHAR)" : `nullif(${TRIM_SQL(`"${name}"`)}, '')`;
   };
 
   await conn.run("BEGIN TRANSACTION");
@@ -235,21 +255,25 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
     );
 
     // The determiner: the person each written name names, found through the alias file only.
-    const aliasRows: DeterminerAlias[] = (await all(conn, `SELECT alias, person FROM ds_determiner_alias`)).map((r) => ({ alias: String(r[0]), person: String(r[1]) }));
+    const aliasRows: DeterminerAlias[] = (await all(conn, `SELECT alias, person FROM ds_determiner_alias ORDER BY alias, person`)).map((r) => ({ alias: String(r[0]), person: String(r[1]) }));
     const people: KnownPerson[] = (
       await all(conn, `SELECT entity_id, display_name, given_name, family_name FROM person WHERE display_name IS NOT NULL ORDER BY entity_id`)
     ).map((r) => ({ id: Number(r[0]), name: String(r[1]), given: r[2] === null ? null : String(r[2]), family: r[3] === null ? null : String(r[3]) }));
+    // One display name for each person the alias file names, whichever way it is spelled: the first in this fixed order.
+    const spelledAs = new Map<string, string>();
+    for (const a of aliasRows) if (!spelledAs.has(determinerKey(a.person))) spelledAs.set(determinerKey(a.person), a.person);
+    const withId = (p: { id: number; name: string }) => `${p.name} (person ${p.id})`;
     await fill(
       "ds_determiner_reading",
       "text VARCHAR, kind VARCHAR, person_id INTEGER, create_name VARCHAR, detail VARCHAR",
       (await distinct("identified_by")).map((t) => {
         const r = readDeterminer(t, aliasRows, people, { matchDisplayNames: false, shortNames: false });
         if (r.kind === "person") return `(${sqlString(t)}, 'person', ${r.person.id}, NULL, NULL)`;
-        if (r.kind === "unknown") return `(${sqlString(t)}, 'unknown', NULL, ${textOrNull(r.aliasPeople[0] ?? null)}, NULL)`;
+        if (r.kind === "unknown") return `(${sqlString(t)}, 'unknown', NULL, ${textOrNull(r.aliasPeople[0] === undefined ? null : (spelledAs.get(determinerKey(r.aliasPeople[0])) ?? null))}, NULL)`;
         if (r.kind === "ambiguous") {
           const key = determinerKey(t);
           const named = [...new Set(aliasRows.filter((a) => determinerKey(a.alias) === key).map((a) => a.person))];
-          const found = r.people.map((p) => p.name).join(", ");
+          const found = r.people.map(withId).join(", ");
           const detail =
             new Set(named.map(determinerKey)).size > 1
               ? `the alias file gives ${t} to different people: ${named.join(", ")}${found === "" ? "" : `; the store holds ${found}`}`
@@ -330,7 +354,9 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
         WHEN m.sex_text IS NOT NULL AND NOT m.sex_readable THEN 'sex_unreadable'
         WHEN m.det_kind = 'ambiguous' THEN 'determiner_ambiguous'
         -- Text that names nobody (only full stops) is not a blank cell, so it is held like a name the file lacks.
-        WHEN m.identified_by IS NOT NULL AND (m.det_kind = 'none' OR (m.det_kind = 'unknown' AND m.det_create IS NULL)) THEN 'determiner_unknown'
+        -- Fails closed: any name that is neither a person nor one to create is held, whatever its reading (or lack of one).
+        WHEN m.identified_by IS NOT NULL
+             AND NOT coalesce(m.det_kind = 'person' OR (m.det_kind = 'unknown' AND m.det_create IS NOT NULL), false) THEN 'determiner_unknown'
       END`;
     await conn.run(`
       CREATE OR REPLACE TEMP TABLE ds_outcome AS

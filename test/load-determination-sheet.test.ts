@@ -430,7 +430,7 @@ describe("loading an expert's sheet", () => {
     ]);
   });
 
-  test("two people with the display name an alias gives hold the row as ambiguous, naming them, and nobody is created", async () => {
+  test("two people whose display names differ only in capitals hold the row as ambiguous, naming each with their id, and nobody is created", async () => {
     await conn.run(`INSERT INTO person (display_name) VALUES ('Skyler Burrows'), ('skyler burrows')`);
     await received([row("26000001")]);
     const result = await load();
@@ -438,11 +438,12 @@ describe("loading an expert's sheet", () => {
     expect(result.held.determiner_ambiguous).toBe(1);
     expect(await heldRows()).toEqual([["2", "26000001", "determiner_ambiguous"]]);
     const csv = await readFile(join(dir, "held.csv"), "utf8");
-    expect(csv).toContain("2 people could be meant: Skyler Burrows, skyler burrows");
+    const [a, b] = ((await rows(conn, `SELECT entity_id FROM person WHERE lower(display_name) = 'skyler burrows' ORDER BY entity_id`)) as [[number]]).map((r) => r[0]);
+    expect(csv).toContain(`2 people could be meant: Skyler Burrows (person ${a}), skyler burrows (person ${b})`);
     expect(await rows(conn, `SELECT count(*) FROM person WHERE lower(display_name) = 'skyler burrows'`)).toEqual([[2n]]);
   });
 
-  test("a person the alias file names and the store lacks is created once, for recorded rows only", async () => {
+  test("a person the alias file names and the store lacks is created once, for rows no hold stopped", async () => {
     await received([row("26000001"), row("26000002"), row("26000003", { specificEpithet: "nonexistens" })]);
     const result = await load();
     expect(result).toMatchObject({ recorded: 2, createdPeople: ["Skyler Burrows"] });
@@ -460,6 +461,81 @@ describe("loading an expert's sheet", () => {
     const result = await load();
     expect(result).toMatchObject({ recorded: 0, alreadyRecorded: 2, dated: 0 });
     expect(result.dateKept).toEqual([{ fieldNumber: "26000001", stands: `${SEASON}-09`, sheet: `${SEASON}-10` }]);
+  });
+
+  test("two people both named exactly as the alias gives hold the row as ambiguous, told apart by id", async () => {
+    await conn.run(`INSERT INTO person (display_name) VALUES ('Skyler Burrows'), ('Skyler Burrows')`);
+    await received([row("26000001")]);
+    expect(await load()).toMatchObject({ recorded: 0, createdPeople: [] });
+    const ids = ((await rows(conn, `SELECT entity_id FROM person WHERE display_name = 'Skyler Burrows' ORDER BY entity_id`)) as [[number]]).map((r) => r[0]);
+    expect(await readFile(join(dir, "held.csv"), "utf8")).toContain(`2 people could be meant: Skyler Burrows (person ${ids[0]}), Skyler Burrows (person ${ids[1]})`);
+  });
+
+  test("two alias lines giving one name to different people hold the row as ambiguous, naming both", async () => {
+    const aliases = join(dir, "aliases.csv");
+    await writeFile(aliases, "alias,person\nS.Burrows,Skyler Burrows\ns.burrows,Sam Burrows\n");
+    await received([row("26000001")]);
+    const result = await loadDeterminationSheet(conn, { dir, now: NOW, determinerAliases: aliases });
+    expect(result).toMatchObject({ recorded: 0, createdPeople: [] });
+    expect(result.held.determiner_ambiguous).toBe(1);
+    const csv = await readFile(join(dir, "held.csv"), "utf8");
+    expect(csv).toContain("different people: Skyler Burrows, Sam Burrows");
+  });
+
+  test("a written determiner that names nobody, such as a full stop, is held as unknown", async () => {
+    await received([row("26000001", { identifiedBy: "." })]);
+    const result = await load();
+    expect(result.recorded).toBe(0);
+    expect(await heldRows()).toEqual([["2", "26000001", "determiner_unknown"]]);
+  });
+
+  test("a person the alias file names in two spellings, and the store lacks, is created once and both rows name them", async () => {
+    const aliases = join(dir, "aliases.csv");
+    await writeFile(aliases, "alias,person\nS.Burrows,Skyler Burrows\nSky Burrows,skyler burrows\n");
+    await received([row("26000001"), row("26000002", { identifiedBy: "Sky Burrows" })]);
+    const result = await loadDeterminationSheet(conn, { dir, now: NOW, determinerAliases: aliases });
+    expect(result).toMatchObject({ recorded: 2, createdPeople: ["Skyler Burrows"] });
+    expect(await rows(conn, `SELECT count(*) FROM person WHERE lower(display_name) = 'skyler burrows'`)).toEqual([[1n]]);
+    expect(new Set((await determinations()).map((r) => r[5]))).toEqual(new Set(["Skyler Burrows"]));
+  });
+
+  test("a person whose display name differs from the alias's only in capitals is used, and nobody is created", async () => {
+    await conn.run(`INSERT INTO person (display_name) VALUES ('SKYLER BURROWS')`);
+    await received([row("26000001")]);
+    expect(await load()).toMatchObject({ recorded: 1, createdPeople: [] });
+    expect((await determinations()).map((r) => r[5])).toEqual(["SKYLER BURROWS"]);
+  });
+
+  test("a cell is trimmed of every kind of white space: a trailing line break is read, a lone tab is blank", async () => {
+    await received([
+      row("26000001", { sex: "female\n", identifiedBy: "S.Burrows\n" }),
+      row("26000002", { sex: "\t" }),
+    ]);
+    expect(await load()).toMatchObject({ recorded: 2 });
+    expect((await determinations()).map((r) => [r[4], r[6]])).toEqual([["female", "S.Burrows"], [null, "S.Burrows"]]);
+  });
+
+  test("a row saying female is skipped as recorded where the standing determination is a female worker", async () => {
+    await conn.run(`INSERT INTO person (display_name) VALUES ('Skyler Burrows')`);
+    const burrows = await personId("Skyler Burrows");
+    await conn.run(
+      `INSERT INTO determination (specimen_id, animal_id, sex, caste, determiner_id, determiner_name, is_expert, channel, recorded_at)
+       SELECT sp.entity_id, (SELECT entity_id FROM animal WHERE scientific_name = 'Lasioglossum sisymbrii'), 'female', 'worker', ${burrows}, 'S.Burrows', true,
+              'legacy_import', TIMESTAMPTZ '2026-01-01 00:00:00+00'
+       FROM specimen sp WHERE sp.field_number = '26000001'`,
+    );
+    await received([row("26000001")]);
+    expect(await load()).toMatchObject({ recorded: 0, alreadyRecorded: 1 });
+  });
+
+  test("a month-precision date fills a standing determination that has no date, with its precision", async () => {
+    await received([row("26000001")]);
+    await load();
+    const second: ReceivedFile = { ...FILE, id: "1aIdahoMonthFillDriveId", name: "Idaho Bee Atlas Determination Month Fill.xlsx" };
+    dir = await mkdtemp(join(tmpdir(), "determination-sheet-"));
+    await received([row("26000001", { "ID Date": `${SEASON}-10` })], "Determinations", second);
+    expect(await load()).toMatchObject({ recorded: 0, alreadyRecorded: 1, dated: 1 });
+    expect(await rows(conn, `SELECT CAST(determined_on AS VARCHAR), determined_on_precision FROM determination`)).toEqual([[`${SEASON}-10-01`, "month"]]);
   });
 
   test("the tab is the workbook's first unless one is named", async () => {

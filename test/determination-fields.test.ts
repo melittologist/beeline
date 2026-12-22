@@ -47,7 +47,7 @@ describe("readWrittenDate", () => {
     ["2024", { kind: "date", first: "2024-01-01", last: "2024-12-31", precision: "year" }],
     ["2024-02", { kind: "date", first: "2024-02-01", last: "2024-02-29", precision: "month" }],
     ["2024-05-03", day("2024-05-03")],
-    // The Excel day number: day 0 is 1899-12-30, as in DATE_SQL (src/load-determination-sheet.ts).
+    // The Excel day number: day 0 is 1899-12-30, as the expert sheet loader reads it (src/load-determination-sheet.ts).
     ["00000", day("1899-12-30")],
     ["00001", day("1899-12-31")],
     ["45000", day("2023-03-15")],
