@@ -6,6 +6,8 @@ import { unzipSync, strFromU8 } from "fflate";
 import { adoptEcdysisNames, type AdoptedName } from "./adopt-ecdysis.js";
 import { csvCell } from "./app/listings.js";
 import { determinerAliasRowsSql } from "./determiner-aliases.js";
+import { readSexAndCaste, readWrittenDate } from "./determination-fields.js";
+import { determinerKey, readDeterminer, type DeterminerAlias, type KnownPerson } from "./determiner-name.js";
 import { DEFAULT_DB } from "./person-change.js";
 import { readReceived } from "./received-files.js";
 
@@ -29,7 +31,10 @@ import { readReceived } from "./received-files.js";
  * `verbatimEventDate`, are there to confirm the number: a row whose collector
  * is none of its specimen's collectors, or whose date falls outside its
  * sample's, is held, because a number typed into a sheet is the likeliest
- * thing in it to be wrong.
+ * thing in it to be wrong. Every cell is trimmed of white space of every kind
+ * JavaScript's trim() removes (spaces, tabs, line breaks, no-break spaces), so
+ * the SQL and the readers see one text: a field number or a name with a line
+ * break after it is read, and a cell of only white space is blank.
  *
  * What is recorded is what the sheet says, and nothing is guessed:
  * - The name is the genus and the epithet, through ingest/taxon-aliases.csv
@@ -43,14 +48,36 @@ import { readReceived } from "./received-files.js";
  *   is created, as promotion creates them. A spelling the file does not
  *   know is held: who determined a bee is a fact somebody has to state. A
  *   blank `identifiedBy` is recorded with no determiner, because the sheet's
- *   author vouches that its rows are an expert's.
+ *   author vouches that its rows are an expert's. The name is read by
+ *   readDeterminer (src/determiner-name.ts) and compared by determinerKey,
+ *   which ignores capitals, full stops and runs of spaces, with the alias file
+ *   as the only way to a person (a display name or a short form does not
+ *   name one). Two people the name could mean, or two alias lines that give
+ *   it to different people, hold the row as `determiner_ambiguous`. Two
+ *   people count as one name when their display names differ only in
+ *   capitals, full stops or spacing. The detail in held.csv names each
+ *   person with their id. Two remedies: where two people match the name an
+ *   alias gives, a display name has to change (the alias file cannot name a
+ *   person by id) before the sheet is loaded again; where two alias lines
+ *   give the written name to different people, ingest/determiner-aliases.csv
+ *   has to be corrected. A person the file names in two spellings that
+ *   differ so, and who is not in the store, is created once, under the first
+ *   spelling in the order of alias and then person.
+ * - The sex is read by readSexAndCaste (src/determination-fields.ts): female,
+ *   male and gynandromorph, `f` and `m`, and a caste word in the sex column
+ *   (queen, gyne, worker, drone), which is recorded as that caste with the sex
+ *   it implies.
  * - A specimen whose determination of record already says the same — the
- *   same name, the same determiner, and the same sex where the sheet gives
- *   one — is skipped; anything else is recorded, now, and so supersedes what
- *   was there, an earlier expert's included. The result lists those.
- * - The date of a determination is a day, or a bare year, which is kept as
- *   a year (determined_on_precision). A date the row cannot have — after
- *   today, or wholly before its sample was collected — is held. A row that
+ *   same name, the same determiner, the same sex where the sheet gives
+ *   one, and the same caste where it gives one — is skipped; anything else is
+ *   recorded, now, and so supersedes what was there, an earlier expert's
+ *   included. The result lists those.
+ * - The date of a determination is read by readWrittenDate
+ *   (src/determination-fields.ts) with the forms a spreadsheet brings: a day,
+ *   a month (YYYY-MM) or a bare year, kept as a month or a year
+ *   (determined_on_precision). A date the row cannot have — after
+ *   today, or wholly before its sample was collected — is held. The date that
+ *   confirms the number counts only as a day. A row that
  *   is skipped because its determination already stands gives that
  *   determination its date when it has none, as the Ecdysis loader fills sex
  *   and caste: the date is a missing fact about the same event, not a new
@@ -75,6 +102,7 @@ export const HELD_REASONS = [
   "identified_disagrees",
   "sex_unreadable",
   "determiner_unknown",
+  "determiner_ambiguous",
 ] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
@@ -142,21 +170,14 @@ async function firstSheet(path: string): Promise<string> {
 }
 
 /**
- * A date as sheets write one, to a DATE, or NULL: an Excel day number (what
- * a date cell becomes when read as text), ISO 8601, m/d/yyyy, or the
- * collectors' Roman-numeral month, VIII/25/2024.
+ * A cell without the white space around it, as JavaScript's trim() removes it, which is what the readers use. DuckDB's trim removes
+ * spaces only, and RE2's \s is ASCII and leaves out the vertical tab, so the rest is spelled out: no-break space, byte order mark,
+ * Ogham space mark, the en and em spaces, the line and paragraph separators, and the ideographic space.
  */
-const DATE_SQL = (col: string) => `CASE
-  WHEN regexp_full_match(${col}, '\\d{5}') THEN DATE '1899-12-30' + CAST(${col} AS INTEGER)
-  WHEN regexp_full_match(${col}, '\\d{4}-\\d{2}-\\d{2}') THEN try_cast(${col} AS DATE)
-  WHEN regexp_full_match(${col}, '\\d{1,2}/\\d{1,2}/\\d{4}') THEN try_strptime(${col}, '%m/%d/%Y')::DATE
-  -- Through try_strptime rather than make_date, which raises on a day the
-  -- month lacks (IX/31) instead of answering NULL, and would abort the load.
-  WHEN regexp_full_match(${col}, '[IVX]+/\\d{1,2}/\\d{4}') THEN try_strptime(concat_ws('-',
-         split_part(${col}, '/', 3),
-         list_position(['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'], split_part(${col}, '/', 1)),
-         split_part(${col}, '/', 2)), '%Y-%m-%d')::DATE
-END`;
+const TRIM_SQL = (col: string) => {
+  const white = String.raw`[\s\x{000B}\x{00A0}\x{FEFF}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]`;
+  return `regexp_replace(${col}, '^${white}+|${white}+$', '', 'g')`;
+};
 
 /** A family name folded to letters, so O'Loughlin and OLoughlin are one. */
 const FOLD = (col: string) => `lower(regexp_replace(${col}, '[^A-Za-z]', '', 'g'))`;
@@ -176,7 +197,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
   }
   const col = (...names: string[]) => {
     const name = names.find((n) => present.has(n));
-    return name === undefined ? "CAST(NULL AS VARCHAR)" : `nullif(trim("${name}"), '')`;
+    return name === undefined ? "CAST(NULL AS VARCHAR)" : `nullif(${TRIM_SQL(`"${name}"`)}, '')`;
   };
 
   await conn.run("BEGIN TRANSACTION");
@@ -199,6 +220,70 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
     await conn.run(`CREATE OR REPLACE TEMP TABLE ds_determiner_alias AS
       ${determinerAliasRowsSql(opts.determinerAliases ?? DEFAULT_DETERMINER_ALIASES)}`);
 
+    // The shared readers are in TypeScript, so each distinct text a column holds is read once here and the reading is joined
+    // below, in ds_parsed, where the SQL it replaces stood.
+    const distinct = async (column: string) =>
+      (await all(conn, `SELECT DISTINCT ${column} FROM ds_row WHERE ${column} IS NOT NULL ORDER BY 1`)).map((r) => String(r[0]));
+    const fill = async (table: string, columns: string, tuples: string[]) => {
+      await conn.run(`CREATE OR REPLACE TEMP TABLE ${table} (${columns})`);
+      for (let i = 0; i < tuples.length; i += 500) await conn.run(`INSERT INTO ${table} VALUES ${tuples.slice(i, i + 500).join(", ")}`);
+    };
+    const dateOrNull = (d: string | null) => (d === null ? "NULL" : `DATE ${sqlString(d)}`);
+    const textOrNull = (t: string | null) => (t === null ? "NULL" : sqlString(t));
+
+    // The date identified and the event date: first and last day the text can mean, and how precisely it said it.
+    const dateTexts = [...new Set([...(await distinct("identified_text")), ...(await distinct("date_text"))])];
+    await fill(
+      "ds_date_reading",
+      "text VARCHAR, first_day DATE, last_day DATE, precision VARCHAR",
+      dateTexts.map((t) => {
+        const r = readWrittenDate(t, { sheetForms: true });
+        return r.kind === "date"
+          ? `(${sqlString(t)}, ${dateOrNull(r.first)}, ${dateOrNull(r.last)}, ${sqlString(r.precision)})`
+          : `(${sqlString(t)}, NULL, NULL, NULL)`;
+      }),
+    );
+
+    // The sex column: the sex and the caste it says, or not readable.
+    await fill(
+      "ds_sex_reading",
+      "text VARCHAR, readable BOOLEAN, sex VARCHAR, caste VARCHAR",
+      (await distinct("sex_text")).map((t) => {
+        const r = readSexAndCaste(t, null);
+        return r.kind === "read" ? `(${sqlString(t)}, true, ${textOrNull(r.sex)}, ${textOrNull(r.caste)})` : `(${sqlString(t)}, false, NULL, NULL)`;
+      }),
+    );
+
+    // The determiner: the person each written name names, found through the alias file only.
+    const aliasRows: DeterminerAlias[] = (await all(conn, `SELECT alias, person FROM ds_determiner_alias ORDER BY alias, person`)).map((r) => ({ alias: String(r[0]), person: String(r[1]) }));
+    const people: KnownPerson[] = (
+      await all(conn, `SELECT entity_id, display_name, given_name, family_name FROM person WHERE display_name IS NOT NULL ORDER BY entity_id`)
+    ).map((r) => ({ id: Number(r[0]), name: String(r[1]), given: r[2] === null ? null : String(r[2]), family: r[3] === null ? null : String(r[3]) }));
+    // One display name for each person the alias file names, whichever way it is spelled: the first in this fixed order.
+    const spelledAs = new Map<string, string>();
+    for (const a of aliasRows) if (!spelledAs.has(determinerKey(a.person))) spelledAs.set(determinerKey(a.person), a.person);
+    const withId = (p: { id: number; name: string }) => `${p.name} (person ${p.id})`;
+    await fill(
+      "ds_determiner_reading",
+      "text VARCHAR, kind VARCHAR, person_id INTEGER, create_name VARCHAR, detail VARCHAR",
+      (await distinct("identified_by")).map((t) => {
+        const r = readDeterminer(t, aliasRows, people, { matchDisplayNames: false, shortNames: false });
+        if (r.kind === "person") return `(${sqlString(t)}, 'person', ${r.person.id}, NULL, NULL)`;
+        if (r.kind === "unknown") return `(${sqlString(t)}, 'unknown', NULL, ${textOrNull(r.aliasPeople[0] === undefined ? null : (spelledAs.get(determinerKey(r.aliasPeople[0])) ?? null))}, NULL)`;
+        if (r.kind === "ambiguous") {
+          const key = determinerKey(t);
+          const named = [...new Set(aliasRows.filter((a) => determinerKey(a.alias) === key).map((a) => a.person))];
+          const found = r.people.map(withId).join(", ");
+          const detail =
+            new Set(named.map(determinerKey)).size > 1
+              ? `the alias file gives ${t} to different people: ${named.join(", ")}${found === "" ? "" : `; the store holds ${found}`}`
+              : `${r.people.length} people could be meant: ${found}`;
+          return `(${sqlString(t)}, 'ambiguous', NULL, NULL, ${sqlString(detail)})`;
+        }
+        return `(${sqlString(t)}, 'none', NULL, NULL, NULL)`;
+      }),
+    );
+
     // What each row asserts, and what confirms its number.
     await conn.run(`
       CREATE OR REPLACE TEMP TABLE ds_parsed AS
@@ -217,16 +302,21 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
              CASE WHEN species_epithet IS NULL THEN 'genus' ELSE 'species' END AS rank,
              CASE WHEN species_epithet IS NULL THEN genus_name
                   ELSE coalesce(sa.name, concat(genus_name, ' ', species_epithet)) END AS name,
-             CASE lower(sex_text) WHEN 'female' THEN 'female' WHEN 'male' THEN 'male' WHEN 'gynandromorph' THEN 'gynandromorph' END AS sex,
-             ${DATE_SQL("date_text")} AS event_date,
-             CASE WHEN regexp_full_match(identified_text, '\\d{4}') THEN make_date(CAST(identified_text AS INTEGER), 1, 1)
-                  ELSE ${DATE_SQL("identified_text")} END AS identified_on,
-             CASE WHEN regexp_full_match(identified_text, '\\d{4}') THEN 'year' END AS identified_precision,
-             -- The last day the date can mean: a year's is its 31 December.
-             CASE WHEN regexp_full_match(identified_text, '\\d{4}') THEN make_date(CAST(identified_text AS INTEGER), 12, 31)
-                  ELSE ${DATE_SQL("identified_text")} END AS identified_by_end,
+             sx.sex, sx.caste, coalesce(sx.readable, false) AS sex_readable,
+             -- The date that confirms the number counts only as a day: a month or a year confirms nothing.
+             CASE WHEN ev.precision = 'day' THEN ev.first_day END AS event_date,
+             idr.first_day AS identified_on,
+             -- The store's column takes 'month' and 'year' only; a day is NULL.
+             CASE WHEN idr.precision IN ('month', 'year') THEN idr.precision END AS identified_precision,
+             -- The last day the date can mean: a year's is its 31 December, a month's its last day.
+             idr.last_day AS identified_by_end,
+             dr.kind AS det_kind, dr.person_id AS det_person_id, dr.create_name AS det_create, dr.detail AS det_detail,
              (SELECT count(*) FROM ds_row x WHERE x.field_number = g.field_number) AS times_in_sheet
       FROM g
+      LEFT JOIN ds_sex_reading sx ON sx.text = g.sex_text
+      LEFT JOIN ds_date_reading ev ON ev.text = g.date_text
+      LEFT JOIN ds_date_reading idr ON idr.text = g.identified_text
+      LEFT JOIN ds_determiner_reading dr ON dr.text = g.identified_by
       LEFT JOIN ds_taxon_alias sa ON sa.rank = 'species' AND sa.alias = concat(g.genus, ' ', g.species_epithet)`);
 
     // The specimen each number names, when exactly one does, and what its sample says.
@@ -261,13 +351,18 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
         WHEN m.identified_text IS NOT NULL AND m.identified_on IS NULL THEN 'identified_unreadable'
         WHEN m.identified_on > DATE ${sqlString(today)} OR m.identified_by_end < s.date_start THEN 'identified_disagrees'
         WHEN NOT m.name_readable THEN 'name_unreadable'
-        WHEN m.sex_text IS NOT NULL AND m.sex IS NULL THEN 'sex_unreadable'
-        WHEN m.identified_by IS NOT NULL AND m.identified_by NOT IN (SELECT alias FROM ds_determiner_alias) THEN 'determiner_unknown'
+        WHEN m.sex_text IS NOT NULL AND NOT m.sex_readable THEN 'sex_unreadable'
+        WHEN m.det_kind = 'ambiguous' THEN 'determiner_ambiguous'
+        -- Text that names nobody (only full stops) is not a blank cell, so it is held like a name the file lacks.
+        -- Fails closed: any name that is neither a person nor one to create is held, whatever its reading (or lack of one).
+        WHEN m.identified_by IS NOT NULL
+             AND NOT coalesce(m.det_kind = 'person' OR (m.det_kind = 'unknown' AND m.det_create IS NOT NULL), false) THEN 'determiner_unknown'
       END`;
     await conn.run(`
       CREATE OR REPLACE TEMP TABLE ds_outcome AS
       SELECT m.*, s.settled, ${holdBeforeName} AS outcome, CAST(NULL AS INTEGER) AS animal_id, CAST(NULL AS VARCHAR) AS detail
       FROM ds_matched m LEFT JOIN ds_sample s USING (row_number)`);
+    await conn.run(`UPDATE ds_outcome SET detail = det_detail WHERE outcome = 'determiner_ambiguous'`);
 
     const unplaced = (
       await all(
@@ -301,9 +396,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
     const toCreate = (
       await all(
         conn,
-        `SELECT DISTINCT a.person FROM ds_outcome o JOIN ds_determiner_alias a ON a.alias = o.identified_by
-         WHERE o.outcome IS NULL AND NOT EXISTS (SELECT 1 FROM person p WHERE p.display_name = a.person)
-         ORDER BY 1`,
+        `SELECT DISTINCT det_create FROM ds_outcome WHERE outcome IS NULL AND det_create IS NOT NULL ORDER BY 1`,
       )
     ).map((r) => String(r[0]));
     for (const name of toCreate) {
@@ -313,8 +406,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
     }
     await conn.run(`
       CREATE OR REPLACE TEMP TABLE ds_candidate AS
-      SELECT o.*, (SELECT min(p.entity_id) FROM ds_determiner_alias a JOIN person p ON p.display_name = a.person
-                   WHERE a.alias = o.identified_by) AS determiner_id
+      SELECT o.*, coalesce(o.det_person_id, (SELECT min(p.entity_id) FROM person p WHERE p.display_name = o.det_create)) AS determiner_id
       FROM ds_outcome o`);
 
     // Recorded before, from this file; or already what the specimen says. The second is idempotence, so it reads what
@@ -340,6 +432,7 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
                 ORDER BY x.recorded_at DESC, x.entity_id DESC LIMIT 1)
         WHERE c2.outcome IS NULL AND d.animal_id = c2.animal_id AND d.qualifier IS NULL
           AND (c2.sex IS NULL OR d.sex IS NOT DISTINCT FROM c2.sex)
+          AND (c2.caste IS NULL OR d.caste IS NOT DISTINCT FROM c2.caste)
       ) m
       WHERE c.row_number = m.row_number AND c.outcome IS NULL`);
     await conn.run(`UPDATE ds_candidate SET outcome = 'recorded' WHERE outcome IS NULL`);
@@ -367,9 +460,9 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       SELECT nextval('entity_id_seq') AS determination_id, c.*
       FROM (SELECT * FROM ds_candidate WHERE outcome = 'recorded' ORDER BY row_number) c`);
     await conn.run(
-      `INSERT INTO determination (entity_id, specimen_id, animal_id, verbatim_identification, sex, determiner_id, determiner_name,
+      `INSERT INTO determination (entity_id, specimen_id, animal_id, verbatim_identification, sex, caste, determiner_id, determiner_name,
                                   is_expert, channel, determined_on, determined_on_precision, recorded_at)
-       SELECT determination_id, specimen_id, animal_id, verbatim, sex, determiner_id, identified_by,
+       SELECT determination_id, specimen_id, animal_id, verbatim, sex, caste, determiner_id, identified_by,
               true, 'worksheet_import', identified_on, identified_precision, $1::TIMESTAMPTZ
        FROM ds_insert`,
       [now.toISOString()] as never,
@@ -400,7 +493,8 @@ export async function loadDeterminationSheet(conn: DuckDBConnection, opts: Deter
       await all(
         conn,
         `SELECT field_number,
-                CASE WHEN stands_precision = 'year' THEN CAST(year(stands_on) AS VARCHAR) ELSE CAST(stands_on AS VARCHAR) END,
+                CASE WHEN stands_precision = 'year' THEN CAST(year(stands_on) AS VARCHAR)
+                     WHEN stands_precision = 'month' THEN strftime(stands_on, '%Y-%m') ELSE CAST(stands_on AS VARCHAR) END,
                 identified_text
          FROM ds_dated
          WHERE stands_on IS NOT NULL
