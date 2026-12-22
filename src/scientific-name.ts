@@ -150,6 +150,21 @@ export function readScientificName(text: string): NameReading {
     return out("genus", {});
   }
 
+  // A genus or family and then its author ("Andrena Fabricius, 1775", "Apidae (Latreille, 1802)"): the genus or family, with the
+  // authorship left in verbatim as for a species. A year is required: a capitalised word alone could as well be a misspelt subgenus.
+  // Its first word is a capitalised name and a comma ("Fabricius," or "(Fabricius,"), so "Osmia Lignaria Say, 1837" is still a species
+  // with a capitalised epithet, and "(Pyrobombus)" or "cf." still start a subgenus or a qualifier.
+  if (tokens.length > 0 && /^\(?\p{Lu}[\p{L}.'’-]*,$/u.test(tokens[0]!) && tokens.some((t) => /[0-9]{4}/.test(t))) {
+    for (const t of tokens) {
+      const reserved = reservedWord(t.replace(/^\(+/, "").replace(/[),;]+$/, ""));
+      if (reserved !== null) return hold(reserved, verbatim);
+    }
+    if (!isAuthorship(tokens)) return hold("unreadable", verbatim);
+    tokens.length = 0;
+    if (/idae$/i.test(first)) return { kind: "name", parts: { family: genus, genus: null, subgenus: null, epithet: null, infraspecificEpithet: null, rank: "family", qualifier: null, verbatim } };
+    return out("genus", {});
+  }
+
   let subgenus: string | null = null;
   const bracket = /^\((\p{L}+(?:-\p{L}+)*)\)$/u.exec(tokens[0]!);
   if (bracket !== null) {
@@ -186,6 +201,9 @@ export function readScientificName(text: string): NameReading {
   if (head.includes("/") || (second !== undefined && (second === "/" || /^(or|and)$/i.test(second) || second.startsWith("/")))) return hold("either_or", verbatim);
 
   if (!WORD.test(head)) return hold("unreadable", verbatim);
+  // A sex or caste word (or other reserved word) in the epithet's place: held for what it is, not looked up as a name.
+  const reservedHead = reservedWord(head);
+  if (reservedHead !== null) return hold(reservedHead, verbatim);
   const epithet = head.toLowerCase();
   let rest = tokens.slice(1);
 

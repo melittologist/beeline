@@ -195,6 +195,27 @@ describe("reading a written scientific name", () => {
     expect(held("Bombus vosnesenskii FEMALE")).toBe("sex_or_caste");
   });
 
+  test("a sex or caste word where the epithet goes is held as one, not read as an epithet (beeline-3lea)", () => {
+    expect(held("Bombus queen")).toBe("sex_or_caste");
+    expect(held("Bombus Queen")).toBe("sex_or_caste");
+    expect(held("Bombus cf. female")).toBe("sex_or_caste");
+    expect(held("Bombus (Pyrobombus) workers")).toBe("sex_or_caste");
+  });
+
+  test("a genus or family followed by its author is the genus or family, authorship left in verbatim (beeline-3lea)", () => {
+    expect(read("Andrena Fabricius, 1775")).toEqual(["Andrena", null, null, null, "genus", null]);
+    expect(read("Andrena (Fabricius, 1775)")).toEqual(["Andrena", null, null, null, "genus", null]);
+    expect(read("Apidae Latreille, 1802")).toEqual(["Apidae", null, null, null, "family", null]);
+    const r = readScientificName("Apidae Latreille, 1802");
+    expect(r.kind === "name" && r.parts.verbatim).toBe("Apidae Latreille, 1802");
+    expect(read("Osmia cf. lignaria Say, 1837")).toEqual(["Osmia", null, "lignaria", null, "species", "cf."]);
+    expect(read("Bombus (Pyrobombus) vosnesenskii Radoszkowski, 1862")).toEqual(["Bombus", "Pyrobombus", "vosnesenskii", null, "species", null]);
+    // a species with a capitalised epithet and its author is still a species, not the genus
+    expect(read("Osmia Lignaria Say, 1837")).toEqual(["Osmia", null, "lignaria", null, "species", null]);
+    expect(held("Andrena Fabricius, 1775 queen")).toBe("sex_or_caste");
+    expect(held("Andrena Fabricius, 1775 cf.")).toBe("qualifier_misplaced");
+  });
+
   test("a lower-case particle before a capitalised word is authorship", () => {
     expect(read("Osmia lignaria de Geer")).toEqual(["Osmia", null, "lignaria", null, "species", null]);
     expect(read("Osmia lignaria van der Zanden, 1990")[4]).toBe("species");
