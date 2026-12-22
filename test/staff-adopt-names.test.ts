@@ -308,6 +308,27 @@ describe("the preview and the apply use one rule", () => {
     ]);
   });
 
+  it("credits that genus when the file also asks for the genus on an expert's row that is held", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    await person(f, "Pat Plain");
+    const a4 = await specimen(f, 7);
+    const a5 = await specimen(f, 8);
+    const plan = await planOf(
+      f,
+      edited(await f.file(), [
+        expertSays(f, "Exomalopsis solidaginis"),
+        { id: a5, set: { scientificName: "Exomalopsis", identifiedBy: "Nobody Known", dateIdentified: IN("08") } },
+        { id: a4, set: { volunteerScientificName: "Exomalopsis", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("08") } },
+      ]),
+    );
+    expect(plan.lines.map((l) => [l.specimenId, l.adopt?.name])).toEqual([
+      [f.ids.a2, "Exomalopsis solidaginis"],
+      [a4, "Exomalopsis"],
+    ]);
+    expect(plan.plan.held.map((h) => h.reason)).toEqual(["determiner_unknown"]);
+  });
+
   it("holds that genus in the volunteer's columns when the expert's row that adds the species is held", async () => {
     const f = await withEcdysis();
     await person(f, "Pat Plain");

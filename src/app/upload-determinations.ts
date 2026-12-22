@@ -316,7 +316,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
         for (const n of after) {
           const tid = added.get(n.name);
           const under = forNames.get(Number(n.id));
-          if (tid !== undefined) made.set(Number(n.id), { name: n.name, tid, forNames: [n.name] });
+          if (tid !== undefined) made.set(Number(n.id), { name: n.name, tid, forNames: [n.name, ...(under ?? [])] });
           else if (under !== undefined && n.tid !== null) made.set(Number(n.id), { name: n.name, tid: Number(n.tid), forNames: under });
           else made.set(Number(n.id), null);
         }
