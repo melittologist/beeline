@@ -14,6 +14,17 @@ const sqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
 export const DETERMINER_ALIASES_PATH = fileURLToPath(new URL("../ingest/determiner-aliases.csv", import.meta.url));
 
 /**
+ * The SQL for the rows of the alias file: `alias` and `person`, both trimmed, leaving out a row where either is blank. The Ecdysis
+ * loader and the expert sheet loader read the file through it, as `loadDeterminerAliases` does, so that every reader of the file reads
+ * the same rows.
+ */
+export function determinerAliasRowsSql(path: string = DETERMINER_ALIASES_PATH): string {
+  return `SELECT trim(alias) AS alias, trim(person) AS person
+    FROM read_csv(${sqlString(path)}, header = true, all_varchar = true)
+    WHERE trim(coalesce(alias, '')) <> '' AND trim(coalesce(person, '')) <> ''`;
+}
+
+/**
  * Brings `determiner_alias` level with the CSV. A row binds to the person whose display name it gives, when exactly one
  * person has that name, and keeps that person: a display name is reused (CONTEXT.md), and a name that later belongs to
  * someone else must not hand them the old person's determinations. When the person the row was bound to is no longer the one person
@@ -32,18 +43,15 @@ export async function loadDeterminerAliases(conn: DuckDBConnection, path: string
              CASE WHEN count(DISTINCT a.person) = 1
                    AND (SELECT count(*) FROM person p WHERE p.display_name = min(a.person)) = 1
                   THEN (SELECT min(p.entity_id) FROM person p WHERE p.display_name = min(a.person)) END AS person_id
-      FROM (SELECT lower(trim(alias)) AS alias_key, trim(alias) AS alias, trim(person) AS person
-            FROM read_csv(${sqlString(path)}, header = true, all_varchar = true)
-            WHERE trim(coalesce(alias, '')) <> '' AND trim(coalesce(person, '')) <> '') a
+      FROM (SELECT lower(alias) AS alias_key, alias, person FROM (${determinerAliasRowsSql(path)})) a
       GROUP BY a.alias_key) g
     LEFT JOIN determiner_alias o ON o.alias_key = g.alias_key`;
   // One alias given two people is a conflict in the file, not a change of person: the load is refused and the table keeps
   // what it had, so nobody is bound (or rebound) by a guess.
   const conflicts = (await (await conn.run(`
-    SELECT min(trim(alias)), string_agg(DISTINCT trim(person), ' and ' ORDER BY trim(person))
-    FROM read_csv(${sqlString(path)}, header = true, all_varchar = true)
-    WHERE trim(coalesce(alias, '')) <> '' AND trim(coalesce(person, '')) <> ''
-    GROUP BY lower(trim(alias)) HAVING count(DISTINCT trim(person)) > 1 ORDER BY 1`)).getRows()) as Array<[string, string]>;
+    SELECT min(alias), string_agg(DISTINCT person, ' and ' ORDER BY person)
+    FROM (${determinerAliasRowsSql(path)})
+    GROUP BY lower(alias) HAVING count(DISTINCT person) > 1 ORDER BY 1`)).getRows()) as Array<[string, string]>;
   if (conflicts.length > 0) {
     throw new Error(`ingest/determiner-aliases.csv gives one alias to two people, so no alias was loaded: ${conflicts.map(([a, p]) => `"${a}" is given to ${p}`).join("; ")}`);
   }
