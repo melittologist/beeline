@@ -159,6 +159,43 @@ describe("a name the tree lacks and Ecdysis accepts, in the expert's columns", (
   });
 });
 
+describe("the same name in the volunteer's columns, when the file's expert columns add it", () => {
+  it("is recorded as the volunteer's on the expert's row, and the name is added once", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    await person(f, "Pat Plain");
+    const bytes = edited(await f.file(), [
+      { id: f.ids.a2, set: { scientificName: "Bombus sonorus", identifiedBy: "Ed Expert", dateIdentified: IN("08"), volunteerScientificName: "Bombus sonorus", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("07") } },
+    ]);
+    const { href, digest } = await preview(f, bytes);
+    expect((await record(f, href, digest!)).status).toBe(303);
+    expect(await rows(f.conn, "SELECT count(*) FROM animal WHERE scientific_name = 'Bombus sonorus'")).toEqual([[1n]]);
+    expect((await written(f)).map((r) => [r[1], r[2]]).sort()).toEqual([["Bombus sonorus", "false"], ["Bombus sonorus", "true"]]);
+  });
+
+  it("is recorded on another row of the file", async () => {
+    const f = await withEcdysis();
+    await person(f, "Ed Expert", true);
+    await person(f, "Pat Plain");
+    const a4 = await specimen(f, 7);
+    const plan = await planOf(f, edited(await f.file(), [expertSays(f, "Bombus sonorus"), { id: a4, set: { volunteerScientificName: "Bombus sonorus", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("08") } }]));
+    expect(plan.lines.map((l) => [l.specimenId, l.block, l.adopt?.name])).toEqual([
+      [f.ids.a2, "expert", "Bombus sonorus"],
+      [a4, "volunteer", "Bombus sonorus"],
+    ]);
+    expect(plan.plan.held).toEqual([]);
+  });
+
+  it("is held when the expert's row that gives the name is held", async () => {
+    const f = await withEcdysis();
+    await person(f, "Pat Plain");
+    const a4 = await specimen(f, 7);
+    const plan = await planOf(f, edited(await f.file(), [expertSays(f, "Bombus sonorus", "Nobody Known"), { id: a4, set: { volunteerScientificName: "Bombus sonorus", volunteerIdentifiedBy: "Pat Plain", volunteerDateIdentified: IN("08") } }]));
+    expect(plan.lines).toEqual([]);
+    expect(plan.plan.held.map((h) => h.reason).sort()).toEqual(["determiner_unknown", "staff_name_unknown"]);
+  });
+});
+
 describe("what stays held", () => {
   it("the same name in the volunteer's columns", async () => {
     const f = await withEcdysis();
