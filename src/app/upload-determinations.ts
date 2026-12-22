@@ -296,7 +296,7 @@ export async function determinationPlan(db: Kysely<Database>, compared: UploadPl
         const nodeIds = async () =>
           (
             await sql<{ id: number; name: string; tid: number | null; parent: number | null }>`
-              SELECT entity_id AS id, scientific_name AS name, ecdysis_tid AS tid, parent_id AS parent FROM animal`.execute(inTrial)
+              SELECT entity_id AS id, scientific_name AS name, ecdysis_tid AS tid, filed_under_id AS parent FROM animal_tree`.execute(inTrial)
           ).rows;
         const before = new Set((await nodeIds()).map((n) => Number(n.id)));
         const added = new Map((await adoptEcdysisNamesIn(trx, first.lacking)).map((a) => [a.name, a.tid]));
