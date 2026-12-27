@@ -3576,7 +3576,8 @@ export function xlsxStream<Row>(
 export interface PagedWriter<P> {
   head(): Uint8Array[];
   page(page: P): Uint8Array[];
-  tail(): Uint8Array[];
+  /** A promise where the writer's last bytes come after the call returns, as a zip's do. */
+  tail(): Uint8Array[] | Promise<Uint8Array[]>;
 }
 
 /**
@@ -3636,7 +3637,7 @@ export function pagedStream<P extends { rows: readonly unknown[]; last?: boolean
         fetchingSince = null;
         fetched = true;
         chunks = writer.page(page);
-        if (page.last ?? page.rows.length < CSV_PAGE_SIZE) chunks.push(...writer.tail());
+        if (page.last ?? page.rows.length < CSV_PAGE_SIZE) chunks.push(...(await writer.tail()));
       } catch (err) {
         if (!fetched) storeMs += performance.now() - t0;
         fetchingSince = null;
