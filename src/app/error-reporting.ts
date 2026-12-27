@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/node";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { routePath } from "hono/route";
 import type { AppConfig } from "./config.js";
 import { NIGHT_END_HOUR, type Job, type JobObserver } from "./jobs/framework.js";
 
@@ -160,14 +161,14 @@ export function reportAppError(err: Error, c: Context): string {
   // (src/app/api.ts). Either names who to reproduce the failure as.
   const session = (c.get("session") ?? c.get("key")) as { login?: string } | undefined;
   Sentry.withScope((scope) => {
-    scope.setTag("route", `${c.req.method} ${c.req.routePath}`);
+    scope.setTag("route", `${c.req.method} ${routePath(c)}`);
     scope.setTag("reference", reference);
     if (session?.login !== undefined) scope.setUser({ username: session.login });
     Sentry.captureException(err);
   });
   // A string, not the Error: the log integration serialises an object as
   // JSON, whose every key is quoted and so redacted into nothing.
-  console.error(`${c.req.method} ${c.req.routePath} failed [${reference}]: ${err.stack ?? err.message}`);
+  console.error(`${c.req.method} ${routePath(c)} failed [${reference}]: ${err.stack ?? err.message}`);
   return reference;
 }
 

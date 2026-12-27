@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/node";
 import type { Context, MiddlewareHandler } from "hono";
-import { routePath } from "hono/route";
+import { answeringRoute, rememberRoute } from "./answering-route.js";
 
 /**
  * How long each request took, so a slow page shows up before somebody
@@ -74,14 +74,13 @@ const recordToSentry = (ms: number, attributes: Record<string, string | number>)
 };
 
 /**
- * The pattern the request was answered by. After the handler has run, the
- * route index is the one that answered — not the last route that matched,
- * which can be a catch-all registered later that never ran; an address
- * nothing answers is named as such rather than as the middleware it last
- * passed through.
+ * The pattern the request was answered by (src/app/answering-route.ts), not
+ * the last route that matched, which can be a catch-all registered later that
+ * never ran; an address nothing answers is named as such rather than as the
+ * middleware it last passed through.
  */
 function routeOf(c: Context): string {
-  const route = routePath(c);
+  const route = answeringRoute(c).path;
   if (c.res.status === 404 && (route === "*" || route === "/*")) return "(not found)";
   return route;
 }
@@ -124,6 +123,7 @@ export function requestTiming(opts: RequestTimingOptions = {}): MiddlewareHandle
   const warn = opts.warn ?? ((line: string) => console.warn(line));
   return async (c, next) => {
     const started = performance.now();
+    rememberRoute(c);
     try {
       await next();
     } finally {
