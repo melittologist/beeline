@@ -95,7 +95,15 @@ COPY --chown=node:node ingest ./ingest
 # image while every test passes — a test pins this line for that reason.
 COPY --chown=node:node assets ./assets
 COPY --from=build --chown=node:node /app/dist ./dist
-# Bake DuckDB's spatial extension into the image: the nightly names each
+# Bake two of DuckDB's extensions into the image, spatial and icu.
+#
+# icu: every opener in src/db.ts sets the time zone as it creates the
+# instance, and DuckDB then asks for icu before the copy built into the Node
+# library is loaded. Without the file here, the first start of every new
+# container downloaded it, so a deploy while DuckDB's extension server was
+# unreachable would have left the site down (beeline-dwyy).
+#
+# spatial: the nightly names each
 # sample's locality from its coordinates by reading outlines from the
 # gazetteer (src/derive-locality.ts, beeline-7i6). Left to itself DuckDB
 # downloads it into ~/.duckdb at first use, which is the container layer:
@@ -115,7 +123,13 @@ import { DuckDBInstance } from '@duckdb/node-api'; \
 const i = await DuckDBInstance.create(':memory:'); \
 const c = await i.connect(); \
 await c.run('INSTALL spatial'); \
+await c.run('INSTALL icu'); \
 c.closeSync();"
+# Open DuckDB as the app does, with no network. If a later DuckDB needs another
+# download to start, this fails the build, not the site.
+RUN --network=none node --import tsx --input-type=module -e "\
+import { openMemoryDuckDb } from './src/db.ts'; \
+(await openMemoryDuckDb()).closeSync();"
 USER root
 
 COPY infra/fly/entrypoint.sh /usr/local/bin/beeline-entrypoint
