@@ -2,7 +2,7 @@
   "name": "beeline",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.22.0",
+  "packageManager": "pnpm@11.29.1",
   "scripts": {
     "app:dev": "scripts/app-dev.sh",
     "app:build": "vite build",
@@ -66,34 +66,34 @@
     "newsletters:sign-in": "tsx src/newsletter-sign-in.ts"
   },
   "devDependencies": {
-    "@types/node": "^26.2.0",
+    "@types/node": "^26.6.12",
     "@types/sanitize-html": "^2.16.2",
-    "typescript": "^7.0.2",
-    "vite": "^8.2.2",
-    "vitest": "^4.1.11"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^4.1.12"
   },
   "dependencies": {
-    "@duckdb/node-api": "2.0.1-r.1",
-    "@hono/node-server": "^2.1.1",
+    "@duckdb/node-api": "2.0.1-r.2",
+    "@hono/node-server": "^2.2.0",
     "@material/material-color-utilities": "^0.4.0",
     "@pdf-lib/fontkit": "^1.1.1",
-    "@sentry/node": "^11.0.0",
+    "@sentry/node": "^11.29.0",
     "bwip-js": "^4.11.4",
     "dom-serializer": "3.2.0",
     "domhandler": "6.0.1",
-    "domutils": "4.1.1",
-    "fflate": "^0.8.3",
+    "domutils": "4.1.2",
+    "fflate": "^0.8.4",
     "geotiff": "^3.0.5",
-    "hono": "^4.13.3",
+    "hono": "^4.13.28",
     "htmlparser2": "12.0.0",
-    "kysely": "^0.28.17",
+    "kysely": "^0.28.21",
     "kysely-duckdb": "^0.4.0",
     "lit": "^3.3.3",
     "pdf-lib": "^1.17.1",
-    "postal-mime": "^4.2.1",
-    "sanitize-html": "^2.18.2",
+    "postal-mime": "^4.3.0",
+    "sanitize-html": "^2.19.0",
     "sharp": "^0.35.6",
-    "tsx": "^4.23.12",
+    "tsx": "^4.23.16",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }

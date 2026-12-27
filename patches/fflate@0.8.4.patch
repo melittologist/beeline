@@ -1,0 +1,62 @@
+diff --git a/esm/index.mjs b/esm/index.mjs
+index bded6b8913a06df2cab9fd509637d681412c8f15..a593048d32bcbe071a64c2a439ac45da4462f619 100644
+--- a/esm/index.mjs
++++ b/esm/index.mjs
+@@ -1889,7 +1889,7 @@ var exfl = function (ex) {
+ // zip64 extra size
+ var z64es = function (su, sc, lh) { return Math.max(su, sc, lh) > 4294967295 ? lh < 0 ? 20 : 28 : 0; };
+ // write zip header
+-var wzh = function (d, b, f, fn, u, c, ce, co) {
++var wzh = function (d, b, f, fn, u, c, ce, co, dd) {
+     var fl = fn.length, col = co && co.length;
+     var ex = f.extra, su = f.size;
+     if (ex && ex[1])
+@@ -1898,7 +1898,7 @@ var wzh = function (d, b, f, fn, u, c, ce, co) {
+     if (ce >= 0)
+         d[b++] = 20, d[b++] = f.os;
+     d[b] = 20, b += 2; // spec compliance? what's that?
+-    d[b++] = (f.flag << 1) | (c < 0 && 8), d[b++] = u && 8;
++    d[b++] = (f.flag << 1) | ((c < 0 || dd) && 8), d[b++] = u && 8;
+     d[b++] = f.compression, d[b++] = f.compression >> 8;
+     var dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
+     if (y < 0 || y > 119)
+@@ -2221,7 +2221,7 @@ var Zip = /*#__PURE__*/ (function () {
+         var out = new u8(tl + zfl(this.u.length, p));
+         for (var _b = 0, _c = this.u; _b < _c.length; _b++) {
+             var f = _c[_b];
+-            bt = wzh(out, bt, f, f.f, f.u, f.c, l, f.o), l += f.b;
++            bt = wzh(out, bt, f, f.f, f.u, f.c, l, f.o, true), l += f.b;
+         }
+         wzf(out, bt, p, this.u.length, tl, l);
+         this.ondata(null, out, true);
+diff --git a/lib/node.cjs b/lib/node.cjs
+index 924f53210a33a597a2b207781704e727cb5980d5..376e04746a8613c8f12c61a457c8bcfbfe04d103 100644
+--- a/lib/node.cjs
++++ b/lib/node.cjs
+@@ -1912,7 +1912,7 @@ var exfl = function (ex) {
+ // zip64 extra size
+ var z64es = function (su, sc, lh) { return Math.max(su, sc, lh) > 4294967295 ? lh < 0 ? 20 : 28 : 0; };
+ // write zip header
+-var wzh = function (d, b, f, fn, u, c, ce, co) {
++var wzh = function (d, b, f, fn, u, c, ce, co, dd) {
+     var fl = fn.length, col = co && co.length;
+     var ex = f.extra, su = f.size;
+     if (ex && ex[1])
+@@ -1921,7 +1921,7 @@ var wzh = function (d, b, f, fn, u, c, ce, co) {
+     if (ce >= 0)
+         d[b++] = 20, d[b++] = f.os;
+     d[b] = 20, b += 2; // spec compliance? what's that?
+-    d[b++] = (f.flag << 1) | (c < 0 && 8), d[b++] = u && 8;
++    d[b++] = (f.flag << 1) | ((c < 0 || dd) && 8), d[b++] = u && 8;
+     d[b++] = f.compression, d[b++] = f.compression >> 8;
+     var dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
+     if (y < 0 || y > 119)
+@@ -2244,7 +2244,7 @@ var Zip = /*#__PURE__*/ (function () {
+         var out = new u8(tl + zfl(this.u.length, p));
+         for (var _b = 0, _c = this.u; _b < _c.length; _b++) {
+             var f = _c[_b];
+-            bt = wzh(out, bt, f, f.f, f.u, f.c, l, f.o), l += f.b;
++            bt = wzh(out, bt, f, f.f, f.u, f.c, l, f.o, true), l += f.b;
+         }
+         wzf(out, bt, p, this.u.length, tl, l);
+         this.ondata(null, out, true);

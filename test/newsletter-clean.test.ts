@@ -176,7 +176,9 @@ describe("cleaning an issue", () => {
     const deep = "<div>".repeat(2000) + "</div>".repeat(2000);
     const started = Date.now();
     expect(clean(deep)).toBe("");
-    expect(clean(`${"<div>".repeat(2000)}<p>kept</p>${"</div>".repeat(2000)}`)).toContain("<p>kept</p>");
+    expect(clean(`${"<div>".repeat(900)}<p>kept</p>${"</div>".repeat(900)}`)).toContain("<p>kept</p>");
+    // sanitize-html stops at 1000 open elements, so that deep markup cannot hold the process up (GHSA-c66r-83j7-mw2j).
+    expect(clean(`<p>before</p>${"<div>".repeat(2000)}<p>dropped</p>${"</div>".repeat(2000)}`)).toBe("<p>before</p>");
     expect(Date.now() - started).toBeLessThan(5000);
   });
 

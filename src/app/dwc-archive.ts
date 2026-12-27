@@ -464,11 +464,20 @@ export function specimenArchiveStream(
       classifications: opts.classifications ?? new Map<number, Classification>(),
     });
   const out: Uint8Array[] = [];
-  const zip = new Zip((err, chunk) => {
-    if (err) throw err;
-    out.push(chunk);
+  // The zip hands over a file that waited for another, and its own ending, after the call that finished them has
+  // returned (fflate 0.8.4), so an error is kept for `take` rather than thrown where nothing would catch it.
+  let failure: Error | null = null;
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => (finish = resolve));
+  const zip = new Zip((err, chunk, final) => {
+    if (err) failure = err;
+    else out.push(chunk);
+    if (err || final) finish();
   });
-  const take = () => out.splice(0);
+  const take = () => {
+    if (failure !== null) throw failure;
+    return out.splice(0);
+  };
   let core: ZipDeflate;
   let identifications: ZipDeflate;
   const file = (name: string) => {
@@ -493,10 +502,11 @@ export function specimenArchiveStream(
         identifications.push(encoder.encode(layout.identificationRows(page).map(tabLine).join("")));
         return take();
       },
-      tail: () => {
+      tail: async () => {
         core.push(new Uint8Array(0), true);
         identifications.push(new Uint8Array(0), true);
         zip.end();
+        await finished;
         return take();
       },
     },

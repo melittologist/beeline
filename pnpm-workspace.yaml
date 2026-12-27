@@ -2,4 +2,8 @@ allowBuilds:
   esbuild: true
   '@duckdb/node-bindings': true
 patchedDependencies:
+  # 0.8.4 writes streamed zips (every spreadsheet and Darwin Core download) that LibreOffice and others refuse:
+  # https://github.com/101arrowz/fflate/issues/325. The patch is the fix proposed in its pull request 326; delete it
+  # when a release has the fix (beeline-pbfz). 0.8.3 is no way out: a crafted upload can hang it (CVE-2026-142183).
+  fflate@0.8.4: patches/fflate@0.8.4.patch
   kysely-duckdb: patches/kysely-duckdb.patch
