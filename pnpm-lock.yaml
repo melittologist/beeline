@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   fflate@0.8.4: e8d6cbaafeadaa0a0aa5220071e1b4d7027f6a12da1662347ccc021ff5f41cba
-  kysely-duckdb: 30ce2f8317b9731e3a35db2fd1e525d94d2d405446c808bfaaff4d1d5efa18f5
+  kysely-duckdb: 7d73ab0d3cdef1f2f7565500cf3880ba9a52fdb281a8a1fd84f5ce47bf35accc
 
 importers:
 
@@ -52,11 +52,11 @@ importers:
         specifier: 12.0.0
         version: 12.0.0
       kysely:
-        specifier: ^0.28.21
-        version: 0.28.21
+        specifier: ^0.29.10
+        version: 0.29.10
       kysely-duckdb:
         specifier: ^0.4.0
-        version: 0.4.0(patch_hash=30ce2f8317b9731e3a35db2fd1e525d94d2d405446c808bfaaff4d1d5efa18f5)(@duckdb/node-api@2.0.1-r.2)(kysely@0.28.21)(web-worker@1.5.0)
+        version: 0.4.0(patch_hash=7d73ab0d3cdef1f2f7565500cf3880ba9a52fdb281a8a1fd84f5ce47bf35accc)(@duckdb/node-api@2.0.1-r.2)(kysely@0.29.10)(web-worker@1.5.0)
       lit:
         specifier: ^3.3.3
         version: 3.3.3
@@ -1062,9 +1062,9 @@ packages:
       web-worker:
         optional: true
 
-  kysely@0.28.21:
-    resolution: {integrity: sha512-W24mElsohe6sKcJrTXGynjRx/mMtRLTGS7FiIYJOue1ODSUmu/Wj8HaQmEo994VXRK+S7kaRBVKs7nfAtGBiXQ==}
-    engines: {node: '>=20.0.0'}
+  kysely@0.29.10:
+    resolution: {integrity: sha512-iA90P/U8gpUd2LNn3rm4Y+aZnOdBkN+AWzHHgBPe8tVNC3BtOvmMY1uYngwFSK/bZ71a9b6EXY8hoEwAt2rgNA==}
+    engines: {node: '>=22.0.0'}
 
   launder@1.7.3:
     resolution: {integrity: sha512-kE4KCI7mOKfeDxgKVX6UqQPvl23sh2cUNiLi6L/9pmUvYn7TzyjahFfzcVWKhasGk/qU93fXmUZCU0Bg3kYYWw==}
@@ -2029,14 +2029,14 @@ snapshots:
 
   is-plain-object@5.1.0: {}
 
-  kysely-duckdb@0.4.0(patch_hash=30ce2f8317b9731e3a35db2fd1e525d94d2d405446c808bfaaff4d1d5efa18f5)(@duckdb/node-api@2.0.1-r.2)(kysely@0.28.21)(web-worker@1.5.0):
+  kysely-duckdb@0.4.0(patch_hash=7d73ab0d3cdef1f2f7565500cf3880ba9a52fdb281a8a1fd84f5ce47bf35accc)(@duckdb/node-api@2.0.1-r.2)(kysely@0.29.10)(web-worker@1.5.0):
     dependencies:
-      kysely: 0.28.21
+      kysely: 0.29.10
     optionalDependencies:
       '@duckdb/node-api': 2.0.1-r.2
       web-worker: 1.5.0
 
-  kysely@0.28.21: {}
+  kysely@0.29.10: {}
 
   launder@1.7.3:
     dependencies:
