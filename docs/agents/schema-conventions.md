@@ -18,7 +18,7 @@ Document tables and columns with `COMMENT ON` (queryable in-database); reserve `
 
 `src/model.ts` (Kysely types) follows the SQL by hand — update it with any schema change.
 
-Kysely is pinned to 0.28.x until `kysely-duckdb` supports 0.29.
+`kysely-duckdb` 0.4.0 does not load with Kysely 0.29 by itself, because it imports two constants that 0.29 moved to `kysely/migration`. `patches/kysely-duckdb.patch` corrects the imports, and also makes the driver read a `TIMESTAMP` as UTC (below), so a new release of `kysely-duckdb` can replace the patch only when it has both.
 
 ## Changing a view
 
