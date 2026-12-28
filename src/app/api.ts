@@ -4,6 +4,7 @@ import type { Kysely } from "kysely";
 import type { Database } from "../model.js";
 import { hashKey, keyRateLimiter, keyRef, resolveKey, type KeyHolder } from "./api-keys.js";
 import { BadBody, check, parseObject, referenceOf, registerCorrectionRoutes, smallBody } from "./api-corrections.js";
+import { answeringRoute, rememberRoute } from "./answering-route.js";
 import { ReadQueue } from "./api-queue.js";
 import { registerPeopleRoutes, type PeopleDeps } from "./api-people.js";
 import { registerNewsletterRoutes, type NewsletterDeps } from "./api-newsletters.js";
@@ -171,16 +172,18 @@ export function createApi({
   // answer is already decided, but it is logged, a write conflict included: a
   // missing row is a gap in the trace from a change to a key.
   api.use(async (c, next) => {
+    rememberRoute(c);
     await next();
     if (c.req.method === "GET" || c.req.method === "HEAD" || c.get("key") === undefined || c.get("noRoute") === true) return;
     try {
-      const subject = c.req.param("id") ?? c.req.param("name");
+      const { path, params } = answeringRoute(c);
+      const subject = params.id ?? params.name;
       await db
         .insertInto("api_key_use")
         .values({
           key_sha256: hashKey(bearerKey(c)!),
           method: c.req.method,
-          route: c.req.routePath,
+          route: path,
           subject: subject === undefined ? null : subject.slice(0, 200),
           outcome: c.get("outcome") ?? null,
           reference: c.get("reference") ?? null,
