@@ -1017,6 +1017,14 @@ export interface SampleLocalityCandidateCurrentView {
   derived_at: Date;
 }
 
+/** schema/174: samples whose observation names no usable place, and the name of their point they carry instead. */
+export interface SampleLocalityFromPointView {
+  sample_id: number;
+  /** Null until the point is named. */
+  locality: string | null;
+  basis: LocalityBasis | null;
+}
+
 /** schema/172: the best candidate (rank 1), where it is still about the sample's point. */
 export interface SampleLocalitySuggestionCurrentView {
   sample_id: number;
@@ -3036,6 +3044,7 @@ export interface Database {
   sample_elevation_pending: SampleElevationPendingView;
   sample_locality_candidate_current: SampleLocalityCandidateCurrentView;
   sample_locality_suggestion_current: SampleLocalitySuggestionCurrentView;
+  sample_locality_from_point: SampleLocalityFromPointView;
   sample_area_current: SampleAreaCurrentView;
   sample_ecoregion_missing: SampleEcoregionMissingView;
   sample_place_disagreement: SamplePlaceDisagreementView;

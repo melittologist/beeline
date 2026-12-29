@@ -1537,6 +1537,8 @@ export const en = {
       edit: "Edit this sample",
       /** Every value the record simply does not carry. */
       unknown: "not recorded",
+      /** The observation names no usable place, so the sample carries the name of its point (beeline-pimo). `basis` is `suggestedLocality.basis`. */
+      localityFromPoint: (basis: string) => `iNaturalist gives no usable locality, so Beeline named this one from the coordinates: ${basis}.`,
       /**
        * A locality set in Beeline over the observation's (beeline-649,
        * beeline-7i6). The provenance lines sit under the place, in the same

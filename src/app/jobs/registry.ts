@@ -546,13 +546,14 @@ export async function refreshLocalities(
   gazetteerPath: string,
   signal?: AbortSignal,
   onFailure?: () => void,
-): Promise<string | null> {
+): Promise<{ detail: string | null; given: number }> {
   try {
-    return describeLocalities(await deriveLocalities(conn, gazetteerPath, { signal }));
+    const result = await deriveLocalities(conn, gazetteerPath, { signal });
+    return { detail: describeLocalities(result), given: result.given };
   } catch (err) {
     signal?.throwIfAborted();
     onFailure?.();
-    return `naming localities failed (${(err as Error).message})`;
+    return { detail: `naming localities failed (${(err as Error).message})`, given: 0 };
   }
 }
 
@@ -798,7 +799,17 @@ export async function pipelineTail(
   const localities = await tolerantStep(ctx, "name localities", (onFailure) =>
     refreshLocalities(ctx.conn, gazetteerPath, ctx.signal, onFailure),
   );
-  if (localities !== null) parts.push(localities);
+  if (localities.detail !== null) parts.push(localities.detail);
+  // A sample iNaturalist names no place for took the name of its point (beeline-pimo): the coordinates' doing, recorded
+  // as the counties are above, so the next promotion's pass does not credit it to a sync.
+  if (localities.given > 0 && refused === null) {
+    const given = await ctx.step("record locality changes", () =>
+      recordSampleChanges(duckdbReader(ctx.conn), samplePaths, { source: "coordinates", jobRunId: ctx.runId }),
+    );
+    if (given.appended > 0) parts.push(`${given.appended} locality change(s) recorded`);
+    if (given.seeded > 0) parts.push(`${given.seeded} colliding samples given a row, none recorded`);
+    refused = given.refused;
+  }
   // Last of the store's own steps and ahead of the check below, so a refusal
   // does not stop the cache filling and the cache cannot make the check
   // late; never fails the run (refreshInatTaxa).

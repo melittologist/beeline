@@ -474,6 +474,8 @@ WHERE f.host_is_tracheophyte IS FALSE`);
 
 describe("the observation place and locality become stored tables (0135)", () => {
   const NAME = "0135-observation-place-and-locality-stored.sql";
+  /** The newest migration that restates the comment on observation_current_locality; it also makes a view that reads the table. */
+  const COMMENT = "0157-locality-from-point.sql";
   const NEW_VIEWS = ["observation_current_place", "observation_current_locality", "observation_place_stale", "observation_locality_stale"];
   // Every view that reads one of the two names, and the ones the migration adds.
   const READERS = ["sample_locality_override_diverged", "unclaimed_record", ...NEW_VIEWS];
@@ -489,7 +491,7 @@ describe("the observation place and locality become stored tables (0135)", () =>
   async function beforeTheMigration(): Promise<void> {
     const [[place]] = (await rows(conn, "SELECT sql FROM duckdb_views() WHERE view_name = 'observation_current_place'")) as [[string]];
     const [[locality]] = (await rows(conn, "SELECT sql FROM duckdb_views() WHERE view_name = 'observation_current_locality'")) as [[string]];
-    for (const v of ["observation_place_stale", "observation_locality_stale", "observation_current_locality", "observation_current_place"]) {
+    for (const v of ["sample_locality_from_point", "observation_place_stale", "observation_locality_stale", "observation_current_locality", "observation_current_place"]) {
       await conn.run(`DROP VIEW ${v}`);
     }
     await conn.run("DROP TABLE observation_locality");
@@ -518,10 +520,10 @@ describe("the observation place and locality become stored tables (0135)", () =>
     expect(await rows(conn, "SELECT inat_id, county_name FROM observation_place")).toEqual([[7n, "Benton"]]);
     expect(await rows(conn, "SELECT inat_id, locality FROM observation_locality")).toEqual([[7n, "Corvallis"]]);
 
-    await copyFile(join(MIGRATIONS_DIR, NAME), join(dir, NAME));
+    for (const name of [NAME, COMMENT]) await copyFile(join(MIGRATIONS_DIR, name), join(dir, name));
     const lines: string[] = [];
     expect(await runCli(conn, new Set(), "x.duckdb", { log: (l) => lines.push(l), warn: (l) => lines.push(l) }, dir)).toBe(0);
-    expect(lines).toEqual([`applied ${NAME}`]);
+    expect(lines).toEqual([`applied ${NAME}`, `applied ${COMMENT}`]);
 
     expect(await rows(conn, "SELECT inat_id, county_name, state_province FROM observation_place")).toEqual([[7n, "Benton", "OR"]]);
     expect(await rows(conn, "SELECT inat_id, locality, component FROM observation_locality")).toEqual([[7n, "Corvallis", 1n]]);

@@ -96,14 +96,16 @@ export function protocolSaysMore(sample: Pick<SampleDetail, "protocol" | "kind">
 /**
  * The locality the sample's observation yields, which choosing in the place
  * editor follows iNaturalist again; null for a sample with no observation.
- * Where nothing stands over it, that is the sample's locality; where
+ * Where nothing stands over it, that is the sample's locality, or nothing
+ * if the observation names no usable place; where
  * something does, it is what the observation said when that was set, or
  * what it says now if it has moved on since.
  */
 function observedLocality(sample: SampleDetail): string | null {
   if (sample.inat_observation_id === null) return null;
   const set = sample.locality_override;
-  if (set === null) return sample.locality;
+  // Where iNaturalist names no place, the sample's locality is not iNaturalist's (beeline-pimo).
+  if (set === null) return sample.observation_locality === null ? null : sample.locality;
   return set.observation_now ?? set.observed_locality;
 }
 
@@ -297,6 +299,10 @@ export function SampleFacts({
           )}
           {/* The EPA ecoregion the point lies in (beeline-l5so): a plain fact. */}
           {sample.ecoregion === null ? null : <Meta block>{s.inEcoregion(sample.ecoregion)}</Meta>}
+          {/* So does a name Beeline gave because iNaturalist names no place (beeline-pimo). */}
+          {sample.locality_from_point === null ? null : (
+            <Meta block>{s.localityFromPoint(m.suggestedLocality.basis[sample.locality_from_point])}</Meta>
+          )}
           {/* A staff-set locality carries its provenance beside it, as the
               coordinates carry theirs (beeline-649): who, why, and what
               iNaturalist says now where the observation has moved on. */}

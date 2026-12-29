@@ -1,0 +1,36 @@
+-- Where iNaturalist names no place, an unprinted sample takes the name Beeline
+-- gives its coordinates (Peter, 2026-11-04, beeline-pimo).
+--
+-- An unprinted sample's locality follows its observation (ingest/mint-samples.sql):
+-- the first usable part of place_guess. "Wheeler County, US-OR, US" has none, so
+-- the sample had no locality and was held from printing, with a name for its
+-- point (schema/172) already waiting for somebody to click. Now it takes that
+-- name, here Clarno. Nothing a volunteer wrote is replaced. A place_guess whose
+-- name is too long for a label is a different case, since there the volunteer
+-- did name the place: it is still minted as written and flagged, until Andony
+-- says what should happen to it.
+--
+-- The volunteer keeps both ways to change it: a place_guess with a usable name
+-- wins on the next promotion, and choosing another name in the place editor
+-- writes the sample overlay, which stands over both. A printed sample is not
+-- here, since its locality is what its labels say. Neither is one whose
+-- observation is no longer a collection record (observation_sample_candidate,
+-- schema/108): a volunteer who sets the count back to zero is reworking it.
+-- Samples of every season are here, because the rule this belongs to does not
+-- look at the season: a sample would otherwise lose its name on the night its
+-- season settles.
+--
+-- The locality is NULL where Beeline has no name for the point yet: a sample
+-- made tonight, or one whose point has just moved. Those rows are kept because
+-- src/derive-locality.ts must know that such a sample's locality is Beeline's
+-- own or nothing, never a name a person used for the place.
+CREATE VIEW sample_locality_from_point AS
+SELECT s.entity_id AS sample_id, sug.locality, sug.basis
+FROM sample s
+JOIN observation_sample_candidate c ON c.inat_id = s.inat_observation_id
+LEFT JOIN observation_locality ol ON ol.inat_id = s.inat_observation_id
+LEFT JOIN sample_locality_suggestion_current sug ON sug.sample_id = s.entity_id
+WHERE ol.locality IS NULL
+  AND NOT EXISTS (SELECT 1 FROM printed_sample ps WHERE ps.sample_id = s.entity_id)
+  AND NOT EXISTS (SELECT 1 FROM sample_locality_override o WHERE o.sample_id = s.entity_id);
+COMMENT ON VIEW sample_locality_from_point IS 'Unprinted samples whose observation is a collection record but names no usable place, and whose locality no person set, beside the name Beeline gives their coordinates (NULL until the point is named), which is the locality they carry (beeline-pimo). Read by the rule that makes a locality follow its observation (ingest/mint-samples.sql), and applied again once localities are named (src/derive-locality.ts).';
