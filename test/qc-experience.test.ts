@@ -107,7 +107,7 @@ function section(body: string, heading: string): string {
 
 /** The sample numbers a part of the page lists, in order: the first cell of each row. */
 function listed(html: string): string[] {
-  return [...html.matchAll(/<td class="align-code">(?:<a href="[^"]*"[^>]*>|<span[^>]*>)?([^<]+)/g)].map((m) => m[1]!);
+  return [...html.matchAll(/<td class="align-code[^"]*">(?:<a href="[^"]*"[^>]*>|<span[^>]*>)?([^<]+)/g)].map((m) => m[1]!);
 }
 
 /** Every sample number on the page, whatever its section. */
@@ -155,7 +155,7 @@ describe("the front page", () => {
     // A-7 and Alice's share of Bob's trap line (B-12), listed once each.
     expect(listed(missing).sort()).toEqual(["A-7", "B-12"]);
     // The same table as /samples draws, so with its columns and the held-back count.
-    expect(missing).toContain("<th>Place and program</th>");
+    expect(missing).toContain('<th class="at-place">Place and program</th>');
     expect(missing).toContain("3 held back");
     // The reasons after "held back" are the section's heading now, not repeated in every row.
     expect(missing).not.toContain("quiet");
@@ -586,6 +586,6 @@ describe("the front page", () => {
     await conn.run(`UPDATE sample SET specimen_count = 1 WHERE entity_id IN (SELECT sample_id FROM sample_collector WHERE person_id = ${alice})`);
     const clean = await (await app.request("/")).text();
     expect(clean).toContain("None of your recent samples need attention");
-    expect(clean).not.toContain("<table>");
+    expect(clean).not.toContain("<table");
   });
 });
