@@ -13,8 +13,10 @@ export interface PageEnv {
   /** URL of the built islands bundle, or null when it hasn't been built. */
   islandsSrc: string | null;
   session: Session;
-  /** Whether this session may see the admin surface (/jobs, /people, beeline-6va). */
+  /** Whether this session may see the admin surface (/jobs, beeline-6va). */
   admin: boolean;
+  /** Whether they may open the People list: staff, and anyone who leads a program. */
+  opensPeople: boolean;
   /**
    * Whether a job has something wrong (src/app/job-trouble.ts): an alert
    * beside "Admin" in the menu and a mark on the menu's button, for admins,
@@ -86,7 +88,7 @@ function NavLinks({ m }: { m: Messages }) {
  * may use it (beeline-45v.5). Each item is still shown only to whoever may
  * open it. Never the account menu: that one is about the person signed in.
  */
-function MoreLinks({ m, admin, jobsFailing }: { m: Messages; admin: boolean; jobsFailing: boolean }) {
+function MoreLinks({ m, admin, opensPeople, jobsFailing }: { m: Messages; admin: boolean; opensPeople: boolean; jobsFailing: boolean }) {
   return (
     <nav class="menu-section" aria-label={m.layout.more}>
       {[
@@ -97,7 +99,7 @@ function MoreLinks({ m, admin, jobsFailing }: { m: Messages; admin: boolean; job
         // Staff's, because its counts are of every sample (src/app/areas.ts).
         { href: "/areas", label: m.layout.nav.areas, shown: admin },
         // Registrations and Unknown collectors are tabs of People (beeline-dha8.2).
-        { href: "/people", label: m.layout.nav.people, shown: admin },
+        { href: "/people", label: m.layout.nav.people, shown: opensPeople },
         { href: "/print-runs", label: m.layout.nav.printRuns, shown: admin },
         { href: "/exports", label: m.layout.nav.exports, shown: admin },
         // Edited copies of the specimens download, compared before they are applied; staff's, like the link on /specimens.
@@ -273,7 +275,7 @@ export function Layout(props: {
               <nav class="menu-section nav-records" aria-label={m.layout.records}>
                 <NavLinks m={m} />
               </nav>
-              <MoreLinks m={m} admin={env.admin} jobsFailing={env.jobsFailing} />
+              <MoreLinks m={m} admin={env.admin} opensPeople={env.opensPeople} jobsFailing={env.jobsFailing} />
             </div>
           </details>
           {/* The brand and the nav share a baseline: the header centres its

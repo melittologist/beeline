@@ -55,7 +55,7 @@ import { AreaIndex, areasHref } from "./views/areas.js";
 import { AREA_TABS, isAreaTab, listAreas } from "./areas.js";
 import { registerNewsletterPages } from "./newsletter-pages.js";
 import { frontPageIssues, mayReadNewsletter, newslettersOf, type Newsletter } from "./newsletters.js";
-import { listPrograms, loadProgram, programDataAccess, programDataHref, programHref, type ProgramDataAccess } from "./programs.js";
+import { listPrograms, loadProgram, programDataAccess, leadsAnyProgram, programDataHref, programHref, type ProgramDataAccess } from "./programs.js";
 import { readProgramContacts, recordProgramContact, programContactProblem } from "../program-contacts.js";
 import { NOMENCLATURE, browseStart, isFiltering, loadTaxon, parseTaxonomyQuery, searchTaxa, taxonomyCsv, taxonomySummary } from "./taxonomy.js";
 import {
@@ -100,7 +100,7 @@ import { UploadPreview, UploadProblem, UploadUndo, Uploads, uploadHref, uploadPa
 import { specimenWorkbook } from "./specimen-workbook.js";
 import { samplesFileRow, samplesWorkbook } from "./sample-workbook.js";
 import { SAMPLES_UNITS, planSamples, type SamplesUnit } from "./samples-upload-plan.js";
-import { matchName, readPeople } from "../collector-match.js";
+import { readPeople } from "../collector-match.js";
 import { changedNames, checkChoices, describePeople, displayNameOf, newPersonRows, readLinkedCollectors, readLinks, resolveOther, writeLink, type ChosenName, type CollectorChoice, type CollectorRefusal, type PersonChoice } from "./samples-upload-collectors.js";
 import { APPLY_JOB, claimUpload, clearStopped, digestOf, readOutcomes, rowsToApply, settleUndone, unitsToApply } from "./samples-upload-apply.js";
 import {
@@ -157,7 +157,7 @@ import {
   withPrintRunLock,
   type ReprintTarget,
 } from "../print-run.js";
-import { PersonPage, Roster } from "./views/roster.js";
+import { PersonPage, PersonPageForLead, Roster } from "./views/roster.js";
 import { ObserverPage, UnclaimedPage } from "./views/unclaimed.js";
 import { RegistrationsPage } from "./views/registrations.js";
 import { listRegistrations, parseRegistrationsQuery, registrationOf, registrationsParams, type RegistrationsQuery } from "./registrations.js";
@@ -196,7 +196,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
-import { decideTrapSampling, listTrapSamplers, mayDecideTrapSampling, trapSamplingStanding } from "../trap-sampling.js";
+import { decideTrapSampling, trapSamplingStanding } from "../trap-sampling.js";
 import { applyExpertMarks, decideExpert, expertStanding, listExperts, markableNode, type MarkChange } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
@@ -271,7 +271,6 @@ import {
   type TrapSampleForm,
 } from "../trap-sample.js";
 import { TrapSampleDelete, TrapSampleFormPage } from "./views/trap-sample.js";
-import { TRAP_SAMPLERS_HREF, TrapSamplersPage } from "./views/trap-samplers.js";
 import { deploymentPath } from "../deployment-path.js";
 import { SampleEditForm } from "./views/sample-edit.js";
 import {
@@ -529,6 +528,8 @@ export function createApp({
   const newsletterFiles = () => newsletterFilesDir ?? deploymentPath("data/newsletter-files");
   const markPath = registryMarkPath ?? deploymentPath("data/registry-mark.json");
   const printWriter = printConn ?? conn;
+  /** The person a page for program leads is asked of: the signed-in person, or the impersonated one, whom an admin sees the app as. */
+  const dataPersonOf = (c: Context<AppEnv>): number | null => (c.get("acting").impersonating ? c.get("acting").personId : (c.get("session").personId ?? null));
   const corrections = correctionsPath ?? deploymentPath("data/corrections.csv");
   const overlayPath = personOverlayPath ?? deploymentPath("data/person-overlay.csv");
   const sampleOverlay = sampleOverlayPath ?? deploymentPath("data/sample-overlay.csv");
@@ -843,6 +844,7 @@ export function createApp({
     // once, to resolve the cookie at all, and is not needed again: stopping
     // is not gated, and nothing else an admin does is meant to work meanwhile.
     c.set("admin", admin && !acting.impersonating);
+    c.set("opensPeople", c.get("admin") || (await leadsAnyProgram(db, dataPersonOf(c))));
     await next();
   });
 
@@ -957,6 +959,7 @@ export function createApp({
           styleVersion: await styleVersion(),
           session: c.get("session"),
           admin: c.get("admin"),
+          opensPeople: c.get("opensPeople"),
           jobsFailing: c.get("admin") ? await jobsFailing() : false,
           keysLink: showKeysLink(c),
           acting: c.get("acting"),
@@ -2508,7 +2511,7 @@ export function createApp({
   // for staff only. Addressed by code, which a rebuild does not redraw.
   app.get("/programs", async (c) => {
     const m = c.get("m");
-    return c.html(await page(c, m.programs.title, <ProgramIndex m={m} programs={await listPrograms(db)} admin={c.get("admin")} />));
+    return c.html(await page(c, m.programs.title, <ProgramIndex m={m} programs={await listPrograms(db)} admin={c.get("admin")} opensPeople={c.get("opensPeople")} />));
   });
 
   // The areas, as three pages (beeline-9jd4). Staff only: their counts are of
@@ -2537,7 +2540,7 @@ export function createApp({
     for (const newsletter of await newslettersOf(db, program.code)) {
       if (await mayReadNewsletter(db, newsletter, dataPersonOf(c))) readable.push(newsletter);
     }
-    return c.html(await page(c, program.name, <ProgramPage m={m} program={program} admin={c.get("admin")} dataTab={dataTab} trapSamplers={await mayDecideTrapSampling(db, dataPersonOf(c), c.get("admin"))} newsletters={readable} />));
+    return c.html(await page(c, program.name, <ProgramPage m={m} program={program} admin={c.get("admin")} dataTab={dataTab} opensPeople={c.get("opensPeople")} newsletters={readable} />));
   });
 
   // Staff set the address a program gives for questions. Admin-gated, and
@@ -2864,8 +2867,6 @@ export function createApp({
   // existence is not revealed. The tab is drawn as the person being impersonated would see it; a download or an action is
   // refused while impersonating, after the access check, so that a non-lead's impersonated view still gets not-found.
   // Each file is checked to belong to the program in the address.
-  /** The person the tab is drawn for: the signed-in person, or the impersonated one, whom an admin sees the app as. */
-  const dataPersonOf = (c: Context<AppEnv>): number | null => (c.get("acting").impersonating ? c.get("acting").personId : (c.get("session").personId ?? null));
   /** The program's Data tab if this person may open it and, for a download or an action, may also do it now; otherwise the answer to send. */
   const dataGate = async (c: Context<AppEnv>, { acts }: { acts: boolean }): Promise<{ program: ProgramDataAccess } | Response> => {
     const program = await programDataAccess(db, { code: c.req.param("code") ?? "", personId: dataPersonOf(c), admin: c.get("admin") });
@@ -4764,7 +4765,7 @@ export function createApp({
   // overlay first and is applied from there, so what a rebuild replays is
   // exactly what the screen did — there is no second path into these rows. ---
   app.get("/people", async (c) => {
-    if (!c.get("admin")) return c.text("Admins only.", 403);
+    if (!c.get("opensPeople")) return c.text("Staff and program leads only.", 403);
     const m = c.get("m");
     const atlases = await atlasOptions(db);
     const programs = await programOptions(db);
@@ -4781,14 +4782,14 @@ export function createApp({
     // is a read of every entry ever written; it stays cheap because there is
     // one entry per change rather than one per promotion, which is the whole
     // reason the ingest pass diffs at all.
-    const linked = isRosterFiltered(query)
+    const linked = !c.get("admin") || isRosterFiltered(query)
       ? []
       : await linkChanges(db, recentChanges(await readChanges(changesPath), RECENT_CHANGES));
     return c.html(
       await page(
         c,
         m.people.title,
-        <Roster m={m} page={listed} query={query} recent={linked} atlases={atlases} programs={programs} />,
+        <Roster m={m} page={listed} query={query} recent={linked} atlases={atlases} programs={programs} staff={c.get("admin")} />,
       ),
     );
   });
@@ -4816,6 +4817,25 @@ export function createApp({
     const person = await personFromUrl(c);
     if (person === null) return errorResponse(c, "notFound", { message: m.people.notFound });
     const specimens = await specimensCollected(db, person);
+    const trapSampling = await trapSamplingStanding(db, person.person_id);
+    if (!c.get("admin")) {
+      // A program's lead. The count carries no link, since everybody's specimens are listed only for staff.
+      return c.html(
+        await page(
+          c,
+          person.display_name,
+          <PersonPageForLead
+            m={m}
+            person={person}
+            specimens={{ count: specimens.count, href: null }}
+            atlases={await atlasOptions(db)}
+            trapSampling={trapSampling}
+            notice={notice}
+            problem={problem}
+          />,
+        ),
+      );
+    }
     return c.html(
       await page(
         c,
@@ -4837,7 +4857,7 @@ export function createApp({
           }
           registration={await registrationOf(db, person.person_id)}
           expert={await expertStanding(db, person.person_id)}
-          trapSampling={await trapSamplingStanding(db, person.person_id)}
+          trapSampling={trapSampling}
           now={new Date()}
           notice={notice}
           problem={problem}
@@ -4907,7 +4927,7 @@ export function createApp({
   });
 
   app.get("/people/:id", async (c) => {
-    if (!c.get("admin")) return c.text("Admins only.", 403);
+    if (!c.get("opensPeople")) return c.text("Staff and program leads only.", 403);
     return showPerson(c);
   });
 
@@ -5402,7 +5422,7 @@ export function createApp({
     granted: boolean,
     decidedBy: string,
   ): Promise<{ notice?: string; problem?: string }> => {
-    const t = m.trapSamplers;
+    const t = m.trapSampling;
     const name = person.display_name;
     const decided = await decideTrapSampling(db, { personId: person.person_id, granted, decidedBy });
     if (!decided.ok) return { problem: decided.refusal === "always" ? t.always(name) : m.people.notFound };
@@ -5475,11 +5495,11 @@ export function createApp({
     return showPerson(c, decided.outcome === "unchanged" ? m.people.expertUnchanged : choice === "yes" ? m.people.expertSavedMark(named) : m.people.expertSavedRemoved(named));
   });
 
-  // Whether they may enter trap samples (beeline-3vs.1); the page for staff and leads is /trap-samples/people.
+  // Whether they may enter trap samples (beeline-3vs.1): staff and program leads alike, each over anyone.
   app.post("/people/:id/trap-sampling", async (c) => {
     const m = c.get("m");
     if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
-    if (!c.get("admin")) return c.text("Admins only.", 403);
+    if (!c.get("opensPeople")) return c.text("Staff and program leads only.", 403);
     const granted = text(await c.req.formData(), "granted");
     if (granted !== "yes" && granted !== "no") return c.text("granted must be yes or no.", 400);
     const answer = await oneDecisionAtATime(async () => {
@@ -5488,41 +5508,6 @@ export function createApp({
     });
     if (answer === null) return errorResponse(c, "notFound", { message: m.people.notFound });
     return showPerson(c, answer.notice, answer.problem);
-  });
-
-  // Who may enter trap samples, for staff and the leads of any program (beeline-3vs.1). Asked of whoever is signed in,
-  // as a program's Data tab is, and never of a person they act for. Everybody else is told there is no such page.
-  const trapSamplersPage = async (c: Context<AppEnv>, shown: { typed?: string; notice?: string; problem?: string } = {}, status: 200 | 400 = 200) => {
-    const m = c.get("m");
-    const people = await db.selectFrom("person").select("display_name").distinct().orderBy("display_name").execute();
-    const choices = people.map((p) => ({ value: p.display_name }));
-    return c.html(await page(c, m.trapSamplers.title, <TrapSamplersPage m={m} people={await listTrapSamplers(db)} choices={choices} {...shown} />), status);
-  };
-
-  app.get(TRAP_SAMPLERS_HREF, async (c) => {
-    if (!(await mayDecideTrapSampling(db, dataPersonOf(c), c.get("admin")))) return errorResponse(c, "notFound");
-    return trapSamplersPage(c);
-  });
-
-  app.post(TRAP_SAMPLERS_HREF, async (c) => {
-    const m = c.get("m");
-    if (!(await mayDecideTrapSampling(db, dataPersonOf(c), c.get("admin")))) return errorResponse(c, "notFound");
-    if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
-    if (conn === undefined) return c.text("This instance cannot change who enters trap samples.", 503);
-    const form = await c.req.formData();
-    const granted = text(form, "granted");
-    if (granted !== "yes" && granted !== "no") return c.text("granted must be yes or no.", 400);
-    const typed = text(form, "person").trim();
-    if (typed === "") return trapSamplersPage(c, { problem: m.trapSamplers.nameMissing }, 400);
-    const answer = await oneDecisionAtATime(async () => {
-      // Asked again inside the turn: a decision that waited may follow one that took the lead away.
-      if (!(await mayDecideTrapSampling(db, dataPersonOf(c), c.get("admin")))) return null;
-      const found = await matchName(conn, typed, await readPeople(conn), c.get("admin"));
-      if (typeof found === "string") return { problem: m.trapSamplers.notFound(found), typed };
-      return trapSamplingAnswer(m, found, granted === "yes", c.get("session").login);
-    });
-    if (answer === null) return errorResponse(c, "notFound");
-    return trapSamplersPage(c, answer, answer.problem === undefined ? 200 : 400);
   });
 
   app.post("/people/:id/membership", (c) => decide(c, (form) => [["home_atlas", text(form, "home_atlas")]]));

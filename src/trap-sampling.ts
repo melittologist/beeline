@@ -9,13 +9,6 @@ import type { Database, TrapSamplingStandingView } from "./model.js";
  * `mayEnterTrapSamples` (src/trap-sample.ts).
  */
 
-/** Whether this person may decide who enters trap samples: staff, or a lead of any program. */
-export async function mayDecideTrapSampling(db: Kysely<Database>, personId: number | null, admin: boolean): Promise<boolean> {
-  if (admin) return true;
-  if (personId === null) return false;
-  return (await db.selectFrom("program_lead").select("program_id").where("person_id", "=", personId).limit(1).executeTakeFirst()) !== undefined;
-}
-
 /** Why a person may or may not enter trap samples; `none` where nothing lets them. */
 export type TrapSamplingStanding =
   | { basis: "staff" | "leads" | "trapped" | "none" }
@@ -34,27 +27,6 @@ export async function trapSamplingStanding(db: Kysely<Database>, personId: numbe
   const staff = await db.selectFrom("person_admin").select("person_id").where("person_id", "=", personId).executeTakeFirst();
   const row = await db.selectFrom("trap_sampling_standing").selectAll().where("person_id", "=", personId).executeTakeFirst();
   return standing(row, staff !== undefined);
-}
-
-export interface TrapSampler {
-  personId: number;
-  name: string;
-  standing: TrapSamplingStanding;
-}
-
-/** Everyone who may enter trap samples or was stopped, by name, leaving out staff and leads, about whom there is nothing to decide. */
-export async function listTrapSamplers(db: Kysely<Database>): Promise<TrapSampler[]> {
-  const found = await db
-    .selectFrom("trap_sampling_standing as s")
-    .innerJoin("person as p", "p.entity_id", "s.person_id")
-    .leftJoin("person_admin as a", "a.person_id", "s.person_id")
-    .where("a.person_id", "is", null)
-    .where("s.basis", "<>", "leads")
-    .select(["s.person_id", "p.display_name", "s.basis", "s.decided_by", "s.decided_at"])
-    .orderBy("p.display_name")
-    .orderBy("s.person_id")
-    .execute();
-  return found.map((r) => ({ personId: r.person_id, name: r.display_name, standing: standing(r, false) }));
 }
 
 export type TrapSamplingDecision =

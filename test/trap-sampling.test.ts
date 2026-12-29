@@ -5,12 +5,12 @@ import { en } from "../src/app/messages/en.js";
 import { createApp } from "../src/app/server.js";
 import { createKysely } from "../src/db.js";
 import { mayEnterTrapSamples } from "../src/trap-sample.js";
-import { decideTrapSampling, listTrapSamplers } from "../src/trap-sampling.js";
+import { decideTrapSampling } from "../src/trap-sampling.js";
 import { createMemoryDb, insertCleanSample, rows, scratchPaths } from "./helpers.js";
 
 /**
- * Staff and program leads deciding who may enter trap samples (beeline-3vs.1): the rule, the page for staff and leads,
- * and the card on a person's page. Everyone is invented.
+ * Staff and program leads deciding who may enter trap samples (beeline-3vs.1): the rule, the card on a
+ * person's page, and what else about people a lead may open. Everyone is invented.
  */
 
 const STAFF = 1;
@@ -18,8 +18,7 @@ const LEAD = 2;
 const NEW = 3;
 const TRAPPER = 4;
 const DELEGATE = 5;
-const PAGE = "/trap-samples/people";
-const t = en.trapSamplers;
+const t = en.trapSampling;
 
 async function world() {
   const { instance, conn } = await createMemoryDb();
@@ -87,12 +86,6 @@ describe("who may enter trap samples", () => {
     await w.conn.run(`DELETE FROM program_lead WHERE person_id = ${NEW}`);
     expect(await may(w, NEW)).toBe(false);
   });
-
-  it("lists trappers and everyone decided about, without staff and leads", async () => {
-    const w = await world();
-    await decideTrapSampling(w.db, { personId: NEW, granted: true, decidedBy: "samstaff" });
-    expect((await listTrapSamplers(w.db)).map((p) => [p.name, p.standing.basis])).toEqual([["Nia Newcomer", "granted"], ["Tess Trapper", "trapped"]]);
-  });
 });
 
 const unusedInat: InatClient = {
@@ -126,64 +119,39 @@ async function as(personId: number, w?: World, cookie?: string) {
   };
 }
 
-describe("the page for staff and leads", () => {
-  it.each([["staff", STAFF], ["a lead", LEAD]])("lets %s allow a newcomer by name and stop a trapper", async (_, who) => {
+const NIA = "/people/nia";
+const DECIDE = `${NIA}/trap-sampling`;
+
+describe("deciding on a person's page", () => {
+  it.each([["staff", STAFF], ["a lead of another program", LEAD]])("lets %s allow a newcomer and stop a trapper", async (_, who) => {
     const { w, get, post } = await as(who);
-    expect(await (await get(PAGE)).text()).toContain("Tess Trapper");
-    const allowed = await post(PAGE, { person: "nia newcomer", granted: "yes" });
-    expect(allowed.status).toBe(200);
-    expect(await allowed.text()).toContain(t.savedAllowed("Nia Newcomer"));
-    expect(await (await post(PAGE, { person: String(TRAPPER), granted: "no" })).text()).toContain(t.savedStopped("Tess Trapper"));
+    expect(await (await get(NIA)).text()).toContain(t.why.none);
+    expect(await (await post(DECIDE, { granted: "yes" })).text()).toContain(t.savedAllowed("Nia Newcomer"));
+    expect(await (await get(NIA)).text()).toContain(`Allowed by login${who} on`);
+    expect(await (await post(`/people/${TRAPPER}/trap-sampling`, { granted: "no" })).text()).toContain(t.savedStopped("Tess Trapper"));
     expect(await events(w)).toEqual([[NEW, true, `login${who}`], [TRAPPER, false, `login${who}`]]);
   });
 
   it("lets a lead change what staff decided, and staff what a lead did", async () => {
     const w = await world();
-    const staff = await as(STAFF, w);
-    const lead = await as(LEAD, w);
-    await staff.post(PAGE, { person: String(NEW), granted: "yes" });
-    await lead.post(PAGE, { person: String(NEW), granted: "no" });
+    const [staff, lead] = [await as(STAFF, w), await as(LEAD, w)];
+    await staff.post(DECIDE, { granted: "yes" });
+    await lead.post(DECIDE, { granted: "no" });
     expect(await may(w, NEW)).toBe(false);
-    await staff.post(PAGE, { person: String(NEW), granted: "yes" });
+    await staff.post(DECIDE, { granted: "yes" });
     expect(await may(w, NEW)).toBe(true);
   });
 
-  it.each([["a volunteer", NEW], ["a trapper", TRAPPER]])("does not exist for %s", async (_, who) => {
-    const { w, get, post } = await as(who);
-    expect((await get(PAGE)).status).toBe(404);
-    expect((await post(PAGE, { person: "Nia Newcomer", granted: "yes" })).status).toBe(404);
-    expect(await events(w)).toEqual([]);
+  it("offers no button for staff or a lead", async () => {
+    const { get } = await as(STAFF);
+    for (const path of ["/people/samstaff", `/people/${LEAD}`]) expect(await (await get(path)).text()).not.toContain('/trap-sampling"');
   });
 
-  it("does not exist for somebody acting for a lead", async () => {
-    const { w, get, post } = await as(DELEGATE, undefined, `${ACTING_COOKIE}=${encodeURIComponent("Lena Lead")}`);
-    expect((await get(PAGE)).status).toBe(404);
-    expect((await post(PAGE, { person: "Nia Newcomer", granted: "yes" })).status).toBe(404);
-    expect(await events(w)).toEqual([]);
-  });
-
-  it("shows staff viewing as a lead the lead's page, and refuses the change", async () => {
-    const { w, get, post } = await as(STAFF, undefined, `${IMPERSONATING_COOKIE}=${encodeURIComponent("Lena Lead")}`);
-    expect((await get(PAGE)).status).toBe(200);
-    expect((await post(PAGE, { person: "Nia Newcomer", granted: "yes" })).status).toBe(403);
-    expect(await events(w)).toEqual([]);
-  });
-
-  it("refuses a name nobody has, an empty box and a choice that is neither", async () => {
+  it("refuses a choice that is neither, and a person nobody has heard of", async () => {
     const { w, post } = await as(LEAD);
-    const unknown = await post(PAGE, { person: "Zed Nobody", granted: "yes" });
-    expect(unknown.status).toBe(400);
-    expect(await unknown.text()).toContain("Beeline has nobody called Zed Nobody; ask staff to add them.");
-    expect(await (await post(PAGE, { person: " ", granted: "yes" })).text()).toContain(t.nameMissing);
-    expect((await post(PAGE, { person: "Nia Newcomer", granted: "maybe" })).status).toBe(400);
+    expect((await post(DECIDE, { granted: "maybe" })).status).toBe(400);
+    expect((await post("/people/999/trap-sampling", { granted: "yes" })).status).toBe(404);
     expect(await events(w)).toEqual([]);
-  });
-
-  it("is linked from a program's page for staff and leads only", async () => {
-    for (const [who, linked] of [[STAFF, true], [LEAD, true], [TRAPPER, false]] as const) {
-      const { get } = await as(who);
-      expect((await (await get("/programs/BC")).text()).includes(`href="${PAGE}"`)).toBe(linked);
-    }
   });
 
   it("opens the trap form to somebody let in, and closes it to somebody stopped", async () => {
@@ -191,32 +159,55 @@ describe("the page for staff and leads", () => {
     const form = async (who: number) => (await (await as(who, w)).get("/trap-samples/new")).status;
     expect([await form(NEW), await form(TRAPPER)]).toEqual([404, 200]);
     const lead = await as(LEAD, w);
-    await lead.post(PAGE, { person: String(NEW), granted: "yes" });
-    await lead.post(PAGE, { person: String(TRAPPER), granted: "no" });
+    await lead.post(DECIDE, { granted: "yes" });
+    await lead.post(`/people/${TRAPPER}/trap-sampling`, { granted: "no" });
     expect([await form(NEW), await form(TRAPPER)]).toEqual([200, 404]);
   });
 });
 
-describe("the card on a person's page", () => {
-  it("lets staff allow and stop, saying who decided", async () => {
-    const { w, get, post } = await as(STAFF);
-    expect(await (await get("/people/nia")).text()).toContain(t.why.none);
-    expect(await (await post("/people/nia/trap-sampling", { granted: "yes" })).text()).toContain(t.savedAllowed("Nia Newcomer"));
-    expect(await (await get("/people/nia")).text()).toContain("Allowed by login1 on");
-    expect(await (await post("/people/nia/trap-sampling", { granted: "no" })).text()).toContain(t.savedStopped("Nia Newcomer"));
-    expect(await events(w)).toHaveLength(2);
+describe("what a program's lead may open", () => {
+  it("opens the People list and a person's page, without staff's tools", async () => {
+    const { get } = await as(LEAD);
+    const list = await get("/people");
+    expect(list.status).toBe(200);
+    const listed = await list.text();
+    expect(listed).toContain(`href="${NIA}"`);
+    for (const staffs of ["/people/new", "/people.csv", "/unclaimed", "/registrations"]) expect(listed).not.toContain(`href="${staffs}`);
+    const body = await (await get(NIA)).text();
+    expect(body).toContain("Nia Newcomer");
+    // Of the forms that act on the person, only the one.
+    expect([...body.matchAll(/action="(\/people\/[^"]*)"/g)].map((found) => found[1])).toEqual([DECIDE]);
+    expect(body).not.toContain(en.people.history.heading);
+    expect(await (await get("/programs/BC")).text()).toContain(`href="/people/${LEAD}"`);
   });
 
-  it("offers no button for staff or a lead", async () => {
-    const { get } = await as(STAFF);
-    for (const path of ["/people/samstaff", `/people/${LEAD}`]) expect(await (await get(path)).text()).not.toContain("/trap-sampling\"");
+  it("refuses a lead every other route about people", async () => {
+    const { w, get, post } = await as(LEAD);
+    for (const path of ["/people.csv", "/people/new", "/unclaimed", "/registrations"]) expect((await get(path)).status, path).toBe(403);
+    const routes = ["account", "names", "orcid", "mailing", "expert", "membership", "admin", "delegate", "leads", "impersonate", "keys/abc/revoke"];
+    for (const route of routes) expect((await post(`${NIA}/${route}`, { admin: "yes", reason: "x" })).status, route).toBe(403);
+    expect(await rows(w.conn, `SELECT person_id FROM person_admin`)).toEqual([[STAFF]]);
   });
 
-  it("is for staff, and refused while viewing as somebody else", async () => {
-    const lead = await as(LEAD);
-    expect((await lead.post("/people/nia/trap-sampling", { granted: "yes" })).status).toBe(403);
-    const viewing = await as(STAFF, undefined, `${IMPERSONATING_COOKIE}=${encodeURIComponent("Lena Lead")}`);
-    expect((await viewing.post("/people/nia/trap-sampling", { granted: "yes" })).status).toBe(403);
-    expect([...(await events(lead.w)), ...(await events(viewing.w))]).toEqual([]);
+  it.each([
+    ["a volunteer", NEW, undefined],
+    ["a trapper", TRAPPER, undefined],
+    ["somebody acting for a lead", DELEGATE, `${ACTING_COOKIE}=${encodeURIComponent("Lena Lead")}`],
+    ["staff viewing as a volunteer", STAFF, `${IMPERSONATING_COOKIE}=${encodeURIComponent("Tess Trapper")}`],
+  ])("opens nothing to %s", async (_, who, cookie) => {
+    const { w, get, post } = await as(who, undefined, cookie);
+    for (const path of ["/people", NIA]) expect((await get(path)).status, path).toBe(403);
+    expect((await post(DECIDE, { granted: "yes" })).status).toBe(403);
+    expect(await (await get("/glossary")).text()).not.toContain('href="/people"');
+    expect(await events(w)).toEqual([]);
+  });
+
+  it("shows staff viewing as a lead the lead's page, and refuses the change", async () => {
+    const { w, get, post } = await as(STAFF, undefined, `${IMPERSONATING_COOKIE}=${encodeURIComponent("Lena Lead")}`);
+    const body = await (await get(NIA)).text();
+    expect(body).toContain(t.why.none);
+    expect(body).not.toContain(`${NIA}/admin`);
+    expect((await post(DECIDE, { granted: "yes" })).status).toBe(403);
+    expect(await events(w)).toEqual([]);
   });
 });

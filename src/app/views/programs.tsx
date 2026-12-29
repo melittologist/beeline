@@ -4,7 +4,6 @@ import { PROGRAM_PHOTOS } from "../program-photos.js";
 import { programDataHref, programHref, type ProgramDetail, type ProgramLead, type ProgramSummary } from "../programs.js";
 import { EMPTY_ROSTER_QUERY, rosterHref } from "../roster.js";
 import { ATLAS_IDENTITY } from "../theme/atlas.js";
-import { TRAP_SAMPLERS_HREF } from "./trap-samplers.js";
 import {
   Absent,
   AtlasMark,
@@ -30,14 +29,14 @@ import {
 /** A records listing scoped to the program, as staff reach it. */
 const scopedHref = (path: "/samples" | "/specimens", scope: string) => `${path}?${new URLSearchParams({ scope }).toString()}`;
 
-function Leads({ m, leads, admin }: { m: Messages; leads: ProgramLead[]; admin: boolean }) {
+function Leads({ m, leads, links }: { m: Messages; leads: ProgramLead[]; links: boolean }) {
   if (leads.length === 0) return <Absent label={m.programs.noLeads} spelled />;
   return (
     <>
       {leads.map((lead, i) => (
         <>
           {i > 0 && ", "}
-          {admin ? <a href={`/people/${encodeURIComponent(lead.handle)}`}>{lead.name}</a> : lead.name}
+          {links ? <a href={`/people/${encodeURIComponent(lead.handle)}`}>{lead.name}</a> : lead.name}
         </>
       ))}
     </>
@@ -54,7 +53,7 @@ function Members({ m, program, admin }: { m: Messages; program: ProgramSummary; 
   );
 }
 
-export function ProgramIndex({ m, programs, admin }: { m: Messages; programs: ProgramSummary[]; admin: boolean }) {
+export function ProgramIndex({ m, programs, admin, opensPeople = admin }: { m: Messages; programs: ProgramSummary[]; admin: boolean; opensPeople?: boolean }) {
   const p = m.programs;
   const season = programs[0]?.currentSeason.season ?? new Date().getFullYear();
   return (
@@ -64,7 +63,7 @@ export function ProgramIndex({ m, programs, admin }: { m: Messages; programs: Pr
         rows={programs}
         columns={[
           { label: p.colProgram, cell: (program) => <a href={programHref(program.code)}>{program.name}</a> },
-          { label: p.colLeads, cell: (program) => <Leads m={m} leads={program.leads} admin={admin} /> },
+          { label: p.colLeads, cell: (program) => <Leads m={m} leads={program.leads} links={opensPeople} /> },
           { label: p.colMembers, cell: (program) => <Members m={m} program={program} admin={admin} /> },
           {
             label: p.colSamples(season),
@@ -90,7 +89,7 @@ export function ProgramIndex({ m, programs, admin }: { m: Messages; programs: Pr
  * Staff set the address here; the admin flag is off while impersonating, so
  * a staffer viewing as a volunteer sees no form.
  */
-function Contact({ m, program, admin }: { m: Messages; program: ProgramDetail; admin: boolean }) {
+function Contact({ m, program, admin, opensPeople }: { m: Messages; program: ProgramDetail; admin: boolean; opensPeople: boolean }) {
   const p = m.programs;
   const website = program.atlasCode === null ? undefined : ATLAS_IDENTITY[program.atlasCode]?.url;
   return (
@@ -98,7 +97,7 @@ function Contact({ m, program, admin }: { m: Messages; program: ProgramDetail; a
       <h2>{p.contact}</h2>
       <DetailList
         items={[
-          { term: p.leads, value: <Leads m={m} leads={program.leads} admin={admin} /> },
+          { term: p.leads, value: <Leads m={m} leads={program.leads} links={opensPeople} /> },
           {
             term: p.email,
             value:
@@ -199,15 +198,15 @@ export function ProgramPage({
   program,
   admin,
   dataTab,
-  trapSamplers = false,
+  opensPeople = admin,
   newsletters = [],
 }: {
   m: Messages;
   program: ProgramDetail;
   admin: boolean;
   dataTab: boolean;
-  /** Whether the reader decides who may enter trap samples (src/trap-sampling.ts), and so is given the link. */
-  trapSamplers?: boolean;
+  /** Whether the reader may open people's pages, so the leads' names link to theirs. */
+  opensPeople?: boolean;
   /** The newsletters the reader may read (src/app/newsletters.ts); the page links to each. */
   newsletters?: Newsletter[];
 }) {
@@ -247,15 +246,7 @@ export function ProgramPage({
           ))}
         </>
       )}
-      <Contact m={m} program={program} admin={admin} />
-      {trapSamplers && (
-        <>
-          <h2>{m.trapSamplers.cardHeading}</h2>
-          <p>
-            <a href={TRAP_SAMPLERS_HREF}>{m.trapSamplers.link}</a>
-          </p>
-        </>
-      )}
+      <Contact m={m} program={program} admin={admin} opensPeople={opensPeople} />
       <Labels m={m} program={program} />
       <Seasons m={m} program={program} admin={admin} />
       {program.ecdysis.length > 0 && (

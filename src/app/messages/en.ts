@@ -2720,28 +2720,18 @@ export const en = {
     } as Partial<Record<AreaKind, string>>,
   },
 
-  /** Staff and program leads deciding who may enter trap samples (beeline-3vs.1). */
-  trapSamplers: {
-    title: "Who may enter trap samples",
-    intro:
-      "Staff and program leads can always enter trap samples in Beeline, and decide here who else can. Anyone who has collected trap samples before can too, unless somebody stopped them.",
-    link: "Who may enter trap samples",
-    addHeading: "Let somebody enter trap samples",
-    addPerson: "Person",
-    addHint: "Type a name and choose it from the list. Somebody who isn't in Beeline yet has to be added by staff first.",
+  /** Staff and program leads deciding, on a person's page, whether they may enter trap samples (beeline-3vs.1). */
+  trapSampling: {
+    heading: "Trap samples",
+    hint: "Whether they may enter trap samples in Beeline, and ask for labels for additional specimens.",
     allow: "Allow",
     stop: "Stop",
-    mayHeading: (count: number) => `${n(count)} ${count === 1 ? "person" : "people"} besides staff and leads`,
-    nobody: "Nobody besides staff and leads.",
-    stoppedHeading: (count: number) => `Stopped (${n(count)})`,
-    colPerson: "Person",
-    colChange: "Change",
     why: {
       staff: "They are staff, who can always enter trap samples.",
       leads: "They lead a program, so they can always enter trap samples.",
-      trapped: "Has collected trap samples before.",
-      granted: (by: string, on: string) => `Allowed by ${by} on ${on}.`,
-      removed: (by: string, on: string) => `Stopped by ${by} on ${on}.`,
+      trapped: "They can enter trap samples, because they have collected them before.",
+      granted: (by: string, on: string) => `They can enter trap samples. Allowed by ${by} on ${on}.`,
+      removed: (by: string, on: string) => `They cannot enter trap samples. Stopped by ${by} on ${on}.`,
       none: "They cannot enter trap samples.",
     },
     savedAllowed: (name: string) => `${name} can now enter trap samples.`,
@@ -2749,10 +2739,6 @@ export const en = {
     unchangedAllowed: (name: string) => `${name} can already enter trap samples. Nothing changed.`,
     unchangedStopped: (name: string) => `${name} already cannot enter trap samples. Nothing changed.`,
     always: (name: string) => `${name} is staff or leads a program, so they can always enter trap samples.`,
-    nameMissing: "Type the name of the person to allow.",
-    notFound: (problem: string) => `${problem}.`,
-    cardHeading: "Trap samples",
-    cardHint: "Whether they may enter trap samples in Beeline, and ask for labels for additional specimens.",
   },
 
   programs: {
