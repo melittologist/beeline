@@ -47,9 +47,9 @@ export interface TableColumn {
   /** The heading is this accessible name only; nothing is drawn. */
   hidden?: boolean;
   /**
-   * In a table with a `stacked` class, the column's place in a row laid out
-   * on a phone: a grid area of that class's (components.css, `.at-*`). The
-   * heading and the cells take the same place.
+   * In a `stacked` table, the column's place in a row laid out on a phone: a
+   * grid area (components.css, `.at-*`). The heading and the cells take the
+   * same place.
    */
   area?: string;
 }
@@ -74,8 +74,12 @@ const isSpec = (column: Child | TableColumn): column is TableColumn =>
  */
 export function DataTable<Row = never>(
   props: {
-    /** A class whose rows are stacked into blocks on a phone, rather than scrolled sideways (components.css). */
-    stacked?: string;
+    /**
+     * Lay each row out as a block on a phone, rather than scroll sideways: the listing whose places
+     * (`TableColumn.area`) components.css arranges. The table then states its roles, since some browsers stop
+     * treating a table as one when CSS changes how it is displayed.
+     */
+    stacked?: "samples" | "specimens";
   } & (
     | {
         /** Heading cells. A column with no heading (an actions column) passes "". */
@@ -93,20 +97,22 @@ export function DataTable<Row = never>(
   ),
 ) {
   const { columns } = props;
+  const role = (name: "table" | "rowgroup" | "row" | "columnheader" | "cell") => (props.stacked === undefined ? undefined : name);
   return (
     <div class="table-scroll">
-      <table class={props.stacked}>
-        <thead>
-          <tr>
+      <table class={props.stacked && `stacked-table ${props.stacked}-table`} role={role("table")}>
+        <thead role={role("rowgroup")}>
+          <tr role={role("row")}>
             {columns.map((column) => {
-              if (!isSpec(column)) return <th>{column}</th>;
+              if (!isSpec(column)) return <th role={role("columnheader")}>{column}</th>;
               const cls = joinClass(alignClass(column.align), areaClass(column.area));
-              if (column.hidden) return <th class={cls} aria-label={column.label} />;
-              if (column.menu === undefined) return <th class={cls}>{column.heading ?? column.label}</th>;
+              if (column.hidden) return <th class={cls} role={role("columnheader")} aria-label={column.label} />;
+              if (column.menu === undefined) return <th class={cls} role={role("columnheader")}>{column.heading ?? column.label}</th>;
               const current = currentOrder(column.menu.sort, column.menu.moreSorts);
               return (
                 <th
                   class={cls}
+                  role={role("columnheader")}
                   aria-sort={current === null ? undefined : current === "asc" ? "ascending" : "descending"}
                   data-filtered={column.menu.filtered ? "true" : undefined}
                 >
@@ -116,13 +122,13 @@ export function DataTable<Row = never>(
             })}
           </tr>
         </thead>
-        <tbody>
+        <tbody role={role("rowgroup")}>
           {props.rows === undefined
             ? props.children
             : props.rows.map((row) => (
-                <tr>
+                <tr role={role("row")}>
                   {(props.columns as ReadonlyArray<CellColumn<Row>>).map((column) => (
-                    <td class={joinClass(alignClass(column.align), column.cellClass, areaClass(column.area))}>{column.cell(row)}</td>
+                    <td class={joinClass(alignClass(column.align), column.cellClass, areaClass(column.area))} role={role("cell")}>{column.cell(row)}</td>
                   ))}
                 </tr>
               ))}

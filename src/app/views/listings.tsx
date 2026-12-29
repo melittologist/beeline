@@ -1198,7 +1198,7 @@ export function SampleTable(props: {
     (props.plainHeaders === true ? columns.map(({ menu: _menu, ...rest }) => rest) : columns).filter(shown);
   return (
     <DataTable
-      stacked="samples-table"
+      stacked="samples"
       rows={page.rows}
       columns={withHeaders([
         // Read aloud, never drawn: the Edit or View button, first so a table wider than the window does not hide it.
@@ -1599,6 +1599,7 @@ export function SpecimenListing(
       ) : (
         <>
           <DataTable
+            stacked="specimens"
             rows={page.rows}
             columns={[
               ...(marking
@@ -1606,6 +1607,7 @@ export function SpecimenListing(
                     {
                       label: copy.bulk.tickPage,
                       heading: tickColumn,
+                      area: "tick",
                       cell: (row: SpecimenRow) =>
                         // A row the action cannot take says why, instead of a
                         // box that would only be refused after pressing.
@@ -1649,19 +1651,23 @@ export function SpecimenListing(
                   ),
                 }),
                 align: "code",
+                area: "number",
                 cell: (row) => <FieldNumberCell m={m} row={row} line={page.labelLines?.get(row.specimen_id)} marking={marking} />,
               },
               {
                 ...dateColumn({ ...col, label: copy.colDate }),
                 align: "date",
+                area: "date",
                 cell: (row) => m.format.date(row.date_start),
               },
               {
                 ...collectorsColumn({ ...col, label: copy.colCollectors, atlases, noOrder: true }),
+                area: "collectors",
                 cell: (row) => <CollectorNames m={m} collectors={page.collectors.get(row.sample_id) ?? []} link={admin} />,
               },
               {
                 ...placeAndProgramColumn({ ...col, label: copy.colPlaceAndProgram, programs: props.programs ?? atlases }),
+                area: "place",
                 cell: (row) => {
                   // The route always asks for the names (withTableCells); without them every program line would read
                   // "At large", a claim about the sample, so absence is a programming error, not a cell.
@@ -1676,7 +1682,7 @@ export function SpecimenListing(
                   );
                 },
               },
-              { ...hostColumn({ ...col, label: copy.colHost, noOrder: true }), cell: (row) => <HostCell m={m} row={row} /> },
+              { ...hostColumn({ ...col, label: copy.colHost, noOrder: true }), area: "host", cell: (row) => <HostCell m={m} row={row} /> },
               // One column for the specimen's two lines, the newest volunteer determination and the newest
               // expert one (beeline-wpqm.7). The taxon filter is about *this* specimen's name of record, not its
               // sample's, which is the expert's where there is one (schema/110). The order is how recently the
@@ -1706,6 +1712,7 @@ export function SpecimenListing(
                     </>
                   ),
                 }),
+                area: "determination",
                 cell: (row) => {
                   // The route always asks for them (withDeterminations); a page without them would claim every
                   // specimen has no determination, so absence is a programming error, not a cell.

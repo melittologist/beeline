@@ -300,17 +300,32 @@ td button, td .button { white-space: nowrap; }
 td.actions { vertical-align: top; }
 tbody tr:hover { background: var(--md-sys-color-surface-variant); }
 
-/* The samples table on a phone (beeline-3gn1): its columns need 71rem, so all that showed was the button, the number and
-   the date, in rows made tall by a place that was out of sight. Each sample is a block instead: its number and button at
-   the left, everything else beside them. The headings take the same places, so their sort and filter menus are still there and say
-   what stands where. */
+/* The two listings' tables on a phone (beeline-3gn1, beeline-srfz). Their columns need far more room than the window, so
+   all that showed was the first two or three, in rows made tall by text that was out of sight. Each row is a block
+   instead, and the headings take the same places, so their sort and filter menus are still there and say what stands
+   where. A sample has its number and button at the left and everything else beside them; a specimen has its number and
+   date on the first line and the rest below, with a tick box at the left while labels are being marked. */
 @media (max-width: 40rem) {
-  .table-scroll:has(> .samples-table) { overflow: visible; }
-  main > .table-scroll:has(> .samples-table) { padding-inline: var(--space-4); }
-  .table-scroll > .samples-table { display: block; min-width: 0; }
-  .samples-table > thead, .samples-table > tbody { display: block; }
-  .samples-table > * > tr {
+  .table-scroll:has(> .stacked-table) { overflow: visible; }
+  main > .table-scroll:has(> .stacked-table) { padding-inline: var(--space-4); }
+  .table-scroll > .stacked-table { display: block; min-width: 0; }
+  .stacked-table > thead, .stacked-table > tbody { display: block; }
+  .stacked-table > * > tr {
     display: grid;
+    gap: 0 var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .stacked-table > * > tr > * { padding: 0; border: 0; text-align: left; }
+  .stacked-table > thead > tr > * { min-height: 1.75rem; } /* room for a finger between one menu and the next */
+  .stacked-table .align-number details.col-menu > summary { justify-content: flex-start; }
+  /* Text held to one line in the wide table wraps here, rather than run into its neighbour or off the page: a trap's
+     range of dates, a specimen's label line, a stage of the specimens ("100 identified by a volunteer"). A specimen's
+     own date is short, and stays whole beside its number. */
+  .stacked-table td:is(.at-number, .at-specimens), .samples-table td.at-date, .stacked-table td.at-specimens .nowrap { white-space: normal; }
+  .stacked-table td { overflow-wrap: break-word; }
+
+  .samples-table > * > tr {
     grid-template-columns: 5.5rem minmax(0, 1fr) auto;
     grid-template-rows: repeat(4, auto) 1fr;
     grid-template-areas:
@@ -319,24 +334,38 @@ tbody tr:hover { background: var(--md-sys-color-surface-variant); }
       "actions host host"
       "actions collectors collectors"
       "actions specimens specimens";
-    gap: 0 var(--space-3);
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--md-sys-color-outline-variant);
   }
-  .samples-table > * > tr > * { padding: 0; border: 0; text-align: left; }
-  .samples-table > thead > tr > * { min-height: 1.75rem; } /* room for a finger between one menu and the next */
-  .samples-table .align-number details.col-menu > summary { justify-content: flex-start; }
-  .samples-table .at-actions { grid-area: actions; }
-  .samples-table .at-sample { grid-area: sample; }
-  .samples-table .at-date { grid-area: date; }
-  /* A trap's range of dates and a stage of the specimens ("100 identified by a volunteer") are held to one line in the
-     wide table; here they wrap, rather than run into the method or off the page. */
-  .samples-table td:is(.at-date, .at-specimens), .samples-table td.at-specimens .nowrap { white-space: normal; }
-  .samples-table .at-place { grid-area: place; }
-  .samples-table .at-host { grid-area: host; }
-  .samples-table .at-collectors { grid-area: collectors; }
-  .samples-table .at-method { grid-area: method; }
-  .samples-table .at-specimens { grid-area: specimens; }
+  .specimens-table > * > tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "number date"
+      "place place"
+      "host host"
+      "collectors collectors"
+      "determination determination";
+  }
+  .specimens-table:has(.at-tick) > * > tr {
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+    grid-template-areas:
+      "tick number date"
+      ". place place"
+      ". host host"
+      ". collectors collectors"
+      ". determination determination";
+  }
+  .stacked-table .at-actions { grid-area: actions; }
+  .stacked-table .at-collectors { grid-area: collectors; }
+  .stacked-table .at-date { grid-area: date; }
+  .stacked-table .at-determination { grid-area: determination; }
+  .stacked-table .at-host { grid-area: host; }
+  .stacked-table .at-method { grid-area: method; }
+  .stacked-table .at-number { grid-area: number; }
+  .stacked-table .at-place { grid-area: place; }
+  .stacked-table .at-sample { grid-area: sample; }
+  .stacked-table .at-specimens { grid-area: specimens; }
+  .stacked-table .at-tick { grid-area: tick; }
+  /* A label that cannot be marked says why instead of having a box, which takes a line of its own under the rest. */
+  .stacked-table td.at-tick:has(.meta) { grid-area: auto / 2 / auto / -1; }
 }
 
 /* A single column of fields — the shape of every edit form here. Narrower
