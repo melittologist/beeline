@@ -1035,7 +1035,10 @@ class DetermineGrid extends LitElement {
           <thead role="rowgroup">
             <tr role="row">
               <th role="columnheader" class="tick"><input type="checkbox" .checked=${allTicked} ?disabled=${this.data.readOnly || list.length === 0}
-                aria-label=${t.tickAll(list.length)} title=${t.tickAll(list.length)} @click=${() => this.#toggleAll(list)} /></th>
+                aria-label=${t.tickAll(list.length)} title=${t.tickAll(list.length)} @click=${(e: Event) => {
+                  this.#toggleAll(list);
+                  this.#keepClear(e);
+                }} /></th>
               ${batch ? html`<th role="columnheader" class="position">${t.position}</th>` : nothing}
               <th role="columnheader" class="field-number">${t.fieldNumber}</th>
               ${batch ? html`<th role="columnheader" class="sample">${t.sample}</th>` : nothing}
