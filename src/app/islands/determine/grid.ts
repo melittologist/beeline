@@ -137,7 +137,7 @@ class DetermineGrid extends LitElement {
    */
   #pinned = new ResizeObserver(() => this.#clearPinned());
 
-  /** Which bar is pinned depends on the window's height (determine.css), which resizes neither bar. */
+  /** Which bar is pinned depends on the window's size and, on a phone, on whether anything is selected (determine.css); neither need resize a bar. */
   #clearPinned = () => {
     const bar = [...this.querySelectorAll<HTMLElement>(".determine-pinned, .determine-bulk")].find((e) => getComputedStyle(e).position === "sticky");
     document.documentElement.style.scrollPaddingTop = bar ? `${Math.ceil(bar.getBoundingClientRect().height) + 8}px` : "";
@@ -837,13 +837,13 @@ class DetermineGrid extends LitElement {
               ${key !== null ? this.#name(key) : html`<span class="meta">${t.addName}</span>`}
             </button>`}
       </td>
-      <td>${this.#sexControl(cur.animalId, cur, (sex, caste) => {
+      <td class="sex">${this.#sexControl(cur.animalId, cur, (sex, caste) => {
         this.#rowChanged(r);
         void this.#send([this.#next(r, { sex, caste })]);
       }, t.sexOf(number))}</td>
       <td class="saved">${this.#saved(r)}</td>
       ${position !== null
-        ? html`<td class="tick"><button type="button" class="remove" ?disabled=${ro} aria-label=${d.batch.remove(r.fieldNumber ?? t.noNumber)}
+        ? html`<td class="tick remove-cell"><button type="button" class="remove" ?disabled=${ro} aria-label=${d.batch.remove(r.fieldNumber ?? t.noNumber)}
             title=${d.batch.remove(r.fieldNumber ?? t.noNumber)} @click=${() => void this.#removeFromBatch([r.id])}>×</button></td>`
         : nothing}
     </tr>`;
@@ -883,7 +883,7 @@ class DetermineGrid extends LitElement {
     const same = n > 0 && currents.every((c) => c.sex === first?.sex && c.caste === first?.caste) ? first : null;
     const off = n === 0 || this.data.readOnly;
     return html`<div class="determine-bulk" ?data-empty=${n === 0}>
-      <span class="count">${n === 0 ? b.none : html`<strong>${b.ticked(n)}</strong>`}</span>
+      <span class="count">${n === 0 ? html`${b.none} <span class="determine-shift-hint">${b.shiftHint}</span>` : html`<strong>${b.ticked(n)}</strong>`}</span>
       <determine-taxon-picker numbers placeholder=${b.namePlaceholder(n)} label=${b.nameLabel} ?disabled=${off}
         @pick=${(e: CustomEvent<PickerTaxon>) => {
           this.taxa.set(e.detail.id, e.detail);
@@ -1015,11 +1015,11 @@ class DetermineGrid extends LitElement {
             <tr>
               <th class="tick"><input type="checkbox" .checked=${allTicked} ?disabled=${this.data.readOnly || list.length === 0}
                 aria-label=${t.tickAll(list.length)} title=${t.tickAll(list.length)} @click=${() => this.#toggleAll(list)} /></th>
-              ${batch ? html`<th>${t.position}</th>` : nothing}
-              <th>${t.fieldNumber}</th>
-              ${batch ? html`<th>${t.sample}</th>` : nothing}
-              <th>${t.name}</th><th>${t.sex}</th><th>${t.saved}</th>
-              ${batch ? html`<th><span class="visually-hidden">${d.batch.emptyBatch}</span></th>` : nothing}
+              ${batch ? html`<th class="position">${t.position}</th>` : nothing}
+              <th class="field-number">${t.fieldNumber}</th>
+              ${batch ? html`<th class="sample">${t.sample}</th>` : nothing}
+              <th class="name">${t.name}</th><th class="sex">${t.sex}</th><th class="saved">${t.saved}</th>
+              ${batch ? html`<th class="remove-cell"><span class="visually-hidden">${d.batch.emptyBatch}</span></th>` : nothing}
             </tr>
           </thead>
           ${batch
@@ -1059,6 +1059,7 @@ class DetermineGrid extends LitElement {
   }
 
   override updated() {
+    this.#clearPinned();
     this.#unavailable();
   }
 

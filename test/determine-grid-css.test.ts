@@ -34,6 +34,29 @@ describe("the determinations grid's column widths", async () => {
   });
 });
 
+describe("the determinations page on a phone", async () => {
+  const css = await readFile("src/app/static/determine.css", "utf8");
+  /** The last phone block, which lays out the grid; the one before it is the bar's. */
+  const phone = css.slice(css.lastIndexOf("@media (max-width: 40rem)"));
+
+  it("lays each row out in lines that fit the window, instead of scrolling the field number out of view (beeline-2out)", () => {
+    expect(phone).toContain(".table-scroll > .determine-grid, .table-scroll > .determine-grid.batch { display: block; min-width: 0; }");
+    expect(phone).toContain(`grid-template-areas: "tick number name name" ". sex sex saved";`);
+  });
+
+  it("pins only the bar, and only while something is selected (beeline-1fhn)", () => {
+    expect(css).toContain("@media (min-height: 40rem) and (min-width: 40.01rem) {\n  .determine-pinned { display: block; position: sticky;");
+    expect(css).toContain(".determine-bulk[data-empty] { position: static; }");
+    // The bar can stick only inside its parent's box, so where the block is not pinned it must have none.
+    expect(css).toContain(".determine-pinned { display: contents; }");
+  });
+
+  it("speaks of the Shift key only where there is a mouse (beeline-r2az)", () => {
+    expect(en.determine.bulk.none).not.toContain("Shift");
+    expect(css).toContain("@media (hover: none) { .determine-shift-hint { display: none; } }");
+  });
+});
+
 describe("a sample's heading row on By collection year", () => {
   it("ends with (via iNaturalist), only the name linked, and no logo", () => {
     expect(en.determine.table.viaInat).toEqual({ before: "(via ", link: "iNaturalist", after: ")" });

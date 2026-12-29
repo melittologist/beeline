@@ -50,14 +50,25 @@ determine-grid button.remove { min-height: 0; padding: 0 var(--space-1); backgro
   background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-radius: var(--radius-md);
 }
 /* By season the field number box and its message stay with it, where the
-   window is tall enough to spare the room: at phone width the block is about
-   270px, a third of the screen, and on a short window only the bar stays. */
-@media (min-height: 40rem) {
-  .determine-pinned { position: sticky; top: 0; z-index: var(--layer-raised); padding-top: var(--space-2); background: var(--md-sys-color-background); }
+   window is tall and wide enough to spare the room. On a short window only the
+   bar stays. On a phone the block took 373px of a 649px window (beeline-1fhn),
+   so there the bar alone stays, and only while something is selected: with
+   nothing selected every control in it is off. */
+.determine-pinned { display: contents; } /* or the bar could stick only inside this block, and would leave with it */
+@media (min-height: 40rem) and (min-width: 40.01rem) {
+  .determine-pinned { display: block; position: sticky; top: 0; z-index: var(--layer-raised); padding-top: var(--space-2); background: var(--md-sys-color-background); }
   .determine-pinned .determine-bulk { position: static; }
 }
 .determine-bulk[data-empty] { background: var(--md-sys-color-surface-variant); color: var(--md-sys-color-on-surface-variant); }
 .determine-bulk .count { min-width: 14rem; }
+/* A finger has no Shift to hold (beeline-r2az). */
+@media (hover: none) { .determine-shift-hint { display: none; } }
+@media (max-width: 40rem) {
+  .determine-bulk[data-empty] { position: static; }
+  .determine-bulk .count { min-width: 0; }
+  .determine-bulk determine-taxon-picker { flex: 1 1 100%; }
+  .determine-bulk .done:not(:has(button)) { display: none; }
+}
 .determine-bulk .done { flex: 1; display: inline-flex; gap: var(--space-2); align-items: center; }
 
 /* The grid: fixed columns, so naming a row never reflows the table. Every column but "Identified as" has a width of
@@ -113,3 +124,45 @@ determine-grid button.remove { min-height: 0; padding: 0 var(--space-1); backgro
 .determine-numbers .determine-hint { flex-basis: 100%; margin: 0; }
 .determine-bycatch { white-space: nowrap; }
 .determine-bycatch input { width: auto; flex: none; margin: 0; }
+
+/* On a phone the grid is not a table of columns: 57rem of them scrolled sideways, and opening a name box carried the
+   field number off the left edge (beeline-2out). Each row is two lines that fit the window, in the cells' own order,
+   so the Tab key still moves the way the row reads: tick, field number and name, then sex and what was entered. By
+   field number, the row's place in the list and its sample make a third line. The headings take the same two lines. */
+@media (max-width: 40rem) {
+  main > determine-grid { padding: 0 var(--space-4); }
+  determine-grid > .table-scroll { overflow: visible; }
+  .table-scroll > .determine-grid, .table-scroll > .determine-grid.batch { display: block; min-width: 0; }
+  .determine-grid colgroup { display: none; }
+  .determine-grid thead, .determine-grid tbody { display: block; }
+  .determine-grid tr {
+    display: grid; height: auto; align-items: center; gap: 0 var(--space-2); padding: var(--space-1) 0;
+    grid-template-columns: 2rem 5.75rem minmax(0, 1fr) auto;
+    grid-template-areas: "tick number name name" ". sex sex saved";
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .determine-grid.batch tr { grid-template-areas: "tick number name name" ". sex sex saved" ". position sample sample"; }
+  .determine-grid tr > * { padding: var(--space-1) 0; border: 0; white-space: normal; }
+  .determine-grid tr > .tick { grid-area: tick; text-align: center; }
+  .determine-grid tr > .position { grid-area: position; text-align: left; }
+  .determine-grid tr > .field-number { grid-area: number; }
+  .determine-grid tr > .sample { grid-area: sample; }
+  .determine-grid tr > .name { grid-area: name; }
+  .determine-grid tr > .sex { grid-area: sex; }
+  .determine-grid tr > .saved { grid-area: saved; text-align: right; }
+  /* The remove button sits at the end of the name's line, in room the name leaves it. */
+  .determine-grid tr > .remove-cell { grid-area: 1 / 4; justify-self: end; }
+  .determine-grid.batch tr > .name { padding-right: var(--space-6); }
+  .determine-grid tr > [colspan] { grid-column: 2 / -1; }
+  .determine-grid tr.sample-heading { background: var(--md-sys-color-surface-variant); }
+  .determine-grid tr.selected { background: color-mix(in srgb, var(--md-sys-color-secondary-container) 60%, transparent); }
+  .determine-grid tr.selected td { background: none; }
+  .determine-grid .determine-picker { min-width: 0; }
+  .determine-grid .name-cell { white-space: normal; overflow-wrap: anywhere; }
+  /* Three castes and Undo fit on the second line; "Today" beside them does not, and Undo says as much. A save that
+     failed, with its Try again, takes a line of its own. */
+  .determine-grid .determine-sex { grid-auto-columns: 3.75rem; }
+  .determine-grid .determine-sex button { padding: 0; }
+  .determine-grid .saved .chip:not(.blocking):has(+ button) { display: none; }
+  .determine-grid tr > .saved:has(.blocking) { grid-area: auto / 2 / auto / -1; text-align: left; }
+}
