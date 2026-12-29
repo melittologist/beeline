@@ -158,12 +158,18 @@ SELECT m.sample_id, m.person_id, 1 FROM minted_sample m;
 -- runs, so on a rebuild the row briefly reads the observation's value and
 -- then the staffer's; the exclusion here is what keeps the nightly from
 -- flipping it back in between.
+--
+-- An observation that names no usable place leaves the locality to the name
+-- Beeline gives the sample's coordinates (sample_locality_from_point,
+-- schema/174, beeline-pimo). It is part of this rule, not a second pass over
+-- its result, so a sample carrying such a name is not written every night.
 UPDATE sample SET locality = followed.locality
 FROM (
-  SELECT s.entity_id AS sample_id, loc.locality
+  SELECT s.entity_id AS sample_id, coalesce(loc.locality, point.locality) AS locality
   FROM sample s
   JOIN observation_field f ON f.inat_id = s.inat_observation_id
   LEFT JOIN observation_locality loc ON loc.inat_id = f.inat_id
+  LEFT JOIN sample_locality_from_point point ON point.sample_id = s.entity_id
   WHERE NOT EXISTS (SELECT 1 FROM printed_sample ps WHERE ps.sample_id = s.entity_id)
     AND NOT EXISTS (SELECT 1 FROM sample_locality_override o WHERE o.sample_id = s.entity_id)
 ) followed

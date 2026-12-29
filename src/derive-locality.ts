@@ -48,6 +48,8 @@ export interface LocalityResult {
   unnamed: number;
   /** Why the best name was chosen, counted. */
   byBasis: Partial<Record<LocalityBasis, number>>;
+  /** Samples whose observation names no place, given the name of their point (sample_locality_from_point, beeline-pimo). */
+  given: number;
 }
 
 export interface DeriveLocalityOptions {
@@ -87,7 +89,7 @@ export async function deriveLocalities(
   gazetteerPath: string,
   opts: DeriveLocalityOptions = {},
 ): Promise<LocalityResult> {
-  const result: LocalityResult = { gazetteerBuild: null, pending: 0, named: 0, unnamed: 0, byBasis: {} };
+  const result: LocalityResult = { gazetteerBuild: null, pending: 0, named: 0, unnamed: 0, byBasis: {}, given: 0 };
   try {
     await access(gazetteerPath);
   } catch {
@@ -152,6 +154,13 @@ export async function deriveLocalities(
       }
       await timeStep("localities: write", () => write(conn, named));
     }
+    // A sample made tonight, or whose point moved, had no name when promotion ran. A renamed point renames it too, until
+    // its labels print. Promotion gives the rest theirs (ingest/mint-samples.sql).
+    const given = await timeStep("localities: give", () => conn.run(`
+      UPDATE sample SET locality = point.locality
+      FROM sample_locality_from_point point
+      WHERE sample.entity_id = point.sample_id AND sample.locality IS DISTINCT FROM point.locality`));
+    result.given = Number(given.rowsChanged);
     return result;
   } finally {
     await conn.run(`DETACH ${G}`);
@@ -240,6 +249,13 @@ async function createMacros(conn: Conn): Promise<void> {
 }
 
 /**
+ * Of a sample `s`: its locality is not one Beeline gave it (beeline-pimo). Beeline's own names are not evidence of what
+ * people call a place: one would come back as a name its collector had used, and stay when the point moved or a better
+ * gazetteer arrived. Once the sample's labels print, the name is on its collector's labels, and counts.
+ */
+const NOT_GIVEN_BY_BEELINE = "NOT EXISTS (SELECT 1 FROM sample_locality_from_point point WHERE point.sample_id = s.entity_id)";
+
+/**
  * Features that are not towns (a lake, a pass, a landmark) whose name
  * volunteers have already written as the locality of samples within 10 km
  * of it, with how many samples and how many collectors: Takhlakh Lake. Read
@@ -257,6 +273,7 @@ async function usedFeatures(conn: Conn, G: string): Promise<void> {
     JOIN ${G}.feature f ON f.fold = fold_locality_name(s.locality)
       AND abs(f.lat - l.latitude) < 0.1 AND abs(f.lon - l.longitude) < lon_deg(11, l.latitude)
     WHERE s.locality IS NOT NULL AND hav_km(l.latitude, l.longitude, f.lat, f.lon) <= 10
+      AND ${NOT_GIVEN_BY_BEELINE}
     GROUP BY f.id`);
 }
 
@@ -285,7 +302,8 @@ async function usedLocalities(conn: Conn, G: string, near?: readonly LatLon[]): 
            l.latitude AS lat, l.longitude AS lon,
            CAST(floor(l.latitude / 0.02) AS INTEGER) AS cy, CAST(floor(l.longitude / 0.02) AS INTEGER) AS cx
     FROM sample s JOIN sample_location l ON l.sample_id = s.entity_id
-    WHERE s.locality IS NOT NULL AND trim(s.locality) <> '' ${around}`);
+    WHERE s.locality IS NOT NULL AND trim(s.locality) <> '' ${around}
+      AND ${NOT_GIVEN_BY_BEELINE}`);
   await correctSpellings(conn, G, near);
 }
 
@@ -647,7 +665,11 @@ async function write(conn: Conn, named: unknown[][]): Promise<void> {
 export function describeLocalities(r: LocalityResult): string | null {
   if (r.gazetteerBuild === null) return "localities: no gazetteer on this machine";
   if (r.pending === 0) return null;
-  return `localities ${r.named}/${r.pending} named` + (r.unnamed > 0 ? `, ${r.unnamed} with nothing in reach` : "");
+  return (
+    `localities ${r.named}/${r.pending} named` +
+    (r.unnamed > 0 ? `, ${r.unnamed} with nothing in reach` : "") +
+    (r.given > 0 ? `, ${r.given} given to samples iNaturalist names no place for` : "")
+  );
 }
 
 // CLI: pnpm locality:derive [db] [gazetteer]

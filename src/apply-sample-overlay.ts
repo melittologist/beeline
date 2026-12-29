@@ -582,10 +582,11 @@ export async function applySampleOverlay(
       await conn.run(`DELETE FROM sample_locality_override WHERE sample_id = $1`, [sampleId] as never);
       await conn.run(
         `UPDATE sample SET locality = followed.locality
-         FROM (SELECT s.entity_id AS sample_id, loc.locality
+         FROM (SELECT s.entity_id AS sample_id, coalesce(loc.locality, point.locality) AS locality
                FROM sample s
                JOIN observation_field f ON f.inat_id = s.inat_observation_id
                LEFT JOIN observation_locality loc ON loc.inat_id = f.inat_id
+               LEFT JOIN sample_locality_from_point point ON point.sample_id = s.entity_id
                WHERE s.entity_id = $1
                  AND NOT EXISTS (SELECT 1 FROM printed_sample ps WHERE ps.sample_id = s.entity_id)) followed
          WHERE sample.entity_id = followed.sample_id

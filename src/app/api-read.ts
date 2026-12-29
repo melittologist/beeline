@@ -223,6 +223,9 @@ export const SAMPLE_PUBLISHED: Publish<SampleDetail> = {
   elevation_stale: true, mine: true, location_withheld: true, printed: true, from_old_records: true, date_set_by_staff: false,
   locality_override: true, location_override: true, host_override: true, label_diverged: true, locality_suggestion: true,
   locality_alternatives: true, wildernesses: true, ecoregion: true, place_disagreement: true, collectors: true,
+  // What the record page uses to say that Beeline named the locality (beeline-pimo). `locality` and `locality_suggestion`
+  // are published.
+  observation_locality: false, locality_from_point: false,
   // What iNaturalist calls the host now (beeline-rfkj.3). The current name, the family and the common name are
   // published, so that a sample's record and the listings' rows (beeline-rfkj.4) say the same about a host. The
   // rest is what only the record page uses to word its notes under the host: whether the taxon is replaced, split

@@ -77,7 +77,7 @@ describe("a step that fails without failing its run", () => {
     let failed = 0;
     const areas = await refreshAreas(conn, broken, undefined, () => (failed += 1));
     expect(areas.detail).toMatch(/^finding areas failed \(/);
-    expect(await refreshLocalities(conn, broken, undefined, () => (failed += 1))).toMatch(/^naming localities failed \(/);
+    expect((await refreshLocalities(conn, broken, undefined, () => (failed += 1))).detail).toMatch(/^naming localities failed \(/);
     expect(failed).toBe(2);
     // No gazetteer at all is not a failure: the step says there is none.
     failed = 0;

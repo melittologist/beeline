@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { applySampleOverlay } from "../src/apply-sample-overlay.js";
+import { deriveLocalities } from "../src/derive-locality.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
-import { createMemoryDb, insertCleanSample, currentSeasonDate, rows, storedSampleChanges } from "./helpers.js";
+import { buildTestGazetteer, createMemoryDb, currentSeasonDate, insertCleanSample, rows, SETTLED_SEASON, storedSampleChanges } from "./helpers.js";
 import { canonicalJson } from "../src/sync-inat.js";
 import { promoteObservations } from "../src/promote-observations.js";
 import { refreshObservationFields } from "../src/refresh-observation-fields.js";
@@ -1330,5 +1335,138 @@ describe("a sample minted from a shared login goes to the person whose numbers h
       [tom, BigInt(TOM_JULIE), "tom_julie"],
     ]);
     expect(await count(`SELECT count(*) FROM inat_account WHERE person_id IN (${robert}, ${julie})`)).toBe(0);
+  });
+});
+
+/**
+ * An observation that names no usable place leaves its sample the name
+ * Beeline gives the coordinates (Peter, 2026-11-04, beeline-pimo). "Wheeler
+ * County, US-OR, US" is sample 796399's place_guess on production.
+ */
+describe("a sample whose observation names no place", () => {
+  const COARSE = "Wheeler County, US-OR, US";
+  const locality = () => one("SELECT locality FROM sample");
+  /** A name for the point obs() puts the sample at, as the nightly would have written it. */
+  const suggest = async (name: string) => {
+    await conn.run("DELETE FROM sample_locality_candidate");
+    await conn.run(
+      `INSERT INTO sample_locality_candidate (sample_id, rank, locality, basis, latitude, longitude, gazetteer_build, rule_version, derived_at)
+       SELECT entity_id, 1, $1, 'town', 44.5646, -123.262, 'test', 1, current_timestamp FROM sample`,
+      [name] as never,
+    );
+  };
+  const promoteWith = async (observation: Record<string, unknown>, name: string) => {
+    await stage(observation);
+    await promoteObservations(conn);
+    await suggest(name);
+    await promoteObservations(conn);
+  };
+
+  test("takes the suggestion, keeps it, and no longer blocks printing", async () => {
+    await stage(obs(7, { place_guess: COARSE }));
+    await promoteObservations(conn);
+    expect(await locality()).toEqual([null]);
+    const missing = "SELECT count(*) FROM qc_finding WHERE rule_name = 'missing_required_field' AND details LIKE '%locality%'";
+    expect(await count(missing)).toBe(1);
+    await suggest("Clarno");
+    await promoteObservations(conn);
+    await promoteObservations(conn);
+    expect(await locality()).toEqual(["Clarno"]);
+    expect(await count(missing)).toBe(0);
+  });
+
+  test("goes back to the volunteer's name when iNaturalist gives one", async () => {
+    await promoteWith(obs(7, { place_guess: COARSE }), "Clarno");
+    await stage(obs(7, { place_guess: "Bald Hill, OR, US" }));
+    await promoteObservations(conn);
+    expect(await locality()).toEqual(["Bald Hill"]);
+  });
+
+  test("a name too long for a label is still the volunteer's, and is flagged", async () => {
+    await promoteWith(obs(7, { place_guess: "Deception Creek Trail, Skykomish, WA, US" }), "Skykomish");
+    expect(await locality()).toEqual(["Deception Creek Trail"]);
+    expect(await count("SELECT count(*) FROM qc_finding WHERE rule_name = 'locality_format'")).toBe(1);
+  });
+
+  test("a sample from a settled season is given no name, but one that has its name keeps it", async () => {
+    await promoteWith(obs(7, { place_guess: COARSE, observed_on: `${SETTLED_SEASON}-07-14` }), "Clarno");
+    expect(await count("SELECT count(*) FROM settled_sample")).toBe(1);
+    expect(await locality()).toEqual([null]);
+    // As the night its season settled would find it.
+    await conn.run("UPDATE sample SET locality = 'Clarno'");
+    await promoteObservations(conn);
+    expect(await locality()).toEqual(["Clarno"]);
+  });
+
+  test("an observation set back to a count of zero is being reworked, and its sample is given no name", async () => {
+    await promoteWith(obs(7, { place_guess: COARSE }), "Clarno");
+    await stage(obs(7, { place_guess: COARSE, ofvs: ofvs("7", "0") }));
+    await promoteObservations(conn);
+    expect(await locality()).toEqual([null]);
+  });
+
+  test("a printed sample keeps what its labels say", async () => {
+    await promoteWith(obs(7, { place_guess: COARSE }), "Clarno");
+    await conn.run("INSERT INTO specimen (sample_id, specimen_number) SELECT entity_id, 1 FROM sample");
+    expect(await count("SELECT count(*) FROM printed_sample")).toBe(1);
+    await suggest("Fossil");
+    await promoteObservations(conn);
+    expect(await locality()).toEqual(["Clarno"]);
+  });
+
+  test("a locality a person set stands, and taking it away brings the suggestion back at once", async () => {
+    await promoteWith(obs(7, { place_guess: COARSE }), "Clarno");
+    const row = { sample_ref: "inat:7", field: "locality", base_value: "", author: "samstaff", decided_at: "2026-12-29T12:00:00.000Z", reason: "" };
+    await applySampleOverlay(conn, [{ ...row, value: "Painted Hills" }] as never);
+    await suggest("Fossil");
+    await promoteObservations(conn);
+    expect(await locality()).toEqual(["Painted Hills"]);
+    expect((await applySampleOverlay(conn, [{ ...row, value: "" }] as never)).unresolved).toEqual([]);
+    expect(await locality()).toEqual(["Fossil"]);
+  });
+
+  test("one made tonight is named in the same run, and a moved point renames it: its old name is not one its collector used", async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "beeline-from-point-")), "g.duckdb");
+    await buildTestGazetteer(path, "build-point");
+    // The points test/derive-locality.test.ts uses: near Philomath, then inside Finley NWR.
+    await stage(obs(7, { place_guess: COARSE, geojson: { coordinates: [-123.38, 44.55], type: "Point" } }));
+    await promoteObservations(conn);
+    expect(await deriveLocalities(conn, path)).toMatchObject({ named: 1, given: 1 });
+    expect(await locality()).toEqual(["Philomath"]);
+    // A new build names every point again. The sample's own Philomath must not be offered back as a name already used here.
+    await conn.run("UPDATE sample_locality_candidate SET gazetteer_build = 'older'");
+    expect(await deriveLocalities(conn, path)).toMatchObject({ named: 1, given: 0 });
+    expect(await one("SELECT basis FROM sample_locality_suggestion_current")).toEqual(["town"]);
+    await stage(obs(7, { place_guess: COARSE, geojson: { coordinates: [-123.3, 44.41], type: "Point" } }));
+    await promoteObservations(conn);
+    // Not the old place's name beside the new coordinates, even if naming then fails.
+    expect(await locality()).toEqual([null]);
+    expect(await deriveLocalities(conn, path)).toMatchObject({ named: 1, given: 1 });
+    expect(await locality()).toEqual(["Finley NWR"]);
+  });
+
+  test("names Beeline gave do not make a landmark one that volunteers use", async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "beeline-from-point-")), "g.duckdb");
+    await buildTestGazetteer(path, "build-lake");
+    await conn.run("INSERT INTO person (display_name) VALUES ('Bo Netter')");
+    await conn.run("INSERT INTO inat_account (person_id, inat_user_id, login) SELECT entity_id, 200, 'bonets' FROM person WHERE display_name = 'Bo Netter'");
+    // Two collectors beside the lake, as test/derive-locality.test.ts has them, but neither wrote its name.
+    await stage(obs(7, { place_guess: COARSE, geojson: { coordinates: [-123.601, 44.701], type: "Point" } }));
+    await stage(obs(8, { place_guess: COARSE, geojson: { coordinates: [-123.599, 44.699], type: "Point" }, user: { id: 200, login: "bonets", name: "Bo Netter" } }));
+    await promoteObservations(conn);
+    await conn.run(
+      `INSERT INTO sample_locality_candidate (sample_id, rank, locality, basis, latitude, longitude, gazetteer_build, rule_version, derived_at)
+       SELECT sample_id, 1, 'Marys Peak Lake', 'feature', latitude, longitude, 'test', 1, current_timestamp FROM sample_location`,
+    );
+    await promoteObservations(conn);
+    expect(await rows(conn, "SELECT locality FROM sample")).toEqual([["Marys Peak Lake"], ["Marys Peak Lake"]]);
+    const away = await insertCleanSample(conn, { sample_number: "'3'" }, { latitude: "44.727", longitude: "-123.600" });
+    await deriveLocalities(conn, path);
+    expect(await rows(conn, `SELECT locality FROM sample_locality_candidate_current WHERE sample_id = ${away}`)).not.toContainEqual(["Marys Peak Lake"]);
+  });
+
+  test("the view can be joined to printed_sample, which once made DuckDB fail with an internal error", async () => {
+    await promoteWith(obs(7, { place_guess: COARSE }), "Clarno");
+    expect(await count("SELECT count(*) FROM sample_locality_from_point JOIN printed_sample USING (sample_id)")).toBe(0);
   });
 });

@@ -196,6 +196,14 @@ describe("Check iNaturalist now", () => {
          WHERE g.rank = 1 ORDER BY a.inat_user_id`,
       ),
     ).toEqual([["Finley NWR"]]);
+    // Her observation names no place ("OR, US"), so the sample takes the name at once (beeline-pimo).
+    expect(await rows(conn, "SELECT locality FROM sample WHERE inat_observation_id = 1")).toEqual([["Finley NWR"]]);
+    // Its page says who named it, and does not call the name iNaturalist's.
+    const [[sampleId]] = (await rows(conn, "SELECT entity_id FROM sample WHERE inat_observation_id = 1")) as [[number]];
+    const page = await (await app.request(`/samples/${sampleId}`)).text();
+    expect(page.replaceAll("&#39;", "'")).toContain(en.record.sample.localityFromPoint);
+    expect(page).toContain('<option value="Finley NWR"');
+    expect(page).not.toMatch(/<option value="Finley NWR"[^>]*>[^<]*iNaturalist/);
     // The front page offers it in the Place column's pencil, among the names the sample's point has.
     expect(await (await app.request("/")).text()).toMatch(/<datalist id="place-\d+[-\w]*-choices">[^]*<option value="Finley NWR"/);
     // Its areas are worked out too, and only Ada's (beeline-9jd4).
