@@ -262,10 +262,10 @@ describe("who may open a program's Data tab", () => {
       // The Data tab no longer links this listing; the listing's own rule is what is guarded.
       const href = listingHref("/specimens", { ...EMPTY_QUERY, scope: "BC", year, ecdysis: "not", labels: "printed" });
       const listing = await (await app.request(href)).text();
-      const body = listing.match(/<tbody>[^]*<\/tbody>/)![0];
+      const body = listing.match(/<tbody[^>]*>[^]*<\/tbody>/)![0];
       seen[who] = {
-        count: `${(body.match(/<tr>/g) ?? []).length} specimens`,
-        rows: (body.match(/<tr>/g) ?? []).length,
+        count: `${(body.match(/<tr[ >]/g) ?? []).length} specimens`,
+        rows: (body.match(/<tr[ >]/g) ?? []).length,
         hidden: body.split(en.listings.locationHidden).length - 1,
         localities: body.split("Umtanum Creek").length - 1,
       };

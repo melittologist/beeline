@@ -51,8 +51,8 @@ import { oregonToday } from "../src/oregon-today.js";
 import { createMemoryDb, insertCleanSample, CURRENT_SEASON, rows, scratchPaths, setMethodText, markStoredExperts, unmarkEveryName } from "./helpers.js";
 
 /** A sample's number on /samples: plain text in the cell after the button's, with its source on a line below (beeline-8jj2.2). */
-const SAMPLE_CELL_A_TO_C = /<td class="align-code">(?:<span[^>]*>)?([A-C]-\d)</g;
-const SAMPLE_CELL_D = /<td class="align-code">(?:<span[^>]*>)?(D-\d)</g;
+const SAMPLE_CELL_A_TO_C = /<td class="align-code[^>]*>(?:<span[^>]*>)?([A-C]-\d)</g;
+const SAMPLE_CELL_D = /<td class="align-code[^>]*>(?:<span[^>]*>)?(D-\d)</g;
 
 const unusedInat: InatClient = {
   authorizeUrl: () => "unused",
@@ -665,7 +665,7 @@ describe("sample listing", () => {
     }
     const body = await get(app, "/samples");
     // The number is plain text in the Sample cell (beeline-8jj2.2).
-    const order = ["12", "9", "3"].map((n) => body.search(new RegExp(`<td class="align-code">(?:<span[^>]*>)?${n}<`)));
+    const order = ["12", "9", "3"].map((n) => body.search(new RegExp(`<td class="align-code[^>]*>(?:<span[^>]*>)?${n}<`)));
     expect(order.every((i) => i >= 0)).toBe(true);
     // Descending, and 12 above 9 — length before text, so digits read as numbers.
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -931,7 +931,7 @@ describe("the host plant column", () => {
     // A bee off no flower: the dash, since the absence repeats down the column.
     const all = await get(app, "/specimens?scope=all");
     expect(all).toContain("WABA0001");
-    expect(all).not.toMatch(/<td(?! class="actions")[^>]*><\/td>/);
+    expect(all).not.toMatch(/<td(?! class="actions)[^>]*><\/td>/);
   });
 });
 
@@ -1421,8 +1421,8 @@ describe("the method column", () => {
     const { app, conn } = await listingApp("staffer");
     await conn.run(`UPDATE sample SET kind = 'trap' WHERE sample_number = 'B-1'`);
     const all = await get(app, "/samples?scope=all");
-    expect(all).toContain("<td>Trap</td>");
-    expect(all).toContain("<td>Net</td>");
+    expect(all).toContain('<td class="at-method" role="cell">Trap</td>');
+    expect(all).toContain('<td class="at-method" role="cell">Net</td>');
     const traps = await get(app, "/samples?scope=all&kind=trap");
     expect(traps).toContain("1 sample");
     expect(traps).toContain("B-1");
@@ -1478,7 +1478,7 @@ describe("missing values", () => {
   // an empty cell cannot be told from a value that failed to load (Nora,
   // 2026-09-17). Every value cell now draws something, through one component.
   // Any empty cell but the actions one, which holds a button or nothing and is not a value.
-  const EMPTY_VALUE_CELL = /<td(?! class="actions")[^>]*><\/td>/;
+  const EMPTY_VALUE_CELL = /<td(?! class="actions)[^>]*><\/td>/;
 
   it("never leaves a value cell empty, on either listing", async () => {
     const { app, conn } = await listingApp("staffer");
@@ -2184,7 +2184,7 @@ describe("a location iNaturalist keeps from everyone but its observer, on the li
     return fx;
   }
   const rowOf = (body: string, sample: string) =>
-    new RegExp(`<tr>(?:(?!</tr>).)*?<td class="align-code">(?:<span[^>]*>)?${sample}<.*?</tr>`, "s").exec(body)?.[0] ?? "";
+    new RegExp(`<tr[^>]*>(?:(?!</tr>).)*?<td class="align-code[^>]*>(?:<span[^>]*>)?${sample}<.*?</tr>`, "s").exec(body)?.[0] ?? "";
 
   it("withholds another volunteer's locality, keeping the county and state, and says so", async () => {
     const { app } = await protectedApp("alice");
