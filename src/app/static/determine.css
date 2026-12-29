@@ -150,9 +150,9 @@ determine-grid button.remove { min-height: 0; padding: 0 var(--space-1); backgro
   .determine-grid tr > .name { grid-area: name; }
   .determine-grid tr > .sex { grid-area: sex; }
   .determine-grid tr > .saved { grid-area: saved; text-align: right; }
-  /* The remove button sits at the end of the name's line, in room the name leaves it. */
-  .determine-grid tr > .remove-cell { grid-area: 1 / 4; justify-self: end; }
-  .determine-grid.batch tr > .name { padding-right: var(--space-6); }
+  /* The remove button ends the row, as it does in the markup, in room the sample leaves it. */
+  .determine-grid tr > .remove-cell { grid-area: 3 / 4; justify-self: end; }
+  .determine-grid.batch tr > .sample { padding-right: var(--space-6); }
   .determine-grid tr > [colspan] { grid-column: 2 / -1; }
   .determine-grid tr.sample-heading { background: var(--md-sys-color-surface-variant); }
   .determine-grid tr.selected { background: color-mix(in srgb, var(--md-sys-color-secondary-container) 60%, transparent); }

@@ -139,9 +139,13 @@ class DetermineGrid extends LitElement {
 
   /** Which bar is pinned depends on the window's size and, on a phone, on whether anything is selected (determine.css); neither need resize a bar. */
   #clearPinned = () => {
-    const bar = [...this.querySelectorAll<HTMLElement>(".determine-pinned, .determine-bulk")].find((e) => getComputedStyle(e).position === "sticky");
+    const bar = this.#pinnedBar();
     document.documentElement.style.scrollPaddingTop = bar ? `${Math.ceil(bar.getBoundingClientRect().height) + 8}px` : "";
   };
+
+  #pinnedBar() {
+    return [...this.querySelectorAll<HTMLElement>(".determine-pinned, .determine-bulk")].find((e) => getComputedStyle(e).position === "sticky");
+  }
 
   override firstUpdated() {
     for (const e of this.querySelectorAll(".determine-pinned, .determine-bulk")) this.#pinned.observe(e);
@@ -515,6 +519,18 @@ class DetermineGrid extends LitElement {
     this.selection = sel.ids.has(id) ? deselect(sel, block, anchor) : selectMore(sel, block, anchor);
   }
 
+  /**
+   * On a phone the bar pins itself once something is selected (determine.css), so the row just ticked near the top of
+   * the window would be under it. If it is, the page scrolls until it is clear; anywhere else nothing moves.
+   */
+  #keepClear(e: Event) {
+    const row = (e.currentTarget as HTMLElement).closest("tr");
+    void this.updateComplete.then(() => {
+      const bar = this.#pinnedBar();
+      if (row && bar && row.getBoundingClientRect().top < bar.getBoundingClientRect().bottom) row.scrollIntoView({ block: "start" });
+    });
+  }
+
   #toggleAll(group: EntryRow[]) {
     const ids = group.map((r) => r.id);
     this.selection = ids.every((id) => this.selected.has(id)) ? deselect(this.selection, ids) : selectMore(this.selection, ids);
@@ -817,7 +833,10 @@ class DetermineGrid extends LitElement {
     return html`<tr role="row" data-row=${r.id} class=${classes} style=${name}>
       <td role="cell" class="tick">
         <input type="checkbox" .checked=${this.selected.has(r.id)} ?disabled=${ro} aria-label=${t.tick(r.fieldNumber ?? t.noNumber)}
-          @click=${(e: MouseEvent) => this.#toggle(list, index, e.shiftKey)} />
+          @click=${(e: MouseEvent) => {
+            this.#toggle(list, index, e.shiftKey);
+            this.#keepClear(e);
+          }} />
       </td>
       ${position !== null ? html`<td role="cell" class="position meta">${m.format.number(position)}</td>` : nothing}
       <td role="cell" class="field-number">${r.fieldNumber ?? html`<span class="meta absent">${t.noNumber}</span>`}</td>
@@ -1036,7 +1055,10 @@ class DetermineGrid extends LitElement {
                   (group) => html`<tbody role="rowgroup">
                     <tr role="row" class="sample-heading">
                       <td role="cell" class="tick"><input type="checkbox" .checked=${group.every((r) => this.selected.has(r.id))} ?disabled=${this.data.readOnly}
-                        aria-label=${t.tickSample} title=${t.tickSample} @click=${() => this.#toggleAll(group)} /></td>
+                        aria-label=${t.tickSample} title=${t.tickSample} @click=${(e: Event) => {
+                          this.#toggleAll(group);
+                          this.#keepClear(e);
+                        }} /></td>
                       <td role="cell" colspan="4">${this.#sampleHeading(group[0]!)}</td>
                     </tr>
                     ${group.map((r) => this.#row(r, list, index++, null))}

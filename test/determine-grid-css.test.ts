@@ -52,6 +52,11 @@ describe("the determinations page on a phone", async () => {
     }
   });
 
+  it("ends a listed row with its remove button, where the Tab key reaches it", () => {
+    expect(phone).toContain(`grid-template-areas: "tick number name name" ". sex sex saved" ". position sample sample";`);
+    expect(phone).toContain(".determine-grid tr > .remove-cell { grid-area: 3 / 4; justify-self: end; }");
+  });
+
   it("pins only the bar, and only while something is selected (beeline-1fhn)", () => {
     expect(css).toContain("@media (min-height: 40rem) and (min-width: 40.01rem) {\n  .determine-pinned { display: block; position: sticky;");
     expect(css).toContain(".determine-bulk[data-empty] { position: static; }");
