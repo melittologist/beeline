@@ -73,6 +73,8 @@ code, pre, .mono {
 }
 pre { padding: var(--space-3); overflow-x: auto; }
 pre code { background: none; padding: 0; }
+/* An address in a heading has no space to wrap at, so a long one made the whole page scroll sideways on a phone (beeline-e66y). */
+:is(h1, h2, h3, h4) code { overflow-wrap: break-word; }
 
 /* Forms */
 
