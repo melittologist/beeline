@@ -44,6 +44,14 @@ describe("the determinations page on a phone", async () => {
     expect(phone).toContain(`grid-template-areas: "tick number name name" ". sex sex saved";`);
   });
 
+  it("states the table's roles, which a browser may drop when CSS changes how a table is displayed", async () => {
+    const grid = await readFile("src/app/islands/determine/grid.ts", "utf8");
+    for (const [tag, role] of [["table", "table"], ["thead", "rowgroup"], ["tbody", "rowgroup"], ["tr", "row"], ["th", "columnheader"], ["td", "cell"]]) {
+      const tags = grid.match(new RegExp(`<${tag}[ >].{0,30}`, "g"))!;
+      expect(tags.filter((t) => !t.startsWith(`<${tag} role="${role}"`)), tag).toEqual([]);
+    }
+  });
+
   it("pins only the bar, and only while something is selected (beeline-1fhn)", () => {
     expect(css).toContain("@media (min-height: 40rem) and (min-width: 40.01rem) {\n  .determine-pinned { display: block; position: sticky;");
     expect(css).toContain(".determine-bulk[data-empty] { position: static; }");
