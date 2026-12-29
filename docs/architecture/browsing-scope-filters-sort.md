@@ -35,6 +35,8 @@ The names offered for a sample's point (`locality_choices`) are a separate state
 - **Method** keeps its column; its filter is the segmented control (Any, Net, Trap).
 - **Enter a trap sample** is in the row of actions above the table, at the left (the `children` of `ListingActions`, where Specimens puts "Mark labels for reprint"), for whoever `mayEnterTrapSamples`.
 
+**On a phone** (40rem wide or less) the table stacks (beeline-3gn1, 2026-12-29). Its columns need 71rem, so all a phone showed was the button, the number and the date, in rows made tall by a place out of sight. Each sample is a block instead, with its number and button at the left and everything else beside them, and the headings take the same places, so their menus still work. A column says where it goes with `area`, which `DataTable` puts on its heading and its cells as a class (`at-place`), and the table's own class (`stacked`) lays the areas out in `components.css`; the markup is still one table. The front page's tables are the same `SampleTable`, so they stack too. The Specimens listing still scrolls sideways. In the row above the table the buttons start at the page's margin on a phone (beeline-q13w), and the search box's placeholder, which was cut off there, is written under the box instead (beeline-p2p0).
+
 Tests: `test/samples-table-columns.test.ts`.
 
 **The Date filter fills To from From** (beeline-72x8, Peter, 2026-12-12). When a person picks a From date and To is empty, the page's script (`src/app/islands/date-range.ts`) sets To to the same date, so a single day takes one pick; a To that already has a value is left alone, and clearing From does not touch To. Without scripting the two boxes work as plain fields.

@@ -805,6 +805,9 @@ function Toolbar<Row>({
           label={m.listings.filters.search}
           placeholder={m.listings.filters.searchHint}
         />
+        {/* On a phone the box is too narrow for its placeholder, so the same words are drawn under it instead
+            (components.css). Hidden from a screen reader, which reads the placeholder. */}
+        <p class="field-hint search-hint" aria-hidden="true">{m.listings.filters.searchHint}</p>
       </div>
       <div class="listing-toolbar">
         <ScopeToggle m={m} path={path} query={query} homeAtlas={homeAtlas} />
@@ -1195,12 +1198,14 @@ export function SampleTable(props: {
     (props.plainHeaders === true ? columns.map(({ menu: _menu, ...rest }) => rest) : columns).filter(shown);
   return (
     <DataTable
+      stacked="samples-table"
       rows={page.rows}
       columns={withHeaders([
         // Read aloud, never drawn: the Edit or View button, first so a table wider than the window does not hide it.
         {
           label: copy.colActions,
           hidden: true,
+          area: "actions",
           cellClass: "actions",
           cell: (row) => (dashboard !== undefined && !hasButton(row) ? null : <SampleAction m={m} row={row} admin={admin} />),
         },
@@ -1208,6 +1213,7 @@ export function SampleTable(props: {
           ...column({ ...col, label: copy.colSample, sort: "number" }),
           // Text such as OBAS-00657, not a number, whatever the sort menu calls it.
           align: "code",
+          area: "sample",
           cell: (row) => (
             <SampleCell m={m} row={row} inatEdit={props.inatEdit?.(row) ?? false} collectedWith={dashboard?.collectedWith.get(row.sample_id)} detail={dashboard?.detail(row.sample_id)} numberHref={dashboard === undefined ? undefined : sampleHref(row.sample_id)} />
           ),
@@ -1215,14 +1221,17 @@ export function SampleTable(props: {
         {
           ...dateColumn({ ...col, label: copy.colDate }),
           align: "date",
+          area: "date",
           cell: (row) => m.format.dateRange(row.date_start, row.date_end),
         },
         {
           ...collectorsColumn({ ...col, label: copy.colCollectors, atlases }),
+          area: "collectors",
           cell: (row) => <CollectorNames m={m} collectors={page.collectors.get(row.sample_id) ?? []} link={admin} />,
         },
         {
           ...placeAndProgramColumn({ ...col, label: copy.colPlaceAndProgram, programs: props.programs ?? atlases, withOrders: true }),
+          area: "place",
           cell: (row) => {
             // The route asks for the names (withTableCells); without them every program line would read "At large",
             // a claim about the sample, so absence is a programming error, not a cell.
@@ -1254,7 +1263,7 @@ export function SampleTable(props: {
             );
           },
         },
-        { ...hostColumn({ ...col, label: copy.colHost }), cell: (row) => <HostCell m={m} row={row} /> },
+        { ...hostColumn({ ...col, label: copy.colHost }), area: "host", cell: (row) => <HostCell m={m} row={row} /> },
         // Two values, so a filter and no order: sorting would only
         // put one kind first, which the filter does better.
         {
@@ -1276,6 +1285,7 @@ export function SampleTable(props: {
               />
             ),
           }),
+          area: "method",
           cell: (row) => (row.kind === "trap" ? f.methodTrap : f.methodNet),
         },
         // A taxon name only ever matches something already determined,
@@ -1337,6 +1347,7 @@ export function SampleTable(props: {
           // then one line per stage (SpecimensCell). The flags' two filters are in this menu, since the cell
           // says what holds labels back and the Flags column is gone (beeline-8jj2.4).
           align: "number",
+          area: "specimens",
           cell: (row) => (
             <SpecimensCell
               m={m}

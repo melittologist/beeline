@@ -300,6 +300,42 @@ td button, td .button { white-space: nowrap; }
 td.actions { vertical-align: top; }
 tbody tr:hover { background: var(--md-sys-color-surface-variant); }
 
+/* The samples table on a phone (beeline-3gn1): its columns need 71rem, so all that showed was the button, the number and
+   the date, in rows made tall by a place that was out of sight. Each sample is a block instead: its number and button at
+   the left, everything else beside them. The headings take the same places, so their sort and filter menus are still there and say
+   what stands where. */
+@media (max-width: 40rem) {
+  .table-scroll:has(> .samples-table) { overflow: visible; }
+  main > .table-scroll:has(> .samples-table) { padding-inline: var(--space-4); }
+  .table-scroll > .samples-table { display: block; min-width: 0; }
+  .samples-table > thead, .samples-table > tbody { display: block; }
+  .samples-table > * > tr {
+    display: grid;
+    grid-template-columns: 5.5rem minmax(0, 1fr) auto;
+    grid-template-rows: repeat(4, auto) 1fr;
+    grid-template-areas:
+      "sample date method"
+      "sample place place"
+      "actions host host"
+      "actions collectors collectors"
+      "actions specimens specimens";
+    gap: 0 var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .samples-table > * > tr > * { padding: 0; border: 0; text-align: left; }
+  .samples-table > thead > tr > * { min-height: 1.75rem; } /* room for a finger between one menu and the next */
+  .samples-table .align-number details.col-menu > summary { justify-content: flex-start; }
+  .samples-table .at-actions { grid-area: actions; }
+  .samples-table .at-sample { grid-area: sample; }
+  .samples-table .at-date { grid-area: date; }
+  .samples-table .at-place { grid-area: place; }
+  .samples-table .at-host { grid-area: host; }
+  .samples-table .at-collectors { grid-area: collectors; }
+  .samples-table .at-method { grid-area: method; }
+  .samples-table .at-specimens { grid-area: specimens; }
+}
+
 /* A single column of fields — the shape of every edit form here. Narrower
    than the content column, because a long text input is harder to read, not
    easier. */
@@ -349,10 +385,26 @@ main > .table-bar {
   .table-bar .download-menu { position: static; }
   .download-menu > .menu-panel { left: var(--space-4); right: var(--space-4); width: auto; max-width: none; }
 }
+/* On a phone the buttons start at the page's margin, whichever end they belong to, and are narrow enough for Download
+   and Upload to share a line (beeline-q13w). */
+@media (max-width: 40rem) {
+  main > .table-bar { padding-inline: var(--space-4); justify-content: flex-start; }
+  .table-bar-left:empty { display: none; }
+  .table-bar-left { flex-basis: 100%; }
+  .table-bar-right { margin-left: 0; justify-content: flex-start; }
+  .table-bar-left, .table-bar-right { gap: var(--space-2); }
+  .table-bar .button { padding-inline: var(--space-2-5); }
+}
 /* The search box on a line of its own, wide enough for its whole placeholder (491 px of text at 16 px, plus 24 px of
    padding and the 44 px button, with room to spare), never wider than the column or the window. */
 .search-line { margin-bottom: var(--space-3); }
 .search-line .search { flex: none; width: 100%; max-width: 38rem; }
+/* On a phone the placeholder does not fit and was cut off mid-word, so the same words stand under the box (beeline-p2p0). */
+.search-hint { display: none; }
+@media (max-width: 40rem) {
+  .search-line .search input::placeholder { color: transparent; }
+  .search-hint { display: block; }
+}
 
 /* Fields pair a label with its control and an optional hint. */
 .field { margin-bottom: var(--space-3); }

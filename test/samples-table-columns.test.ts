@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import type { InatClient } from "../src/app/auth.js";
 import { createKysely } from "../src/db.js";
@@ -134,7 +135,7 @@ describe("the Samples table's columns", () => {
     const labels = ["Sample", "Date", "Collectors", "Place and program", "Host plant", "Method", "Specimens"];
     expect(heads).toHaveLength(labels.length + 1);
     // The button's column is named for a screen reader and has no visible heading.
-    expect(html).toContain(`<th aria-label="${copy.colActions}"></th>`);
+    expect(html).toContain(`<th class="at-actions" aria-label="${copy.colActions}"></th>`);
     labels.forEach((label, i) => expect(heads[i + 1]!.startsWith(label), label).toBe(true));
     expect(html).not.toContain("inat-logo.png");
     expect(rowOf(html, "NET-1").match(/<td/g)).toHaveLength(labels.length + 1);
@@ -325,5 +326,25 @@ describe("the row of actions above the table", () => {
     const wrens = await text(wrenApp, "/samples?scope=all");
     expect(leftOf(wrens)).not.toContain("/trap-samples/new");
     expect(wrens).not.toContain("/trap-samples/new");
+  });
+});
+
+describe("the table on a phone (beeline-3gn1)", () => {
+  it("gives every heading and cell a place in the stacked row, and every place a rule", async () => {
+    const { staff, text } = await setup();
+    const html = await text(staff, "/samples?scope=all");
+    const table = html.split('<table class="samples-table">')[1]!.split("</table>")[0]!;
+    const areas = ["actions", "sample", "date", "collectors", "place", "host", "method", "specimens"];
+    const placesIn = (row: string, tag: string) => row.split(`<${tag}`).slice(1).map((cell) => areas.find((a) => cell.split(">")[0]!.includes(`at-${a}`)));
+    expect(placesIn(table.split("</thead>")[0]!.replace("<thead>", ""), "th")).toEqual(areas);
+    expect(placesIn(table.split("<tbody>")[1]!.split("</tr>")[0]!, "td")).toEqual(areas);
+    const css = await readFile("src/app/static/components.css", "utf8");
+    for (const area of areas) expect(css).toContain(`.samples-table .at-${area} { grid-area: ${area}; }`);
+  });
+
+  it("writes what can be searched under the box, for where the placeholder does not fit (beeline-p2p0)", async () => {
+    const { staff, text } = await setup();
+    const html = await text(staff, "/samples?scope=all");
+    expect(html).toContain(`<p class="field-hint search-hint" aria-hidden="true">${en.listings.filters.searchHint}</p>`);
   });
 });

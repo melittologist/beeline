@@ -18,6 +18,8 @@ export type Align = "text" | "number" | "date" | "code";
 const alignClass = (align: Align | undefined): string | undefined =>
   align === undefined || align === "text" ? undefined : `align-${align}`;
 
+const areaClass = (area: string | undefined): string | undefined => (area === undefined ? undefined : `at-${area}`);
+
 const joinClass = (...names: Array<string | undefined>): string | undefined => {
   const joined = names.filter((n) => n !== undefined && n !== "").join(" ");
   return joined === "" ? undefined : joined;
@@ -44,6 +46,12 @@ export interface TableColumn {
   heading?: Child;
   /** The heading is this accessible name only; nothing is drawn. */
   hidden?: boolean;
+  /**
+   * In a table with a `stacked` class, the column's place in a row laid out
+   * on a phone: a grid area of that class's (components.css, `.at-*`). The
+   * heading and the cells take the same place.
+   */
+  area?: string;
 }
 
 const isSpec = (column: Child | TableColumn): column is TableColumn =>
@@ -65,7 +73,10 @@ const isSpec = (column: Child | TableColumn): column is TableColumn =>
  * next one.
  */
 export function DataTable<Row = never>(
-  props:
+  props: {
+    /** A class whose rows are stacked into blocks on a phone, rather than scrolled sideways (components.css). */
+    stacked?: string;
+  } & (
     | {
         /** Heading cells. A column with no heading (an actions column) passes "". */
         columns: ReadonlyArray<Child | TableColumn>;
@@ -78,17 +89,18 @@ export function DataTable<Row = never>(
         columns: ReadonlyArray<CellColumn<Row>>;
         rows: ReadonlyArray<Row>;
         children?: undefined;
-      },
+      }
+  ),
 ) {
   const { columns } = props;
   return (
     <div class="table-scroll">
-      <table>
+      <table class={props.stacked}>
         <thead>
           <tr>
             {columns.map((column) => {
               if (!isSpec(column)) return <th>{column}</th>;
-              const cls = alignClass(column.align);
+              const cls = joinClass(alignClass(column.align), areaClass(column.area));
               if (column.hidden) return <th class={cls} aria-label={column.label} />;
               if (column.menu === undefined) return <th class={cls}>{column.heading ?? column.label}</th>;
               const current = currentOrder(column.menu.sort, column.menu.moreSorts);
@@ -110,7 +122,7 @@ export function DataTable<Row = never>(
             : props.rows.map((row) => (
                 <tr>
                   {(props.columns as ReadonlyArray<CellColumn<Row>>).map((column) => (
-                    <td class={joinClass(alignClass(column.align), column.cellClass)}>{column.cell(row)}</td>
+                    <td class={joinClass(alignClass(column.align), column.cellClass, areaClass(column.area))}>{column.cell(row)}</td>
                   ))}
                 </tr>
               ))}
