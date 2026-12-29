@@ -1388,9 +1388,13 @@ describe("a sample whose observation names no place", () => {
     expect(await count("SELECT count(*) FROM qc_finding WHERE rule_name = 'locality_format'")).toBe(1);
   });
 
-  test("a sample from a settled season takes the name too, and keeps it", async () => {
+  test("a sample from a settled season is given no name, but one that has its name keeps it", async () => {
     await promoteWith(obs(7, { place_guess: COARSE, observed_on: `${SETTLED_SEASON}-07-14` }), "Clarno");
     expect(await count("SELECT count(*) FROM settled_sample")).toBe(1);
+    expect(await locality()).toEqual([null]);
+    // As the night its season settled would find it.
+    await conn.run("UPDATE sample SET locality = 'Clarno'");
+    await promoteObservations(conn);
     expect(await locality()).toEqual(["Clarno"]);
   });
 

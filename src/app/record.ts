@@ -214,10 +214,10 @@ export interface SampleDetail {
   /** The locality the observation yields, or null where it names no usable place; withheld where the location is. */
   observation_locality: string | null;
   /**
-   * Why Beeline's name for the point was chosen, where the sample carries that name because its observation names no
-   * usable place (sample_locality_from_point, beeline-pimo). Null for any other sample, and where the location is withheld.
+   * Whether the sample carries Beeline's name for its point, because its observation names no usable place
+   * (sample_locality_from_point, beeline-pimo). False where the location is withheld.
    */
-  locality_from_point: LocalityBasis | null;
+  locality_from_point: boolean;
   /** Coordinates staff set over the observation's (beeline-942), same shape. */
   location_override: LocationOverride | null;
   /** A floral host staff set over the observation's, or said there is none (beeline-hlay), same shape. */
@@ -600,16 +600,16 @@ async function localityObservationNow(db: Kysely<Database>, sampleId: number): P
 }
 
 /** What the observation yields as a locality, and, where it yields none, whether the sample carries the name of its point instead. */
-async function localityOrigin(db: Kysely<Database>, sampleId: number): Promise<{ observation_locality: string | null; locality_from_point: LocalityBasis | null }> {
+async function localityOrigin(db: Kysely<Database>, sampleId: number): Promise<{ observation_locality: string | null; locality_from_point: boolean }> {
   const observed = await sql<{ locality: string | null }>`
     SELECT ol.locality FROM sample s JOIN observation_locality ol ON ol.inat_id = s.inat_observation_id
     WHERE s.entity_id = ${sampleId}`.execute(db);
   const observation_locality = observed.rows[0]?.locality ?? null;
-  if (observation_locality !== null) return { observation_locality, locality_from_point: null };
-  const point = await sql<{ basis: LocalityBasis | null }>`
-    SELECT p.basis FROM sample_locality_from_point p JOIN sample s ON s.entity_id = p.sample_id
+  if (observation_locality !== null) return { observation_locality, locality_from_point: false };
+  const point = await sql`
+    SELECT 1 FROM sample_locality_from_point p JOIN sample s ON s.entity_id = p.sample_id
     WHERE p.sample_id = ${sampleId} AND p.locality = s.locality`.execute(db);
-  return { observation_locality, locality_from_point: point.rows[0]?.basis ?? null };
+  return { observation_locality, locality_from_point: point.rows.length > 0 };
 }
 
 /** What the observation now names as the host, where it has moved on from both what the sample held and what staff set; asked only of a sample with a host set in Beeline. */
@@ -725,7 +725,7 @@ async function hydrate(db: Kysely<Database>, raw: RawSample): Promise<SampleDeta
             reason: override_reason,
             observation_now: await localityObservationNow(db, Number(row.sample_id)),
           },
-    ...(hidden ? { observation_locality: null, locality_from_point: null } : await localityOrigin(db, Number(row.sample_id))),
+    ...(hidden ? { observation_locality: null, locality_from_point: false } : await localityOrigin(db, Number(row.sample_id))),
     // As the locality's is: a reason is free text and can say where the plant was.
     host_override: hidden || !host_overridden
       ? null

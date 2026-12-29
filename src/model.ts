@@ -1022,7 +1022,6 @@ export interface SampleLocalityFromPointView {
   sample_id: number;
   /** Null until the point is named. */
   locality: string | null;
-  basis: LocalityBasis | null;
 }
 
 /** schema/172: the best candidate (rank 1), where it is still about the sample's point. */

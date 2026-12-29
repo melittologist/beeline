@@ -201,7 +201,7 @@ describe("Check iNaturalist now", () => {
     // Its page says who named it, and does not call the name iNaturalist's.
     const [[sampleId]] = (await rows(conn, "SELECT entity_id FROM sample WHERE inat_observation_id = 1")) as [[number]];
     const page = await (await app.request(`/samples/${sampleId}`)).text();
-    expect(page).toContain("iNaturalist gives no usable locality, so Beeline named this one from the coordinates: the locality of other samples here.");
+    expect(page.replaceAll("&#39;", "'")).toContain(en.record.sample.localityFromPoint);
     expect(page).toContain('<option value="Finley NWR"');
     expect(page).not.toMatch(/<option value="Finley NWR"[^>]*>[^<]*iNaturalist/);
     // The front page offers it in the Place column's pencil, among the names the sample's point has.

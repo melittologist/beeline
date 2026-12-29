@@ -300,9 +300,7 @@ export function SampleFacts({
           {/* The EPA ecoregion the point lies in (beeline-l5so): a plain fact. */}
           {sample.ecoregion === null ? null : <Meta block>{s.inEcoregion(sample.ecoregion)}</Meta>}
           {/* So does a name Beeline gave because iNaturalist names no place (beeline-pimo). */}
-          {sample.locality_from_point === null ? null : (
-            <Meta block>{s.localityFromPoint(m.suggestedLocality.basis[sample.locality_from_point])}</Meta>
-          )}
+          {sample.locality_from_point ? <Meta block>{s.localityFromPoint}</Meta> : null}
           {/* A staff-set locality carries its provenance beside it, as the
               coordinates carry theirs (beeline-649): who, why, and what
               iNaturalist says now where the observation has moved on. */}

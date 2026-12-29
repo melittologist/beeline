@@ -16,25 +16,28 @@
 -- here, since its locality is what its labels say. Neither is one whose
 -- observation is no longer a collection record (observation_sample_candidate,
 -- schema/108): a volunteer who sets the count back to zero is reworking it.
--- Samples of every season are here, because the rule this belongs to does not
--- look at the season: a sample would otherwise lose its name on the night its
--- season settles.
+-- A sample with no locality is given one only while its season is active
+-- (Peter, 2026-12-29): the point is to let it print, and a settled sample
+-- prints only when staff release it. A sample given its name in time is still
+-- here after its season settles, since it has a locality, and so keeps it.
 --
 -- The locality is NULL where Beeline has no name for the point yet: a sample
 -- made tonight, or one whose point has just moved. Those rows are kept because
 -- src/derive-locality.ts must know that such a sample's locality is Beeline's
 -- own or nothing, never a name a person used for the place.
 --
--- The two exclusions are outer joins, not NOT EXISTS. With NOT EXISTS, DuckDB
+-- The exclusions are outer joins, not NOT EXISTS. With NOT EXISTS, DuckDB
 -- 2.0.1 failed with an internal error, which closes the store for the whole
 -- process, on any query that joined this view to printed_sample.
 CREATE VIEW sample_locality_from_point AS
-SELECT s.entity_id AS sample_id, sug.locality, sug.basis
+SELECT s.entity_id AS sample_id, sug.locality
 FROM sample s
 JOIN observation_sample_candidate c ON c.inat_id = s.inat_observation_id
 LEFT JOIN observation_locality ol ON ol.inat_id = s.inat_observation_id
 LEFT JOIN sample_locality_suggestion_current sug ON sug.sample_id = s.entity_id
 LEFT JOIN printed_sample ps ON ps.sample_id = s.entity_id
 LEFT JOIN sample_locality_override o ON o.sample_id = s.entity_id
-WHERE ol.locality IS NULL AND ps.sample_id IS NULL AND o.sample_id IS NULL;
-COMMENT ON VIEW sample_locality_from_point IS 'Unprinted samples whose observation is a collection record but names no usable place, and whose locality no person set, beside the name Beeline gives their coordinates (NULL until the point is named), which is the locality they carry (beeline-pimo). Read by the rule that makes a locality follow its observation (ingest/mint-samples.sql), and applied again once localities are named (src/derive-locality.ts).';
+LEFT JOIN settled_sample settled ON settled.sample_id = s.entity_id
+WHERE ol.locality IS NULL AND ps.sample_id IS NULL AND o.sample_id IS NULL
+  AND (settled.sample_id IS NULL OR s.locality IS NOT NULL);
+COMMENT ON VIEW sample_locality_from_point IS 'Unprinted samples whose observation is a collection record but names no usable place, and whose locality no person set, except a sample of a settled season that has no locality, beside the name Beeline gives their coordinates (NULL until the point is named), which is the locality they carry (beeline-pimo). Read by the rule that makes a locality follow its observation (ingest/mint-samples.sql), and applied again once localities are named (src/derive-locality.ts).';
