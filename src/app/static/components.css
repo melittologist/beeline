@@ -216,6 +216,7 @@ button.compact-button {
    makes the wrapper the containing block of the fixed menu panels, which would then be placed inside it and clipped. */
 .table-scroll { position: relative; }
 .table-scroll table { min-width: 36rem; }
+.table-scroll > .narrow-table { min-width: 0; }
 main > .table-scroll {
   grid-column: full;
   padding-inline: var(--space-6);

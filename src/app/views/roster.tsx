@@ -27,6 +27,8 @@ import type { Child } from "hono/jsx";
 import type { KeyListing } from "../api-keys.js";
 import type { PersonRegistration } from "../registrations.js";
 import { EXPERT_REASON_MAX, type ExpertStanding } from "../../expert-determiners.js";
+import type { TrapSamplingStanding } from "../../trap-sampling.js";
+import { TrapSamplingCard } from "./trap-samplers.js";
 import { KeysTable } from "./keys.js";
 import { PeopleTabs } from "./people-tabs.js";
 import {
@@ -752,6 +754,7 @@ export function PersonPage({
   mailing = null,
   registration,
   expert,
+  trapSampling,
   now,
   notice,
   problem,
@@ -772,6 +775,8 @@ export function PersonPage({
   registration: PersonRegistration;
   /** Whether they are an expert determiner, and why (beeline-kgyd.16). */
   expert: ExpertStanding;
+  /** Whether they may enter trap samples, and why (beeline-3vs.1). */
+  trapSampling: TrapSamplingStanding;
   now: Date;
   notice?: string;
   problem?: string;
@@ -941,6 +946,8 @@ export function PersonPage({
       <LabelsCard m={m} person={person} mailing={mailing} action={action} />
 
       <ExpertCard m={m} expert={expert} action={action} />
+
+      <TrapSamplingCard m={m} standing={trapSampling} action={action} />
 
       {/* Beside membership, which it is easily mistaken for and is not:
           where somebody belongs, against whose work they take up

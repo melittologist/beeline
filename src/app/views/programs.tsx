@@ -4,6 +4,7 @@ import { PROGRAM_PHOTOS } from "../program-photos.js";
 import { programDataHref, programHref, type ProgramDetail, type ProgramLead, type ProgramSummary } from "../programs.js";
 import { EMPTY_ROSTER_QUERY, rosterHref } from "../roster.js";
 import { ATLAS_IDENTITY } from "../theme/atlas.js";
+import { TRAP_SAMPLERS_HREF } from "./trap-samplers.js";
 import {
   Absent,
   AtlasMark,
@@ -198,12 +199,15 @@ export function ProgramPage({
   program,
   admin,
   dataTab,
+  trapSamplers = false,
   newsletters = [],
 }: {
   m: Messages;
   program: ProgramDetail;
   admin: boolean;
   dataTab: boolean;
+  /** Whether the reader decides who may enter trap samples (src/trap-sampling.ts), and so is given the link. */
+  trapSamplers?: boolean;
   /** The newsletters the reader may read (src/app/newsletters.ts); the page links to each. */
   newsletters?: Newsletter[];
 }) {
@@ -244,6 +248,14 @@ export function ProgramPage({
         </>
       )}
       <Contact m={m} program={program} admin={admin} />
+      {trapSamplers && (
+        <>
+          <h2>{m.trapSamplers.cardHeading}</h2>
+          <p>
+            <a href={TRAP_SAMPLERS_HREF}>{m.trapSamplers.link}</a>
+          </p>
+        </>
+      )}
       <Labels m={m} program={program} />
       <Seasons m={m} program={program} admin={admin} />
       {program.ecdysis.length > 0 && (

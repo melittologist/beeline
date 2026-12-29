@@ -80,6 +80,8 @@ export function DataTable<Row = never>(
      * treating a table as one when CSS changes how it is displayed.
      */
     stacked?: "samples" | "specimens";
+    /** A table of two short columns, which fits a phone as it is: no least width, so it never scrolls sideways. */
+    narrow?: boolean;
   } & (
     | {
         /** Heading cells. A column with no heading (an actions column) passes "". */
@@ -100,7 +102,7 @@ export function DataTable<Row = never>(
   const role = (name: "table" | "rowgroup" | "row" | "columnheader" | "cell") => (props.stacked === undefined ? undefined : name);
   return (
     <div class="table-scroll">
-      <table class={props.stacked && `stacked-table ${props.stacked}-table`} role={role("table")}>
+      <table class={props.stacked ? `stacked-table ${props.stacked}-table` : props.narrow ? "narrow-table" : undefined} role={role("table")}>
         <thead role={role("rowgroup")}>
           <tr role={role("row")}>
             {columns.map((column) => {

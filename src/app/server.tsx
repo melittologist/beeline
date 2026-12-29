@@ -100,7 +100,7 @@ import { UploadPreview, UploadProblem, UploadUndo, Uploads, uploadHref, uploadPa
 import { specimenWorkbook } from "./specimen-workbook.js";
 import { samplesFileRow, samplesWorkbook } from "./sample-workbook.js";
 import { SAMPLES_UNITS, planSamples, type SamplesUnit } from "./samples-upload-plan.js";
-import { readPeople } from "../collector-match.js";
+import { matchName, readPeople } from "../collector-match.js";
 import { changedNames, checkChoices, describePeople, displayNameOf, newPersonRows, readLinkedCollectors, readLinks, resolveOther, writeLink, type ChosenName, type CollectorChoice, type CollectorRefusal, type PersonChoice } from "./samples-upload-collectors.js";
 import { APPLY_JOB, claimUpload, clearStopped, digestOf, readOutcomes, rowsToApply, settleUndone, unitsToApply } from "./samples-upload-apply.js";
 import {
@@ -196,6 +196,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
+import { decideTrapSampling, listTrapSamplers, mayDecideTrapSampling, trapSamplingStanding } from "../trap-sampling.js";
 import { applyExpertMarks, decideExpert, expertStanding, listExperts, markableNode, type MarkChange } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
@@ -270,6 +271,7 @@ import {
   type TrapSampleForm,
 } from "../trap-sample.js";
 import { TrapSampleDelete, TrapSampleFormPage } from "./views/trap-sample.js";
+import { TRAP_SAMPLERS_HREF, TrapSamplersPage } from "./views/trap-samplers.js";
 import { deploymentPath } from "../deployment-path.js";
 import { SampleEditForm } from "./views/sample-edit.js";
 import {
@@ -2535,7 +2537,7 @@ export function createApp({
     for (const newsletter of await newslettersOf(db, program.code)) {
       if (await mayReadNewsletter(db, newsletter, dataPersonOf(c))) readable.push(newsletter);
     }
-    return c.html(await page(c, program.name, <ProgramPage m={m} program={program} admin={c.get("admin")} dataTab={dataTab} newsletters={readable} />));
+    return c.html(await page(c, program.name, <ProgramPage m={m} program={program} admin={c.get("admin")} dataTab={dataTab} trapSamplers={await mayDecideTrapSampling(db, dataPersonOf(c), c.get("admin"))} newsletters={readable} />));
   });
 
   // Staff set the address a program gives for questions. Admin-gated, and
@@ -4835,6 +4837,7 @@ export function createApp({
           }
           registration={await registrationOf(db, person.person_id)}
           expert={await expertStanding(db, person.person_id)}
+          trapSampling={await trapSamplingStanding(db, person.person_id)}
           now={new Date()}
           notice={notice}
           problem={problem}
@@ -5392,6 +5395,21 @@ export function createApp({
 
   // Whether their labels are mailed or kept in the lab (beeline-w8ab.4).
   // Admin only, and refused while viewing as somebody else, as every write is.
+  /** Decide whether a person may enter trap samples, and what to tell whoever decided. Called inside a turn. */
+  const trapSamplingAnswer = async (
+    m: Messages,
+    person: { person_id: number; display_name: string },
+    granted: boolean,
+    decidedBy: string,
+  ): Promise<{ notice?: string; problem?: string }> => {
+    const t = m.trapSamplers;
+    const name = person.display_name;
+    const decided = await decideTrapSampling(db, { personId: person.person_id, granted, decidedBy });
+    if (!decided.ok) return { problem: decided.refusal === "always" ? t.always(name) : m.people.notFound };
+    if (decided.outcome === "unchanged") return { notice: granted ? t.unchangedAllowed(name) : t.unchangedStopped(name) };
+    return { notice: granted ? t.savedAllowed(name) : t.savedStopped(name) };
+  };
+
   app.post("/people/:id/mailing", async (c) => {
     if (c.get("acting").impersonating) return c.text(c.get("m").errors.readOnlyImpersonating, 403);
     if (!c.get("admin")) return c.text("Admins only.", 403);
@@ -5455,6 +5473,56 @@ export function createApp({
     if (!decided.ok && decided.refusal === "taxon_rank") return showPerson(c, undefined, m.people.expertTaxonRank(decided.rank, decided.name));
     if (!decided.ok) return errorResponse(c, "notFound", { message: m.people.notFound });
     return showPerson(c, decided.outcome === "unchanged" ? m.people.expertUnchanged : choice === "yes" ? m.people.expertSavedMark(named) : m.people.expertSavedRemoved(named));
+  });
+
+  // Whether they may enter trap samples (beeline-3vs.1); the page for staff and leads is /trap-samples/people.
+  app.post("/people/:id/trap-sampling", async (c) => {
+    const m = c.get("m");
+    if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
+    if (!c.get("admin")) return c.text("Admins only.", 403);
+    const granted = text(await c.req.formData(), "granted");
+    if (granted !== "yes" && granted !== "no") return c.text("granted must be yes or no.", 400);
+    const answer = await oneDecisionAtATime(async () => {
+      const person = await personFromUrl(c);
+      return person === null ? null : trapSamplingAnswer(m, person, granted === "yes", c.get("session").login);
+    });
+    if (answer === null) return errorResponse(c, "notFound", { message: m.people.notFound });
+    return showPerson(c, answer.notice, answer.problem);
+  });
+
+  // Who may enter trap samples, for staff and the leads of any program (beeline-3vs.1). Asked of whoever is signed in,
+  // as a program's Data tab is, and never of a person they act for. Everybody else is told there is no such page.
+  const trapSamplersPage = async (c: Context<AppEnv>, shown: { typed?: string; notice?: string; problem?: string } = {}, status: 200 | 400 = 200) => {
+    const m = c.get("m");
+    const people = await db.selectFrom("person").select("display_name").distinct().orderBy("display_name").execute();
+    const choices = people.map((p) => ({ value: p.display_name }));
+    return c.html(await page(c, m.trapSamplers.title, <TrapSamplersPage m={m} people={await listTrapSamplers(db)} choices={choices} {...shown} />), status);
+  };
+
+  app.get(TRAP_SAMPLERS_HREF, async (c) => {
+    if (!(await mayDecideTrapSampling(db, dataPersonOf(c), c.get("admin")))) return errorResponse(c, "notFound");
+    return trapSamplersPage(c);
+  });
+
+  app.post(TRAP_SAMPLERS_HREF, async (c) => {
+    const m = c.get("m");
+    if (!(await mayDecideTrapSampling(db, dataPersonOf(c), c.get("admin")))) return errorResponse(c, "notFound");
+    if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
+    if (conn === undefined) return c.text("This instance cannot change who enters trap samples.", 503);
+    const form = await c.req.formData();
+    const granted = text(form, "granted");
+    if (granted !== "yes" && granted !== "no") return c.text("granted must be yes or no.", 400);
+    const typed = text(form, "person").trim();
+    if (typed === "") return trapSamplersPage(c, { problem: m.trapSamplers.nameMissing }, 400);
+    const answer = await oneDecisionAtATime(async () => {
+      // Asked again inside the turn: a decision that waited may follow one that took the lead away.
+      if (!(await mayDecideTrapSampling(db, dataPersonOf(c), c.get("admin")))) return null;
+      const found = await matchName(conn, typed, await readPeople(conn), c.get("admin"));
+      if (typeof found === "string") return { problem: m.trapSamplers.notFound(found), typed };
+      return trapSamplingAnswer(m, found, granted === "yes", c.get("session").login);
+    });
+    if (answer === null) return errorResponse(c, "notFound");
+    return trapSamplersPage(c, answer, answer.problem === undefined ? 200 : 400);
   });
 
   app.post("/people/:id/membership", (c) => decide(c, (form) => [["home_atlas", text(form, "home_atlas")]]));
