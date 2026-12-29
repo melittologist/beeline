@@ -251,7 +251,7 @@ async function createMacros(conn: Conn): Promise<void> {
 /**
  * Of a sample `s`: its locality is not one Beeline gave it (beeline-pimo). Beeline's own names are not evidence of what
  * people call a place: one would come back as a name its collector had used, and stay when the point moved or a better
- * gazetteer arrived.
+ * gazetteer arrived. Once the sample's labels print, the name is on its collector's labels, and counts.
  */
 const NOT_GIVEN_BY_BEELINE = "NOT EXISTS (SELECT 1 FROM sample_locality_from_point point WHERE point.sample_id = s.entity_id)";
 

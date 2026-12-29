@@ -1435,6 +1435,8 @@ describe("a sample whose observation names no place", () => {
     expect(await one("SELECT basis FROM sample_locality_suggestion_current")).toEqual(["town"]);
     await stage(obs(7, { place_guess: COARSE, geojson: { coordinates: [-123.3, 44.41], type: "Point" } }));
     await promoteObservations(conn);
+    // Not the old place's name beside the new coordinates, even if naming then fails.
+    expect(await locality()).toEqual([null]);
     expect(await deriveLocalities(conn, path)).toMatchObject({ named: 1, given: 1 });
     expect(await locality()).toEqual(["Finley NWR"]);
   });

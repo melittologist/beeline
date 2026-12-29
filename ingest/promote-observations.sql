@@ -101,3 +101,13 @@ SELECT c.sample_id, c.latitude, c.longitude, c.coordinate_uncertainty_m, c.sourc
 FROM observation_location_candidate c
 LEFT JOIN sample_location loc ON loc.sample_id = c.sample_id
 WHERE loc.sample_id IS NULL;
+
+-- A sample carrying the name Beeline gave its old point loses it as the point
+-- moves (sample_locality_from_point, schema/174, beeline-pimo): minting gave
+-- it that name before the coordinates above changed. It has no locality, so
+-- cannot print, until src/derive-locality.ts names the new point, which the
+-- nightly and "Check iNaturalist now" both do next.
+UPDATE sample SET locality = point.locality
+FROM sample_locality_from_point point
+WHERE sample.entity_id = point.sample_id
+  AND sample.locality IS DISTINCT FROM point.locality;
