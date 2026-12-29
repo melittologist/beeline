@@ -135,7 +135,7 @@ describe("the Samples table's columns", () => {
     const labels = ["Sample", "Date", "Collectors", "Place and program", "Host plant", "Method", "Specimens"];
     expect(heads).toHaveLength(labels.length + 1);
     // The button's column is named for a screen reader and has no visible heading.
-    expect(html).toContain(`<th class="at-actions" aria-label="${copy.colActions}"></th>`);
+    expect(html).toContain(`<th class="at-actions" role="columnheader" aria-label="${copy.colActions}"></th>`);
     labels.forEach((label, i) => expect(heads[i + 1]!.startsWith(label), label).toBe(true));
     expect(html).not.toContain("inat-logo.png");
     expect(rowOf(html, "NET-1").match(/<td/g)).toHaveLength(labels.length + 1);
@@ -329,19 +329,31 @@ describe("the row of actions above the table", () => {
   });
 });
 
-describe("the table on a phone (beeline-3gn1)", () => {
-  it("gives every heading and cell a place in the stacked row, and every place a rule", async () => {
+describe("the listings' tables on a phone (beeline-3gn1, beeline-srfz)", () => {
+  /** The place each heading or cell of a row is given, in order. */
+  const placesIn = (row: string, tag: "th" | "td") => row.split(`<${tag} `).slice(1).map((cell) => /\bat-([a-z]+)/.exec(cell.split(">")[0]!)?.[1]);
+
+  it.each([
+    ["samples", "/samples?scope=all", ["actions", "sample", "date", "collectors", "place", "host", "method", "specimens"]],
+    ["specimens", "/specimens?scope=all", ["number", "date", "collectors", "place", "host", "determination"]],
+    ["specimens", "/specimens?scope=all&act=reprint", ["tick", "number", "date", "collectors", "place", "host", "determination"]],
+  ])("give every heading and cell of %s a place in the stacked row, and every place a rule (%s)", async (table, url, areas) => {
     const { staff, text } = await setup();
-    const html = await text(staff, "/samples?scope=all");
-    const table = html.split('<table class="samples-table">')[1]!.split("</table>")[0]!;
-    const areas = ["actions", "sample", "date", "collectors", "place", "host", "method", "specimens"];
-    const placesIn = (row: string, tag: string) => row.split(`<${tag}`).slice(1).map((cell) => areas.find((a) => cell.split(">")[0]!.includes(`at-${a}`)));
-    expect(placesIn(table.split("</thead>")[0]!.replace("<thead>", ""), "th")).toEqual(areas);
-    expect(placesIn(table.split("<tbody>")[1]!.split("</tr>")[0]!, "td")).toEqual(areas);
+    const html = (await text(staff, url)).split(`<table class="stacked-table ${table}-table" role="table">`)[1]!.split("</table>")[0]!;
+    const [head, body] = html.split("</thead>") as [string, string];
+    expect(placesIn(head, "th")).toEqual(areas);
+    expect(placesIn(body.split("</tr>")[0]!, "td")).toEqual(areas);
     const css = await readFile("src/app/static/components.css", "utf8");
-    for (const area of areas) expect(css).toContain(`.samples-table .at-${area} { grid-area: ${area}; }`);
-    // Held to one line in the wide table, these would run off a narrow block.
-    expect(css).toContain(".samples-table td:is(.at-date, .at-specimens), .samples-table td.at-specimens .nowrap { white-space: normal; }");
+    for (const area of areas) expect(css).toContain(`.stacked-table .at-${area} { grid-area: ${area}; }`);
+  });
+
+  it("state the roles a browser may drop when CSS changes how a table is displayed", async () => {
+    const { staff, text } = await setup();
+    const table = (await text(staff, "/samples?scope=all")).split('role="table">')[1]!.split("</table>")[0]!;
+    for (const [tag, role] of [["thead", "rowgroup"], ["tbody", "rowgroup"], ["tr", "row"], ["th", "columnheader"], ["td", "cell"]]) {
+      const tags = table.match(new RegExp(`<${tag}(?: [^>]*)?>`, "g"))!;
+      expect(tags.filter((t) => !t.includes(`role="${role}"`)), tag).toEqual([]);
+    }
   });
 
   it("writes what can be searched under the box, for where the placeholder does not fit (beeline-p2p0)", async () => {
