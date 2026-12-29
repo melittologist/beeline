@@ -130,7 +130,7 @@ describe("the front page for a volunteer", () => {
     expect(rowOf(missing, "TRAP-1")).toContain(`<a class="button tonal" href="/samples/${ids.open}/trap"`);
     // A trap whose label is in a run, one an observation backs, and one somebody else observed: no button, not View.
     for (const number of ["TRAP-2", "OBS-1", "OBS-2"]) {
-      expect(rowOf(missing, number), number).toContain('<td class="actions"></td>');
+      expect(rowOf(missing, number), number).toContain('<td class="actions at-actions"></td>');
       expect(rowOf(missing, number), number).not.toContain(">View<");
     }
   });
