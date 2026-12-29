@@ -137,11 +137,15 @@ class DetermineGrid extends LitElement {
    */
   #pinned = new ResizeObserver(() => this.#clearPinned());
 
-  /** Which bar is pinned depends on the window's height (determine.css), which resizes neither bar. */
+  /** Which bar is pinned depends on the window's size and, on a phone, on whether anything is selected (determine.css); neither need resize a bar. */
   #clearPinned = () => {
-    const bar = [...this.querySelectorAll<HTMLElement>(".determine-pinned, .determine-bulk")].find((e) => getComputedStyle(e).position === "sticky");
+    const bar = this.#pinnedBar();
     document.documentElement.style.scrollPaddingTop = bar ? `${Math.ceil(bar.getBoundingClientRect().height) + 8}px` : "";
   };
+
+  #pinnedBar() {
+    return [...this.querySelectorAll<HTMLElement>(".determine-pinned, .determine-bulk")].find((e) => getComputedStyle(e).position === "sticky");
+  }
 
   override firstUpdated() {
     for (const e of this.querySelectorAll(".determine-pinned, .determine-bulk")) this.#pinned.observe(e);
@@ -515,6 +519,18 @@ class DetermineGrid extends LitElement {
     this.selection = sel.ids.has(id) ? deselect(sel, block, anchor) : selectMore(sel, block, anchor);
   }
 
+  /**
+   * On a phone the bar pins itself once something is selected (determine.css), so the row just ticked near the top of
+   * the window would be under it. If it is, the page scrolls until it is clear; anywhere else nothing moves.
+   */
+  #keepClear(e: Event) {
+    const row = (e.currentTarget as HTMLElement).closest("tr");
+    void this.updateComplete.then(() => {
+      const bar = this.#pinnedBar();
+      if (row && bar && row.getBoundingClientRect().top < bar.getBoundingClientRect().bottom) row.scrollIntoView({ block: "start" });
+    });
+  }
+
   #toggleAll(group: EntryRow[]) {
     const ids = group.map((r) => r.id);
     this.selection = ids.every((id) => this.selected.has(id)) ? deselect(this.selection, ids) : selectMore(this.selection, ids);
@@ -814,15 +830,18 @@ class DetermineGrid extends LitElement {
     const named = key !== null ? this.taxa.get(key) : undefined;
     const classes = [this.selected.has(r.id) ? "selected" : "", this.flash.has(r.id) ? "flash" : ""].join(" ");
     const name = this.named.has(r.id) ? `view-transition-name: ${rowTransitionName(r.id)}; view-transition-class: batch-row` : nothing;
-    return html`<tr data-row=${r.id} class=${classes} style=${name}>
-      <td class="tick">
+    return html`<tr role="row" data-row=${r.id} class=${classes} style=${name}>
+      <td role="cell" class="tick">
         <input type="checkbox" .checked=${this.selected.has(r.id)} ?disabled=${ro} aria-label=${t.tick(r.fieldNumber ?? t.noNumber)}
-          @click=${(e: MouseEvent) => this.#toggle(list, index, e.shiftKey)} />
+          @click=${(e: MouseEvent) => {
+            this.#toggle(list, index, e.shiftKey);
+            this.#keepClear(e);
+          }} />
       </td>
-      ${position !== null ? html`<td class="position meta">${m.format.number(position)}</td>` : nothing}
-      <td class="field-number">${r.fieldNumber ?? html`<span class="meta absent">${t.noNumber}</span>`}</td>
-      ${position !== null ? html`<td class="sample" title=${this.#sampleText(r)}>${this.#sampleText(r)}</td>` : nothing}
-      <td class="name">
+      ${position !== null ? html`<td role="cell" class="position meta">${m.format.number(position)}</td>` : nothing}
+      <td role="cell" class="field-number">${r.fieldNumber ?? html`<span class="meta absent">${t.noNumber}</span>`}</td>
+      ${position !== null ? html`<td role="cell" class="sample" title=${this.#sampleText(r)}>${this.#sampleText(r)}</td>` : nothing}
+      <td role="cell" class="name">
         ${this.editing === r.id
           ? html`<determine-taxon-picker autofocus label=${t.nameOf(number)}
               @pick=${(e: CustomEvent<PickerTaxon>) => {
@@ -837,13 +856,13 @@ class DetermineGrid extends LitElement {
               ${key !== null ? this.#name(key) : html`<span class="meta">${t.addName}</span>`}
             </button>`}
       </td>
-      <td>${this.#sexControl(cur.animalId, cur, (sex, caste) => {
+      <td role="cell" class="sex">${this.#sexControl(cur.animalId, cur, (sex, caste) => {
         this.#rowChanged(r);
         void this.#send([this.#next(r, { sex, caste })]);
       }, t.sexOf(number))}</td>
-      <td class="saved">${this.#saved(r)}</td>
+      <td role="cell" class="saved">${this.#saved(r)}</td>
       ${position !== null
-        ? html`<td class="tick"><button type="button" class="remove" ?disabled=${ro} aria-label=${d.batch.remove(r.fieldNumber ?? t.noNumber)}
+        ? html`<td role="cell" class="tick remove-cell"><button type="button" class="remove" ?disabled=${ro} aria-label=${d.batch.remove(r.fieldNumber ?? t.noNumber)}
             title=${d.batch.remove(r.fieldNumber ?? t.noNumber)} @click=${() => void this.#removeFromBatch([r.id])}>×</button></td>`
         : nothing}
     </tr>`;
@@ -883,7 +902,7 @@ class DetermineGrid extends LitElement {
     const same = n > 0 && currents.every((c) => c.sex === first?.sex && c.caste === first?.caste) ? first : null;
     const off = n === 0 || this.data.readOnly;
     return html`<div class="determine-bulk" ?data-empty=${n === 0}>
-      <span class="count">${n === 0 ? b.none : html`<strong>${b.ticked(n)}</strong>`}</span>
+      <span class="count">${n === 0 ? html`${b.none} <span class="determine-shift-hint">${b.shiftHint}</span>` : html`<strong>${b.ticked(n)}</strong>`}</span>
       <determine-taxon-picker numbers placeholder=${b.namePlaceholder(n)} label=${b.nameLabel} ?disabled=${off}
         @pick=${(e: CustomEvent<PickerTaxon>) => {
           this.taxa.set(e.detail.id, e.detail);
@@ -999,10 +1018,12 @@ class DetermineGrid extends LitElement {
     const controls = html`${this.#toolbar()}
       <p class="determine-message meta" role="status">${this.message}</p>
       ${this.#bulkBar()}`;
+    // The roles are stated because a phone lays the rows out as blocks (determine.css), and some browsers stop
+    // treating a table as one when CSS changes how it is displayed.
     return html`
       ${batch ? controls : html`<div class="determine-pinned">${controls}</div>`}
       <div class="table-scroll">
-        <table class=${batch ? "determine-grid batch" : "determine-grid"}>
+        <table role="table" class=${batch ? "determine-grid batch" : "determine-grid"}>
           <colgroup>
             <col class="tick" />
             ${batch ? html`<col class="position" />` : nothing}
@@ -1011,31 +1032,37 @@ class DetermineGrid extends LitElement {
             <col /><col class="sex" /><col class="saved" />
             ${batch ? html`<col class="tick" />` : nothing}
           </colgroup>
-          <thead>
-            <tr>
-              <th class="tick"><input type="checkbox" .checked=${allTicked} ?disabled=${this.data.readOnly || list.length === 0}
-                aria-label=${t.tickAll(list.length)} title=${t.tickAll(list.length)} @click=${() => this.#toggleAll(list)} /></th>
-              ${batch ? html`<th>${t.position}</th>` : nothing}
-              <th>${t.fieldNumber}</th>
-              ${batch ? html`<th>${t.sample}</th>` : nothing}
-              <th>${t.name}</th><th>${t.sex}</th><th>${t.saved}</th>
-              ${batch ? html`<th><span class="visually-hidden">${d.batch.emptyBatch}</span></th>` : nothing}
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" class="tick"><input type="checkbox" .checked=${allTicked} ?disabled=${this.data.readOnly || list.length === 0}
+                aria-label=${t.tickAll(list.length)} title=${t.tickAll(list.length)} @click=${(e: Event) => {
+                  this.#toggleAll(list);
+                  this.#keepClear(e);
+                }} /></th>
+              ${batch ? html`<th role="columnheader" class="position">${t.position}</th>` : nothing}
+              <th role="columnheader" class="field-number">${t.fieldNumber}</th>
+              ${batch ? html`<th role="columnheader" class="sample">${t.sample}</th>` : nothing}
+              <th role="columnheader" class="name">${t.name}</th><th role="columnheader" class="sex">${t.sex}</th><th role="columnheader" class="saved">${t.saved}</th>
+              ${batch ? html`<th role="columnheader" class="remove-cell"><span class="visually-hidden">${d.batch.emptyBatch}</span></th>` : nothing}
             </tr>
           </thead>
           ${batch
-            ? html`<tbody>
+            ? html`<tbody role="rowgroup">
                 ${shown.length === 0
-                  ? html`<tr><td colspan="8" class="meta">${d.batch.empty}</td></tr>`
+                  ? html`<tr role="row"><td role="cell" colspan="8" class="meta">${d.batch.empty}</td></tr>`
                   : shown.map((r, i) => this.#row(r, list, i, i + 1))}
               </tbody>`
             : shown.length === 0
-              ? html`<tbody><tr><td colspan="5" class="meta">${d.emptySeason}</td></tr></tbody>`
+              ? html`<tbody role="rowgroup"><tr role="row"><td role="cell" colspan="5" class="meta">${d.emptySeason}</td></tr></tbody>`
               : groups.map(
-                  (group) => html`<tbody>
-                    <tr class="sample-heading">
-                      <td class="tick"><input type="checkbox" .checked=${group.every((r) => this.selected.has(r.id))} ?disabled=${this.data.readOnly}
-                        aria-label=${t.tickSample} title=${t.tickSample} @click=${() => this.#toggleAll(group)} /></td>
-                      <td colspan="4">${this.#sampleHeading(group[0]!)}</td>
+                  (group) => html`<tbody role="rowgroup">
+                    <tr role="row" class="sample-heading">
+                      <td role="cell" class="tick"><input type="checkbox" .checked=${group.every((r) => this.selected.has(r.id))} ?disabled=${this.data.readOnly}
+                        aria-label=${t.tickSample} title=${t.tickSample} @click=${(e: Event) => {
+                          this.#toggleAll(group);
+                          this.#keepClear(e);
+                        }} /></td>
+                      <td role="cell" colspan="4">${this.#sampleHeading(group[0]!)}</td>
                     </tr>
                     ${group.map((r) => this.#row(r, list, index++, null))}
                   </tbody>`,
@@ -1059,6 +1086,7 @@ class DetermineGrid extends LitElement {
   }
 
   override updated() {
+    this.#clearPinned();
     this.#unavailable();
   }
 

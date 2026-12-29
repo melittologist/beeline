@@ -2288,7 +2288,9 @@ export const en = {
           : `Yours run ${list(spans.map((s) => `${s.first} to ${s.last} (${s.digits} digits)`))}.`,
     },
     bulk: {
-      none: "Select rows to identify multiple specimens at once. Hold Shift to select a block.",
+      none: "Select rows to identify multiple specimens at once.",
+      /** After `none`, only where there is a mouse, and so a keyboard. */
+      shiftHint: "Hold Shift to select a block.",
       ticked: (count: number) => `${n(count)} selected`,
       namePlaceholder: (count: number) => (count === 0 ? "Name them…" : count === 1 ? "Name it…" : `Name all ${n(count)}…`),
       named: (count: number, name: string) => `Named ${n(count)} ${name}.`,
