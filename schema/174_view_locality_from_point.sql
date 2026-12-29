@@ -24,13 +24,17 @@
 -- made tonight, or one whose point has just moved. Those rows are kept because
 -- src/derive-locality.ts must know that such a sample's locality is Beeline's
 -- own or nothing, never a name a person used for the place.
+--
+-- The two exclusions are outer joins, not NOT EXISTS. With NOT EXISTS, DuckDB
+-- 2.0.1 failed with an internal error, which closes the store for the whole
+-- process, on any query that joined this view to printed_sample.
 CREATE VIEW sample_locality_from_point AS
 SELECT s.entity_id AS sample_id, sug.locality, sug.basis
 FROM sample s
 JOIN observation_sample_candidate c ON c.inat_id = s.inat_observation_id
 LEFT JOIN observation_locality ol ON ol.inat_id = s.inat_observation_id
 LEFT JOIN sample_locality_suggestion_current sug ON sug.sample_id = s.entity_id
-WHERE ol.locality IS NULL
-  AND NOT EXISTS (SELECT 1 FROM printed_sample ps WHERE ps.sample_id = s.entity_id)
-  AND NOT EXISTS (SELECT 1 FROM sample_locality_override o WHERE o.sample_id = s.entity_id);
+LEFT JOIN printed_sample ps ON ps.sample_id = s.entity_id
+LEFT JOIN sample_locality_override o ON o.sample_id = s.entity_id
+WHERE ol.locality IS NULL AND ps.sample_id IS NULL AND o.sample_id IS NULL;
 COMMENT ON VIEW sample_locality_from_point IS 'Unprinted samples whose observation is a collection record but names no usable place, and whose locality no person set, beside the name Beeline gives their coordinates (NULL until the point is named), which is the locality they carry (beeline-pimo). Read by the rule that makes a locality follow its observation (ingest/mint-samples.sql), and applied again once localities are named (src/derive-locality.ts).';

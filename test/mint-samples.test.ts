@@ -1438,4 +1438,29 @@ describe("a sample whose observation names no place", () => {
     expect(await deriveLocalities(conn, path)).toMatchObject({ named: 1, given: 1 });
     expect(await locality()).toEqual(["Finley NWR"]);
   });
+
+  test("names Beeline gave do not make a landmark one that volunteers use", async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "beeline-from-point-")), "g.duckdb");
+    await buildTestGazetteer(path, "build-lake");
+    await conn.run("INSERT INTO person (display_name) VALUES ('Bo Netter')");
+    await conn.run("INSERT INTO inat_account (person_id, inat_user_id, login) SELECT entity_id, 200, 'bonets' FROM person WHERE display_name = 'Bo Netter'");
+    // Two collectors beside the lake, as test/derive-locality.test.ts has them, but neither wrote its name.
+    await stage(obs(7, { place_guess: COARSE, geojson: { coordinates: [-123.601, 44.701], type: "Point" } }));
+    await stage(obs(8, { place_guess: COARSE, geojson: { coordinates: [-123.599, 44.699], type: "Point" }, user: { id: 200, login: "bonets", name: "Bo Netter" } }));
+    await promoteObservations(conn);
+    await conn.run(
+      `INSERT INTO sample_locality_candidate (sample_id, rank, locality, basis, latitude, longitude, gazetteer_build, rule_version, derived_at)
+       SELECT sample_id, 1, 'Marys Peak Lake', 'feature', latitude, longitude, 'test', 1, current_timestamp FROM sample_location`,
+    );
+    await promoteObservations(conn);
+    expect(await rows(conn, "SELECT locality FROM sample")).toEqual([["Marys Peak Lake"], ["Marys Peak Lake"]]);
+    const away = await insertCleanSample(conn, { sample_number: "'3'" }, { latitude: "44.727", longitude: "-123.600" });
+    await deriveLocalities(conn, path);
+    expect(await rows(conn, `SELECT locality FROM sample_locality_candidate_current WHERE sample_id = ${away}`)).not.toContainEqual(["Marys Peak Lake"]);
+  });
+
+  test("the view can be joined to printed_sample, which once made DuckDB fail with an internal error", async () => {
+    await promoteWith(obs(7, { place_guess: COARSE }), "Clarno");
+    expect(await count("SELECT count(*) FROM sample_locality_from_point JOIN printed_sample USING (sample_id)")).toBe(0);
+  });
 });

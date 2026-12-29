@@ -249,6 +249,13 @@ async function createMacros(conn: Conn): Promise<void> {
 }
 
 /**
+ * Of a sample `s`: its locality is not one Beeline gave it (beeline-pimo). Beeline's own names are not evidence of what
+ * people call a place: one would come back as a name its collector had used, and stay when the point moved or a better
+ * gazetteer arrived.
+ */
+const NOT_GIVEN_BY_BEELINE = "NOT EXISTS (SELECT 1 FROM sample_locality_from_point point WHERE point.sample_id = s.entity_id)";
+
+/**
  * Features that are not towns (a lake, a pass, a landmark) whose name
  * volunteers have already written as the locality of samples within 10 km
  * of it, with how many samples and how many collectors: Takhlakh Lake. Read
@@ -266,6 +273,7 @@ async function usedFeatures(conn: Conn, G: string): Promise<void> {
     JOIN ${G}.feature f ON f.fold = fold_locality_name(s.locality)
       AND abs(f.lat - l.latitude) < 0.1 AND abs(f.lon - l.longitude) < lon_deg(11, l.latitude)
     WHERE s.locality IS NOT NULL AND hav_km(l.latitude, l.longitude, f.lat, f.lon) <= 10
+      AND ${NOT_GIVEN_BY_BEELINE}
     GROUP BY f.id`);
 }
 
@@ -295,9 +303,7 @@ async function usedLocalities(conn: Conn, G: string, near?: readonly LatLon[]): 
            CAST(floor(l.latitude / 0.02) AS INTEGER) AS cy, CAST(floor(l.longitude / 0.02) AS INTEGER) AS cx
     FROM sample s JOIN sample_location l ON l.sample_id = s.entity_id
     WHERE s.locality IS NOT NULL AND trim(s.locality) <> '' ${around}
-      -- Not a name Beeline gave (beeline-pimo): it would come back as one the collector had used, and stay when the
-      -- point moved or a better gazetteer arrived.
-      AND NOT EXISTS (SELECT 1 FROM sample_locality_from_point point WHERE point.sample_id = s.entity_id)`);
+      AND ${NOT_GIVEN_BY_BEELINE}`);
   await correctSpellings(conn, G, near);
 }
 
