@@ -329,7 +329,9 @@ tbody tr:hover { background: var(--md-sys-color-surface-variant); }
   .samples-table .at-actions { grid-area: actions; }
   .samples-table .at-sample { grid-area: sample; }
   .samples-table .at-date { grid-area: date; }
-  .samples-table td.at-date { white-space: normal; } /* a trap's range of dates wraps, rather than run into the method */
+  /* A trap's range of dates and a stage of the specimens ("100 identified by a volunteer") are held to one line in the
+     wide table; here they wrap, rather than run into the method or off the page. */
+  .samples-table td:is(.at-date, .at-specimens), .samples-table td.at-specimens .nowrap { white-space: normal; }
   .samples-table .at-place { grid-area: place; }
   .samples-table .at-host { grid-area: host; }
   .samples-table .at-collectors { grid-area: collectors; }

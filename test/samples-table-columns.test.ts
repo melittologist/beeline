@@ -340,6 +340,8 @@ describe("the table on a phone (beeline-3gn1)", () => {
     expect(placesIn(table.split("<tbody>")[1]!.split("</tr>")[0]!, "td")).toEqual(areas);
     const css = await readFile("src/app/static/components.css", "utf8");
     for (const area of areas) expect(css).toContain(`.samples-table .at-${area} { grid-area: ${area}; }`);
+    // Held to one line in the wide table, these would run off a narrow block.
+    expect(css).toContain(".samples-table td:is(.at-date, .at-specimens), .samples-table td.at-specimens .nowrap { white-space: normal; }");
   });
 
   it("writes what can be searched under the box, for where the placeholder does not fit (beeline-p2p0)", async () => {
