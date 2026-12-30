@@ -838,7 +838,7 @@ export function createApp({
     const acting = await resolveActing(db, session, c, admin, cookies);
     c.set("acting", acting);
     // Impersonation takes the admin surfaces away for the duration
-    // (beeline-jjt): every admin gate below — /people, /jobs, the scope
+    // (beeline-jjt): every admin gate below — /jobs, /exports, the scope
     // picker, staff reach on record pages — then answers as it would for the
     // volunteer, which is the point of looking. The real flag was consulted
     // once, to resolve the cookie at all, and is not needed again: stopping
@@ -2508,7 +2508,8 @@ export function createApp({
   // The programs (beeline-rrit). Read by everyone, like the taxonomy: totals,
   // the program's own leads and the address it gives for questions, and
   // nobody's records; the links into the listings and the roster are drawn
-  // for staff only. Addressed by code, which a rebuild does not redraw.
+  // for staff only, and the leads' names link to their pages for whoever may
+  // open them (`opensPeople`). Addressed by code, which a rebuild does not redraw.
   app.get("/programs", async (c) => {
     const m = c.get("m");
     return c.html(await page(c, m.programs.title, <ProgramIndex m={m} programs={await listPrograms(db)} admin={c.get("admin")} opensPeople={c.get("opensPeople")} />));
@@ -4761,7 +4762,9 @@ export function createApp({
   });
 
   // --- People: the roster, its binding evidence, and the staff decisions
-  // that change any of it. Admin-gated like /jobs. Every write goes to the
+  // that change any of it. The list and a person's page are open to staff and
+  // to program leads (`opensPeople`), who may decide there who enters trap
+  // samples; every other route is staff's. Every other write goes to the
   // overlay first and is applied from there, so what a rebuild replays is
   // exactly what the screen did — there is no second path into these rows. ---
   app.get("/people", async (c) => {
@@ -4774,6 +4777,8 @@ export function createApp({
       atlases.map((a) => a.code),
       programs.map((x) => x.code),
     );
+    // The account check is staff's, so its filter is not a lead's to ask for by address either.
+    if (!c.get("admin")) query.suspect = false;
     countListingView(rosterAttributes("page", query, viewer(c)));
     const listed = await listRoster(db, query);
     // Only on the unfiltered roster. The panel is about the store as a whole,

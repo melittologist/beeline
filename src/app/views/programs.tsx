@@ -23,7 +23,8 @@ import {
  * The programs (beeline-rrit): a listing, and one page per program saying
  * what Beeline knows about it. Read by everyone signed in, so every word comes
  * from the catalog; the links into the listings and the roster are drawn only
- * for staff, who are the only ones those pages would show everybody's to.
+ * for staff, who are the only ones those pages would show everybody's to. The
+ * leads' names link to their pages for staff and for other leads.
  */
 
 /** A records listing scoped to the program, as staff reach it. */

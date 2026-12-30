@@ -147,7 +147,7 @@ export interface PersonMailingEventTable {
 }
 
 /** schema/016: staff or a program lead letting a person enter trap samples, or stopping them; the latest per person decides. */
-export interface PersonTrapSamplingEventTable {
+export interface PersonTrapSamplingChangeTable {
   entity_id: Generated<number>;
   person_id: number;
   granted: boolean;
@@ -2920,7 +2920,7 @@ export interface Database {
   person_mailing_event: PersonMailingEventTable;
   person_mailing_instruction: PersonMailingInstructionView;
   person_expert_event: PersonExpertEventTable;
-  person_trap_sampling_event: PersonTrapSamplingEventTable;
+  person_trap_sampling_change: PersonTrapSamplingChangeTable;
   trap_sampling_standing: TrapSamplingStandingView;
   expert_determiner: ExpertDeterminerView;
   expert_coverage: ExpertCoverageTable;

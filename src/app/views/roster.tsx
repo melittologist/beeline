@@ -829,8 +829,8 @@ function TrapSamplingCard({ m, standing, action }: { m: Messages; standing: Trap
 
 /**
  * A person's page as a program's lead sees it: who they are, where they belong, and whether they may enter trap
- * samples, which a lead may change. Accounts, names, registrations, rights, keys and the history stay staff's
- * (`PersonPage`), and the route reads none of them for a lead.
+ * samples, which a lead may change. The controls for accounts, names, registrations, rights and keys, and the history,
+ * are staff's (`PersonPage`), and are not drawn here.
  */
 export function PersonPageForLead({
   m,

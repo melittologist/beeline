@@ -323,7 +323,7 @@ CREATE TABLE program_lead (
   granted_by TEXT,
   PRIMARY KEY (program_id, person_id)
 );
-COMMENT ON TABLE program_lead IS 'person_id leads program_id: the program''s work is theirs to take up, and its questions theirs to answer. Set from /people through the person overlay (field leads). A lead may open the program''s Data tab, whose files hold collectors'' names and true coordinates, may enter samples directly rather than through iNaturalist, and may open people''s pages and decide there who else enters trap samples (person_trap_sampling_event); nothing else follows from leading.';
+COMMENT ON TABLE program_lead IS 'person_id leads program_id: the program''s work is theirs to take up, and its questions theirs to answer. Set from /people through the person overlay (field leads). A lead may open the program''s Data tab, whose files hold collectors'' names and true coordinates, may enter samples directly rather than through iNaturalist, and may open people''s pages and decide there who else enters trap samples (person_trap_sampling_change); nothing else follows from leading.';
 COMMENT ON COLUMN program_lead.program_id IS 'The program led.';
 COMMENT ON COLUMN program_lead.person_id IS 'Its lead. Needs no account: a lead is somebody whose work this is, not somebody who signs in.';
 COMMENT ON COLUMN program_lead.granted_at IS 'When this store first recorded it. Replaying the overlay keeps a lead it already holds, so this survives promotion — but not a rebuild, which starts every lead afresh; when a decision was made is the person change log''s to say.';

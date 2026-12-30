@@ -21,7 +21,7 @@ LEFT JOIN (
   SELECT person_id, granted, decided_by, decided_at
   FROM (
     SELECT e.*, row_number() OVER (PARTITION BY person_id ORDER BY entity_id DESC) AS recency
-    FROM person_trap_sampling_event e
+    FROM person_trap_sampling_change e
   ) latest
   WHERE recency = 1
 ) d ON d.person_id = p.entity_id
@@ -35,7 +35,7 @@ LEFT JOIN (
 WHERE l.person_id IS NOT NULL OR d.person_id IS NOT NULL OR t.person_id IS NOT NULL;
 COMMENT ON VIEW trap_sampling_standing IS 'Whether each person may enter trap samples, and why. A person with no row may not, unless they are staff, who always may and whom this view does not consider.';
 COMMENT ON COLUMN trap_sampling_standing.person_id IS 'The person.';
-COMMENT ON COLUMN trap_sampling_standing.basis IS 'leads: they lead a program. granted or removed: the latest decision about them (person_trap_sampling_event). trapped: nothing has been decided, and they are a collector on a sample whose method is a trap. The first that applies.';
+COMMENT ON COLUMN trap_sampling_standing.basis IS 'leads: they lead a program. granted or removed: the latest decision about them (person_trap_sampling_change). trapped: nothing has been decided, and they are a collector on a sample whose method is a trap. The first that applies.';
 COMMENT ON COLUMN trap_sampling_standing.may_enter IS 'true for every basis but removed.';
 COMMENT ON COLUMN trap_sampling_standing.decided_by IS 'The iNaturalist login of whoever made the latest decision, or NULL where there is none.';
 COMMENT ON COLUMN trap_sampling_standing.decided_at IS 'When that was, in UTC, or NULL.';

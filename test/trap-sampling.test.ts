@@ -35,7 +35,7 @@ async function world() {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-const events = (w: World) => rows(w.conn, `SELECT person_id, granted, decided_by FROM person_trap_sampling_event ORDER BY entity_id`);
+const events = (w: World) => rows(w.conn, `SELECT person_id, granted, decided_by FROM person_trap_sampling_change ORDER BY entity_id`);
 const may = (w: World, id: number) => mayEnterTrapSamples(w.conn, id, false);
 
 describe("who may enter trap samples", () => {
@@ -144,7 +144,11 @@ describe("deciding on a person's page", () => {
 
   it("offers no button for staff or a lead", async () => {
     const { get } = await as(STAFF);
-    for (const path of ["/people/samstaff", `/people/${LEAD}`]) expect(await (await get(path)).text()).not.toContain('/trap-sampling"');
+    for (const [path, why] of [["/people/samstaff", t.why.staff], [`/people/${LEAD}`, t.why.leads]] as const) {
+      const body = await (await get(path)).text();
+      expect(body).toContain(why);
+      expect(body).not.toContain('/trap-sampling"');
+    }
   });
 
   it("refuses a choice that is neither, and a person nobody has heard of", async () => {
@@ -181,11 +185,28 @@ describe("what a program's lead may open", () => {
     expect(await (await get("/programs/BC")).text()).toContain(`href="/people/${LEAD}"`);
   });
 
+  it("does not let a lead ask for the accounts that look wrong", async () => {
+    const w = await world();
+    // The old system's records, which the account check weighs an account against: Nia's say another login.
+    await w.conn.run(`CREATE TABLE legacy_person_map AS SELECT ${NEW} AS person_id, 'Nia' AS fn, 'Newcomer' AS ln`);
+    await w.conn.run(`CREATE TABLE legacy_occurrence AS
+      SELECT 'Nia' AS firstName, 'Newcomer' AS lastName, 'busierlogin' AS userLogin, '999' AS userId FROM range(40)`);
+    const [staff, lead] = [await as(STAFF, w), await as(LEAD, w)];
+    const asked = async (who: typeof staff) => await (await who.get("/people?suspect=1")).text();
+    const staffs = await asked(staff);
+    expect(staffs).toContain("Nia Newcomer");
+    expect(staffs).not.toContain("Tess Trapper");
+    const leads = await asked(lead);
+    expect(leads).toContain("Tess Trapper");
+    expect(leads).not.toContain(en.people.onlySuspect);
+  });
+
   it("refuses a lead every other route about people", async () => {
     const { w, get, post } = await as(LEAD);
     for (const path of ["/people.csv", "/people/new", "/unclaimed", "/registrations"]) expect((await get(path)).status, path).toBe(403);
     const routes = ["account", "names", "orcid", "mailing", "expert", "membership", "admin", "delegate", "leads", "impersonate", "keys/abc/revoke"];
     for (const route of routes) expect((await post(`${NIA}/${route}`, { admin: "yes", reason: "x" })).status, route).toBe(403);
+    for (const path of ["/people/new", "/unclaimed/333/connect", "/unclaimed/333/add"]) expect((await post(path, { account: "x" })).status, path).toBe(403);
     expect(await rows(w.conn, `SELECT person_id FROM person_admin`)).toEqual([[STAFF]]);
   });
 
@@ -198,7 +219,10 @@ describe("what a program's lead may open", () => {
     const { w, get, post } = await as(who, undefined, cookie);
     for (const path of ["/people", NIA]) expect((await get(path)).status, path).toBe(403);
     expect((await post(DECIDE, { granted: "yes" })).status).toBe(403);
-    expect(await (await get("/glossary")).text()).not.toContain('href="/people"');
+    const glossary = await (await get("/glossary")).text();
+    expect(glossary).not.toContain('href="/people"');
+    // The cookie took effect, so the refusals above were the acting person's and not a plain volunteer's.
+    expect(glossary.includes("acting-banner")).toBe(cookie !== undefined);
     expect(await events(w)).toEqual([]);
   });
 

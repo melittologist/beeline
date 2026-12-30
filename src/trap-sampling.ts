@@ -51,7 +51,7 @@ export async function decideTrapSampling(
     const may = basis === "granted" || basis === "trapped";
     if (may === input.granted) return { ok: true, outcome: "unchanged" } as const;
     await trx
-      .insertInto("person_trap_sampling_event")
+      .insertInto("person_trap_sampling_change")
       .values({ person_id: input.personId, granted: input.granted, decided_by: input.decidedBy })
       .execute();
     return { ok: true, outcome: "saved" } as const;
