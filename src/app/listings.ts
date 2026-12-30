@@ -2481,7 +2481,7 @@ export async function nameStaffBlocks(db: Kysely<Database>, specimenIds: readonl
  * 2026-12-04) cannot be tested against the collectors, so it is compared; 10 pairs match a collector by name only.
  * The Determination cell shows the newest volunteer name, which can differ from the one compared here. Qualifiers
  * are ignored. A synonym is its own node in the tree, so a pair across a synonym and its accepted name in other
- * genera reads disagreed. The old Beeline takes volunteer determinations until 2026-12-31 and they are trusted as
+ * genera reads disagreed. The old Beeline takes volunteer determinations until it closes and they are trusted as
  * earlier than the expert's.
  *
  * `arg_max` skips a NULL argument, so each newest row is carried as a struct, which is never NULL: a newest expert
