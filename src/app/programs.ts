@@ -267,6 +267,12 @@ export interface ProgramDataAccess {
   groups: string[];
 }
 
+/** Whether this person leads any program, which opens the People list and people's pages to them (Peter, 2026-12-29). */
+export async function leadsAnyProgram(db: Kysely<Database>, personId: number | null): Promise<boolean> {
+  if (personId === null) return false;
+  return (await db.selectFrom("program_lead").select("program_id").where("person_id", "=", personId).limit(1).executeTakeFirst()) !== undefined;
+}
+
 /**
  * Who may open a program's Data tab, and every route under it: the program's
  * nightly Darwin Core archives and the files made for uploading to Ecdysis

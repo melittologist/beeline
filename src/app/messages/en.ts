@@ -1278,7 +1278,7 @@ export const en = {
     enterLink: "Enter a trap sample",
     edit: "Edit trap sample",
     notAllowedHeading: "Trap samples are entered by people who handle them",
-    notAllowed: "Trap samples are entered by staff and by people who have collected trap samples before.",
+    notAllowed: "To enter trap samples, ask your program's lead or a member of staff to let you.",
     notEditableHeading: "This sample can no longer be changed here",
     notEditable: "This sample's labels are printed or about to print, so it can no longer be changed here. Ask staff to correct it.",
     /** Staff delete a trap sample that was entered in Beeline by mistake, before anything was done with it. */
@@ -2718,6 +2718,27 @@ export const en = {
         "Every other park or reserve that OpenStreetMap outlines: Oregon's state parks, land trust preserves, conservation areas.",
       city_park: "Parks that OpenStreetMap maps for recreation and not as protected land: a city's, a county's or a neighbourhood's.",
     } as Partial<Record<AreaKind, string>>,
+  },
+
+  /** Staff and program leads deciding, on a person's page, whether they may enter trap samples (beeline-3vs.1). */
+  trapSampling: {
+    heading: "Trap samples",
+    hint: "Whether they may enter trap samples in Beeline, and ask for labels for additional specimens.",
+    allow: "Allow",
+    stop: "Stop",
+    why: {
+      staff: "They are staff, who can always enter trap samples.",
+      leads: "They lead a program, so they can always enter trap samples.",
+      trapped: "They can enter trap samples, because they have collected them before.",
+      granted: (by: string, on: string) => `They can enter trap samples. Allowed by ${by} on ${on}.`,
+      removed: (by: string, on: string) => `They cannot enter trap samples. Stopped by ${by} on ${on}.`,
+      none: "They cannot enter trap samples.",
+    },
+    savedAllowed: (name: string) => `${name} can now enter trap samples.`,
+    savedStopped: (name: string) => `${name} can no longer enter new trap samples. They can still fix the ones they entered.`,
+    unchangedAllowed: (name: string) => `${name} can already enter trap samples. Nothing changed.`,
+    unchangedStopped: (name: string) => `${name} already cannot enter trap samples. Nothing changed.`,
+    always: (name: string) => `${name} is staff or leads a program, so they can always enter trap samples.`,
   },
 
   programs: {

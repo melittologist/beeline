@@ -146,6 +146,24 @@ export interface PersonMailingEventTable {
   reference: string | null;
 }
 
+/** schema/016: staff or a program lead letting a person enter trap samples, or stopping them; the latest per person decides. */
+export interface PersonTrapSamplingChangeTable {
+  entity_id: Generated<number>;
+  person_id: number;
+  granted: boolean;
+  decided_by: string;
+  decided_at: Generated<Date>;
+}
+
+/** schema/186: whether a person may enter trap samples and why, apart from staff, who always may. */
+export interface TrapSamplingStandingView {
+  person_id: number;
+  basis: "leads" | "granted" | "removed" | "trapped";
+  may_enter: boolean;
+  decided_by: string | null;
+  decided_at: Date | null;
+}
+
 /** schema/109: staff marking a person as an expert determiner for a node of the tree or for every name, or taking the mark away; for each person and node the latest decides. */
 export interface PersonExpertEventTable {
   entity_id: Generated<number>;
@@ -2902,6 +2920,8 @@ export interface Database {
   person_mailing_event: PersonMailingEventTable;
   person_mailing_instruction: PersonMailingInstructionView;
   person_expert_event: PersonExpertEventTable;
+  person_trap_sampling_change: PersonTrapSamplingChangeTable;
+  trap_sampling_standing: TrapSamplingStandingView;
   expert_determiner: ExpertDeterminerView;
   expert_coverage: ExpertCoverageTable;
   expert_coverage_rule: ExpertCoverageRuleView;

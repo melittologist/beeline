@@ -17,7 +17,7 @@ import { onSample } from "./sample-queue.js";
  * may ask, and the answers the pages and the API give. The rules about the
  * sample and the store are in src/additional-specimens.ts; this module adds
  * the person. Anyone who may enter trap samples may ask (Peter, 2026-12-03:
- * staff, program leads and trappers, `mayEnterTrapSamples`), never while
+ * `mayEnterTrapSamples`, so not somebody staff or a lead stopped), never while
  * impersonating. The person is the one acted for, as entering a trap sample
  * reads it; the author recorded is the signed-in person.
  *

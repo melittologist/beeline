@@ -62,6 +62,11 @@ export type AppEnv = {
     /** Resolved once per request at the gate, from person_admin. */
     admin: boolean;
     /**
+     * Whether they may open the People list and people's pages: staff, and anyone who leads a program. Asked of whoever
+     * is signed in, or is being viewed as, and never of a person they act for.
+     */
+    opensPeople: boolean;
+    /**
      * Whose records `mine` means, and whether that is somebody else
      * (beeline-oyl). Resolved at the gate, re-checked against
      * person_delegate every request.

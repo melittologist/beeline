@@ -120,27 +120,19 @@ async function rows<T>(conn: DuckDBConnection, sql: string, params: unknown[] = 
 }
 
 /**
- * Who may enter samples directly rather than through iNaturalist: staff, anyone
- * who leads a program (`program_lead`), and anyone who is a collector on a
- * sample whose method is a trap (Peter, 2026-11-24). Derived rather than granted,
- * so nobody has to be set up first. It reads the method, not `sample.kind`,
- * because kind is to follow the method and must not carry this right
- * (beeline-ni5m.15); a trap nest is a trap. An explicit grant for someone new
- * is beeline-3vs.1.
+ * Who may enter samples directly rather than through iNaturalist: staff, and
+ * whoever `trap_sampling_standing` (schema/186) says may, which is anyone who
+ * leads a program, anyone staff or a lead let in, and anyone who has collected
+ * a trap sample and has not been stopped (Peter, 2026-11-24 and 2026-12-29).
+ * The view reads the method, not `sample.kind`, because kind is to follow the
+ * method and must not carry this right (beeline-ni5m.15); a trap nest is a
+ * trap. The decisions are made in src/trap-sampling.ts.
  */
 export async function mayEnterTrapSamples(conn: DuckDBConnection, personId: number | null, admin: boolean): Promise<boolean> {
   if (admin) return true;
   if (personId === null) return false;
-  const found = await rows<{ ok: boolean }>(
-    conn,
-    `SELECT EXISTS (SELECT 1 FROM program_lead pl WHERE pl.person_id = $1)
-         OR EXISTS (SELECT 1 FROM sample_collector c
-                      JOIN sample_method sm ON sm.sample_id = c.sample_id
-                      JOIN method m ON m.code = sm.method_code
-                    WHERE c.person_id = $1 AND m.is_trap) AS ok`,
-    [personId],
-  );
-  return found[0]?.ok === true;
+  const found = await rows<{ may_enter: boolean }>(conn, `SELECT may_enter FROM trap_sampling_standing WHERE person_id = $1`, [personId]);
+  return found[0]?.may_enter === true;
 }
 
 /**

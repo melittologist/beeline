@@ -27,6 +27,7 @@ import type { Child } from "hono/jsx";
 import type { KeyListing } from "../api-keys.js";
 import type { PersonRegistration } from "../registrations.js";
 import { EXPERT_REASON_MAX, type ExpertStanding } from "../../expert-determiners.js";
+import type { TrapSamplingStanding } from "../../trap-sampling.js";
 import { KeysTable } from "./keys.js";
 import { PeopleTabs } from "./people-tabs.js";
 import {
@@ -38,6 +39,7 @@ import {
   CheckboxField,
   Chip,
   DataTable,
+  DetailList,
   EmptyState,
   FilterPills,
   Meta,
@@ -297,6 +299,7 @@ export function Roster({
   recent,
   atlases,
   programs,
+  staff,
 }: {
   m: Messages;
   page: RosterPage;
@@ -304,17 +307,19 @@ export function Roster({
   recent: readonly LinkedChange[];
   atlases: readonly AtlasOption[];
   programs: readonly ProgramOption[];
+  /** False for a program's lead, who finds people here but has none of staff's tools: adding, matching accounts, the file and the other tabs. */
+  staff: boolean;
 }) {
   const p = m.people;
   // No staging to weigh an account against: the checking apparatus is not
   // dimmed or explained away, it is simply absent, and the page is a listing
   // of people. That is also what this screen becomes after cutover.
-  const checking = page.evidence;
+  const checking = staff && page.evidence;
   const col = { m, query };
   return (
     <>
-      <PageHeader title={p.heading} lede={p.intro} meta={<a href="/people/new">{m.addPerson.link}</a>} />
-      <PeopleTabs m={m} current="people" />
+      <PageHeader title={p.heading} lede={staff ? p.intro : undefined} meta={staff ? <a href="/people/new">{m.addPerson.link}</a> : undefined} />
+      {staff && <PeopleTabs m={m} current="people" />}
 
       <div class="listing-toolbar">
         <SearchForm action="/people" params={rosterParams(query)} value={query.search} label={p.search} placeholder={p.searchHint} />
@@ -330,7 +335,7 @@ export function Roster({
       <div class="results-header">
         <p class="row baseline">
           <span class="results-count">{p.found(page.total)}</span>
-          {page.total > 0 && <a href={rosterHref(query, { page: 1 }, "/people.csv")}>{p.csv}</a>}
+          {staff && page.total > 0 && <a href={rosterHref(query, { page: 1 }, "/people.csv")}>{p.csv}</a>}
         </p>
       </div>
 
@@ -741,45 +746,23 @@ function Reason({ m, id }: { m: Messages; id: string }) {
 
 const inatProfileHref = (login: string) => `https://www.inaturalist.org/people/${encodeURIComponent(login)}`;
 
-export function PersonPage({
+/** Who the person is, at the top of their page, and what the last form on it did. */
+function PersonHeading({
   m,
   person,
   specimens,
   atlases,
-  programs,
-  history,
-  keys,
-  mailing = null,
-  registration,
-  expert,
-  now,
   notice,
   problem,
 }: {
   m: Messages;
   person: PersonDetail;
-  /** What they collected, and the Specimens listing that shows it (null without a login to filter by). */
   specimens: { count: number; href: string | null };
   atlases: readonly AtlasOption[];
-  programs: readonly ProgramOption[];
-  /** Everything the change log holds about them, newest first (beeline-o22). */
-  history: readonly PersonChange[];
-  /** The person's API keys, newest first, including the ones that no longer work. */
-  keys: KeyListing[];
-  /** Set where the person's labels are kept in the lab; null where they are mailed. */
-  mailing?: MailingNow | null;
-  /** Which Ideal Logic registration is theirs (beeline-w8ab.2). */
-  registration: PersonRegistration;
-  /** Whether they are an expert determiner, and why (beeline-kgyd.16). */
-  expert: ExpertStanding;
-  now: Date;
   notice?: string;
   problem?: string;
 }) {
   const p = m.people;
-  // Every form on this page posts back to the handle the URL was asked for,
-  // so a login-addressed page stays login-addressed.
-  const action = `/people/${encodeURIComponent(personHandle(person))}`;
   const atlas = person.atlas_code === null ? undefined : atlases.find((a) => a.code === person.atlas_code);
   return (
     <>
@@ -811,6 +794,131 @@ export function PersonPage({
       </Meta>
       {problem !== undefined && <Callout tone="blocking">{p.problem(problem)}</Callout>}
       {notice !== undefined && <Callout tone="success">{notice}</Callout>}
+    </>
+  );
+}
+
+/**
+ * Whether the person may enter trap samples and why, with a button to change it (beeline-3vs.1). Staff and leads always
+ * may, so theirs has no button.
+ */
+function TrapSamplingCard({ m, standing, action }: { m: Messages; standing: TrapSamplingStanding; action: string }) {
+  const t = m.trapSampling;
+  const always = standing.basis === "staff" || standing.basis === "leads";
+  const may = standing.basis === "granted" || standing.basis === "trapped";
+  return (
+    <Card>
+      <h2>{t.heading}</h2>
+      <Meta block>{t.hint}</Meta>
+      <p id="trap-sampling-now">
+        {standing.basis === "granted" || standing.basis === "removed"
+          ? t.why[standing.basis](standing.decidedBy, m.format.date(standing.decidedAt))
+          : t.why[standing.basis]}
+      </p>
+      {!always && (
+        <form method="post" action={`${action}/trap-sampling`}>
+          <input type="hidden" name="granted" value={may ? "no" : "yes"} />
+          <p class="row">
+            <Button variant={may ? "outlined" : "tonal"}>{may ? t.stop : t.allow}</Button>
+          </p>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * A person's page as a program's lead sees it: who they are, where they belong, and whether they may enter trap
+ * samples, which a lead may change. The controls for accounts, names, registrations, rights and keys, and the history,
+ * are staff's (`PersonPage`), and are not drawn here.
+ */
+export function PersonPageForLead({
+  m,
+  person,
+  specimens,
+  atlases,
+  trapSampling,
+  notice,
+  problem,
+}: {
+  m: Messages;
+  person: PersonDetail;
+  specimens: { count: number; href: string | null };
+  atlases: readonly AtlasOption[];
+  trapSampling: TrapSamplingStanding;
+  notice?: string;
+  problem?: string;
+}) {
+  const p = m.people;
+  return (
+    <>
+      <PersonHeading m={m} person={person} specimens={specimens} atlases={atlases} notice={notice} problem={problem} />
+      <DetailList
+        items={[
+          {
+            term: p.colMembership,
+            value:
+              person.membership === null ? (
+                <Absent label={p.memberUnrecorded} spelled />
+              ) : person.membership === PROGRAM_MEMBERSHIP ? (
+                p.membershipProgram
+              ) : (
+                (atlases.find((a) => a.code === person.atlas_code)?.name ?? person.atlas_code)
+              ),
+          },
+          person.leads.length === 0 ? null : { term: p.colLeads, value: m.format.list(person.leads) },
+        ]}
+      />
+      <TrapSamplingCard m={m} standing={trapSampling} action={`/people/${encodeURIComponent(personHandle(person))}`} />
+    </>
+  );
+}
+
+export function PersonPage({
+  m,
+  person,
+  specimens,
+  atlases,
+  programs,
+  history,
+  keys,
+  mailing = null,
+  registration,
+  expert,
+  trapSampling,
+  now,
+  notice,
+  problem,
+}: {
+  m: Messages;
+  person: PersonDetail;
+  /** What they collected, and the Specimens listing that shows it (null without a login to filter by). */
+  specimens: { count: number; href: string | null };
+  atlases: readonly AtlasOption[];
+  programs: readonly ProgramOption[];
+  /** Everything the change log holds about them, newest first (beeline-o22). */
+  history: readonly PersonChange[];
+  /** The person's API keys, newest first, including the ones that no longer work. */
+  keys: KeyListing[];
+  /** Set where the person's labels are kept in the lab; null where they are mailed. */
+  mailing?: MailingNow | null;
+  /** Which Ideal Logic registration is theirs (beeline-w8ab.2). */
+  registration: PersonRegistration;
+  /** Whether they are an expert determiner, and why (beeline-kgyd.16). */
+  expert: ExpertStanding;
+  /** Whether they may enter trap samples, and why (beeline-3vs.1). */
+  trapSampling: TrapSamplingStanding;
+  now: Date;
+  notice?: string;
+  problem?: string;
+}) {
+  const p = m.people;
+  // Every form on this page posts back to the handle the URL was asked for,
+  // so a login-addressed page stays login-addressed.
+  const action = `/people/${encodeURIComponent(personHandle(person))}`;
+  return (
+    <>
+      <PersonHeading m={m} person={person} specimens={specimens} atlases={atlases} notice={notice} problem={problem} />
 
       <Card>
         <h2>{p.account}</h2>
@@ -941,6 +1049,8 @@ export function PersonPage({
       <LabelsCard m={m} person={person} mailing={mailing} action={action} />
 
       <ExpertCard m={m} expert={expert} action={action} />
+
+      <TrapSamplingCard m={m} standing={trapSampling} action={action} />
 
       {/* Beside membership, which it is easily mistaken for and is not:
           where somebody belongs, against whose work they take up

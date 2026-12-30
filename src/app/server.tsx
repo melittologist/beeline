@@ -55,7 +55,7 @@ import { AreaIndex, areasHref } from "./views/areas.js";
 import { AREA_TABS, isAreaTab, listAreas } from "./areas.js";
 import { registerNewsletterPages } from "./newsletter-pages.js";
 import { frontPageIssues, mayReadNewsletter, newslettersOf, type Newsletter } from "./newsletters.js";
-import { listPrograms, loadProgram, programDataAccess, programDataHref, programHref, type ProgramDataAccess } from "./programs.js";
+import { listPrograms, loadProgram, programDataAccess, leadsAnyProgram, programDataHref, programHref, type ProgramDataAccess } from "./programs.js";
 import { readProgramContacts, recordProgramContact, programContactProblem } from "../program-contacts.js";
 import { NOMENCLATURE, browseStart, isFiltering, loadTaxon, parseTaxonomyQuery, searchTaxa, taxonomyCsv, taxonomySummary } from "./taxonomy.js";
 import {
@@ -157,7 +157,7 @@ import {
   withPrintRunLock,
   type ReprintTarget,
 } from "../print-run.js";
-import { PersonPage, Roster } from "./views/roster.js";
+import { PersonPage, PersonPageForLead, Roster } from "./views/roster.js";
 import { ObserverPage, UnclaimedPage } from "./views/unclaimed.js";
 import { RegistrationsPage } from "./views/registrations.js";
 import { listRegistrations, parseRegistrationsQuery, registrationOf, registrationsParams, type RegistrationsQuery } from "./registrations.js";
@@ -196,6 +196,7 @@ import {
 import { applyPersonOverlay, resolver } from "../apply-person-overlay.js";
 import { decideRegistration, linkAccountHolderBySignInEmail } from "../registrations.js";
 import { decideMailing } from "../mailing-instructions.js";
+import { decideTrapSampling, trapSamplingStanding } from "../trap-sampling.js";
 import { applyExpertMarks, decideExpert, expertStanding, listExperts, markableNode, type MarkChange } from "../expert-determiners.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { QcHome } from "./views/qc.js";
@@ -527,6 +528,8 @@ export function createApp({
   const newsletterFiles = () => newsletterFilesDir ?? deploymentPath("data/newsletter-files");
   const markPath = registryMarkPath ?? deploymentPath("data/registry-mark.json");
   const printWriter = printConn ?? conn;
+  /** The person a page for program leads is asked of: the signed-in person, or the impersonated one, whom an admin sees the app as. */
+  const dataPersonOf = (c: Context<AppEnv>): number | null => (c.get("acting").impersonating ? c.get("acting").personId : (c.get("session").personId ?? null));
   const corrections = correctionsPath ?? deploymentPath("data/corrections.csv");
   const overlayPath = personOverlayPath ?? deploymentPath("data/person-overlay.csv");
   const sampleOverlay = sampleOverlayPath ?? deploymentPath("data/sample-overlay.csv");
@@ -835,12 +838,13 @@ export function createApp({
     const acting = await resolveActing(db, session, c, admin, cookies);
     c.set("acting", acting);
     // Impersonation takes the admin surfaces away for the duration
-    // (beeline-jjt): every admin gate below — /people, /jobs, the scope
+    // (beeline-jjt): every admin gate below — /jobs, /exports, the scope
     // picker, staff reach on record pages — then answers as it would for the
     // volunteer, which is the point of looking. The real flag was consulted
     // once, to resolve the cookie at all, and is not needed again: stopping
     // is not gated, and nothing else an admin does is meant to work meanwhile.
     c.set("admin", admin && !acting.impersonating);
+    c.set("opensPeople", c.get("admin") || (await leadsAnyProgram(db, dataPersonOf(c))));
     await next();
   });
 
@@ -955,6 +959,7 @@ export function createApp({
           styleVersion: await styleVersion(),
           session: c.get("session"),
           admin: c.get("admin"),
+          opensPeople: c.get("opensPeople"),
           jobsFailing: c.get("admin") ? await jobsFailing() : false,
           keysLink: showKeysLink(c),
           acting: c.get("acting"),
@@ -2503,10 +2508,11 @@ export function createApp({
   // The programs (beeline-rrit). Read by everyone, like the taxonomy: totals,
   // the program's own leads and the address it gives for questions, and
   // nobody's records; the links into the listings and the roster are drawn
-  // for staff only. Addressed by code, which a rebuild does not redraw.
+  // for staff only, and the leads' names link to their pages for whoever may
+  // open them (`opensPeople`). Addressed by code, which a rebuild does not redraw.
   app.get("/programs", async (c) => {
     const m = c.get("m");
-    return c.html(await page(c, m.programs.title, <ProgramIndex m={m} programs={await listPrograms(db)} admin={c.get("admin")} />));
+    return c.html(await page(c, m.programs.title, <ProgramIndex m={m} programs={await listPrograms(db)} admin={c.get("admin")} opensPeople={c.get("opensPeople")} />));
   });
 
   // The areas, as three pages (beeline-9jd4). Staff only: their counts are of
@@ -2535,7 +2541,7 @@ export function createApp({
     for (const newsletter of await newslettersOf(db, program.code)) {
       if (await mayReadNewsletter(db, newsletter, dataPersonOf(c))) readable.push(newsletter);
     }
-    return c.html(await page(c, program.name, <ProgramPage m={m} program={program} admin={c.get("admin")} dataTab={dataTab} newsletters={readable} />));
+    return c.html(await page(c, program.name, <ProgramPage m={m} program={program} admin={c.get("admin")} dataTab={dataTab} opensPeople={c.get("opensPeople")} newsletters={readable} />));
   });
 
   // Staff set the address a program gives for questions. Admin-gated, and
@@ -2862,8 +2868,6 @@ export function createApp({
   // existence is not revealed. The tab is drawn as the person being impersonated would see it; a download or an action is
   // refused while impersonating, after the access check, so that a non-lead's impersonated view still gets not-found.
   // Each file is checked to belong to the program in the address.
-  /** The person the tab is drawn for: the signed-in person, or the impersonated one, whom an admin sees the app as. */
-  const dataPersonOf = (c: Context<AppEnv>): number | null => (c.get("acting").impersonating ? c.get("acting").personId : (c.get("session").personId ?? null));
   /** The program's Data tab if this person may open it and, for a download or an action, may also do it now; otherwise the answer to send. */
   const dataGate = async (c: Context<AppEnv>, { acts }: { acts: boolean }): Promise<{ program: ProgramDataAccess } | Response> => {
     const program = await programDataAccess(db, { code: c.req.param("code") ?? "", personId: dataPersonOf(c), admin: c.get("admin") });
@@ -4758,11 +4762,13 @@ export function createApp({
   });
 
   // --- People: the roster, its binding evidence, and the staff decisions
-  // that change any of it. Admin-gated like /jobs. Every write goes to the
+  // that change any of it. The list and a person's page are open to staff and
+  // to program leads (`opensPeople`), who may decide there who enters trap
+  // samples; every other route is staff's. Every other write goes to the
   // overlay first and is applied from there, so what a rebuild replays is
   // exactly what the screen did — there is no second path into these rows. ---
   app.get("/people", async (c) => {
-    if (!c.get("admin")) return c.text("Admins only.", 403);
+    if (!c.get("opensPeople")) return c.text("Staff and program leads only.", 403);
     const m = c.get("m");
     const atlases = await atlasOptions(db);
     const programs = await programOptions(db);
@@ -4771,6 +4777,8 @@ export function createApp({
       atlases.map((a) => a.code),
       programs.map((x) => x.code),
     );
+    // The account check is staff's, so its filter is not a lead's to ask for by address either.
+    if (!c.get("admin")) query.suspect = false;
     countListingView(rosterAttributes("page", query, viewer(c)));
     const listed = await listRoster(db, query);
     // Only on the unfiltered roster. The panel is about the store as a whole,
@@ -4779,14 +4787,14 @@ export function createApp({
     // is a read of every entry ever written; it stays cheap because there is
     // one entry per change rather than one per promotion, which is the whole
     // reason the ingest pass diffs at all.
-    const linked = isRosterFiltered(query)
+    const linked = !c.get("admin") || isRosterFiltered(query)
       ? []
       : await linkChanges(db, recentChanges(await readChanges(changesPath), RECENT_CHANGES));
     return c.html(
       await page(
         c,
         m.people.title,
-        <Roster m={m} page={listed} query={query} recent={linked} atlases={atlases} programs={programs} />,
+        <Roster m={m} page={listed} query={query} recent={linked} atlases={atlases} programs={programs} staff={c.get("admin")} />,
       ),
     );
   });
@@ -4814,6 +4822,25 @@ export function createApp({
     const person = await personFromUrl(c);
     if (person === null) return errorResponse(c, "notFound", { message: m.people.notFound });
     const specimens = await specimensCollected(db, person);
+    const trapSampling = await trapSamplingStanding(db, person.person_id);
+    if (!c.get("admin")) {
+      // A program's lead. The count carries no link, since everybody's specimens are listed only for staff.
+      return c.html(
+        await page(
+          c,
+          person.display_name,
+          <PersonPageForLead
+            m={m}
+            person={person}
+            specimens={{ count: specimens.count, href: null }}
+            atlases={await atlasOptions(db)}
+            trapSampling={trapSampling}
+            notice={notice}
+            problem={problem}
+          />,
+        ),
+      );
+    }
     return c.html(
       await page(
         c,
@@ -4835,6 +4862,7 @@ export function createApp({
           }
           registration={await registrationOf(db, person.person_id)}
           expert={await expertStanding(db, person.person_id)}
+          trapSampling={trapSampling}
           now={new Date()}
           notice={notice}
           problem={problem}
@@ -4904,7 +4932,7 @@ export function createApp({
   });
 
   app.get("/people/:id", async (c) => {
-    if (!c.get("admin")) return c.text("Admins only.", 403);
+    if (!c.get("opensPeople")) return c.text("Staff and program leads only.", 403);
     return showPerson(c);
   });
 
@@ -5392,6 +5420,21 @@ export function createApp({
 
   // Whether their labels are mailed or kept in the lab (beeline-w8ab.4).
   // Admin only, and refused while viewing as somebody else, as every write is.
+  /** Decide whether a person may enter trap samples, and what to tell whoever decided. Called inside a turn. */
+  const trapSamplingAnswer = async (
+    m: Messages,
+    person: { person_id: number; display_name: string },
+    granted: boolean,
+    decidedBy: string,
+  ): Promise<{ notice?: string; problem?: string }> => {
+    const t = m.trapSampling;
+    const name = person.display_name;
+    const decided = await decideTrapSampling(db, { personId: person.person_id, granted, decidedBy });
+    if (!decided.ok) return { problem: decided.refusal === "always" ? t.always(name) : m.people.notFound };
+    if (decided.outcome === "unchanged") return { notice: granted ? t.unchangedAllowed(name) : t.unchangedStopped(name) };
+    return { notice: granted ? t.savedAllowed(name) : t.savedStopped(name) };
+  };
+
   app.post("/people/:id/mailing", async (c) => {
     if (c.get("acting").impersonating) return c.text(c.get("m").errors.readOnlyImpersonating, 403);
     if (!c.get("admin")) return c.text("Admins only.", 403);
@@ -5455,6 +5498,21 @@ export function createApp({
     if (!decided.ok && decided.refusal === "taxon_rank") return showPerson(c, undefined, m.people.expertTaxonRank(decided.rank, decided.name));
     if (!decided.ok) return errorResponse(c, "notFound", { message: m.people.notFound });
     return showPerson(c, decided.outcome === "unchanged" ? m.people.expertUnchanged : choice === "yes" ? m.people.expertSavedMark(named) : m.people.expertSavedRemoved(named));
+  });
+
+  // Whether they may enter trap samples (beeline-3vs.1): staff and program leads alike, each over anyone.
+  app.post("/people/:id/trap-sampling", async (c) => {
+    const m = c.get("m");
+    if (c.get("acting").impersonating) return c.text(m.errors.readOnlyImpersonating, 403);
+    if (!c.get("opensPeople")) return c.text("Staff and program leads only.", 403);
+    const granted = text(await c.req.formData(), "granted");
+    if (granted !== "yes" && granted !== "no") return c.text("granted must be yes or no.", 400);
+    const answer = await oneDecisionAtATime(async () => {
+      const person = await personFromUrl(c);
+      return person === null ? null : trapSamplingAnswer(m, person, granted === "yes", c.get("session").login);
+    });
+    if (answer === null) return errorResponse(c, "notFound", { message: m.people.notFound });
+    return showPerson(c, answer.notice, answer.problem);
   });
 
   app.post("/people/:id/membership", (c) => decide(c, (form) => [["home_atlas", text(form, "home_atlas")]]));
