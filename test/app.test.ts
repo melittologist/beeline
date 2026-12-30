@@ -6,7 +6,6 @@ import { noSession } from "../src/app/session.js";
 import { createMemoryDb, currentSeasonDate, insertCleanSample, scratchPaths } from "./helpers.js";
 import { DESIGN_SECTIONS } from "../src/app/views/design/shell.js";
 import { en } from "../src/app/messages/en.js";
-import { OLD_BEELINE_ORIGIN } from "../src/app/old-beeline.js";
 
 const unusedInat: InatClient = {
   authorizeUrl: () => "https://inat.example/authorize",
@@ -403,8 +402,8 @@ describe("app scaffold", () => {
         expect(linked.status, href).toBe(200);
       }
     }
-    // The one address off the site comes from the module that owns it.
-    expect(hrefs.filter((h) => !h.startsWith("/"))).toEqual([OLD_BEELINE_ORIGIN]);
+    // Every link stays on the site: the old Beeline is no longer offered.
+    expect(hrefs.filter((h) => !h.startsWith("/"))).toEqual([]);
     const front = await (await app.request("/")).text();
     expect(front).toContain(`href="/how-it-works"`);
     expect(front).toContain(en.qc.howItWorksLink);

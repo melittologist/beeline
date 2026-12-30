@@ -3,11 +3,11 @@ import type { Env, Hono, MiddlewareHandler } from "hono";
 /**
  * Where the old Beeline runs from cutover (beeline-83b8.12). New Beeline takes
  * melittologist.org on 3 November 2026, and the old system moves here and
- * keeps running, its volunteer determination screens open, through December
- * 2026 (Peter, 2026-11-03, and 2026-11-13: it said February 2027 until
- * then, but Andony told volunteers on 4 November that it closes on 31
- * December): volunteers were not warned about the new interface, so they
- * are not pushed onto it. What they enter there comes into this store by
+ * keeps running, its volunteer determination screens open, until it closes.
+ * Andony told volunteers on 4 November that it closes on 31 December 2026, and
+ * no page here offers it any more, but it stays up and goes on taking
+ * determinations after that, probably through February 2027 (Peter,
+ * 2026-12-30, beeline-t3c6). What volunteers enter there comes into this store by
  * another route (beeline-c43w).
  *
  * Everything in this file is temporary, and goes when the old Beeline does.
@@ -19,7 +19,7 @@ export const OLD_BEELINE_ORIGIN = "https://old.melittologist.org";
  * app uses, so a bookmark to one is sent to the same page on the old
  * Beeline's new address. `/determinations` is missing on purpose: it is this
  * app's own page, so a volunteer who bookmarked the old one lands on the
- * sign-in page here, which says where the old Beeline went.
+ * sign-in page here.
  */
 export const OLD_BEELINE_PAGES = [
   "/volunteerLogin",
@@ -42,11 +42,10 @@ export function registerOldBeelineRedirects<E extends Env>(
   app: Hono<E>,
   /**
    * Refuses a request that carries credentials (`refuseStrayCredentials`,
-   * src/app/api.ts). Passed in, never imported: this module is imported by
-   * the message catalogue for OLD_BEELINE_ORIGIN, and the catalogue is in
-   * the browser bundle, so anything imported here is dragged into it. The
-   * API imports the store, which a browser cannot load, and importing it
-   * here broke the deploy on 2026-11-13 (beeline-r0fq).
+   * src/app/api.ts). Passed in, never imported: the API imports the
+   * store, which a browser cannot load, and importing it here broke the
+   * deploy on 2026-11-13 (beeline-r0fq), when the message catalogue, which is
+   * in the browser bundle, still imported this module.
    */
   refuseStrayCredentials: MiddlewareHandler,
 ): void {

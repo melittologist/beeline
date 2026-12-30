@@ -9,7 +9,6 @@ import type { Child } from "hono/jsx";
 import type { TaxonQualifier } from "../views/components/taxon.js";
 import type { LocalityBasis } from "../../locality-rule.js";
 import type { AreaKind, OutOfDateField } from "../../model.js";
-import { OLD_BEELINE_ORIGIN } from "../old-beeline.js";
 import type { AreaTab } from "../areas.js";
 
 /** An outside data source the site footer credits, with the licence or terms it asks credit under, where it names some. */
@@ -466,16 +465,6 @@ export const en = {
       /** The program's own page at OSU Extension (Peter, 2026-10-27). */
       program: { label: "Master Melittologist", href: "https://extension.oregonstate.edu/master-melittologist" },
       tail: "volunteers collect.",
-    },
-    /**
-     * For a volunteer who bookmarked the old Beeline at this address, which it
-     * left at cutover (beeline-83b8.12). Until the old Beeline closes at
-     * the end of December 2026.
-     */
-    oldBeeline: {
-      lead: "If you would like to continue using the old interface to enter your determinations, it will be available at",
-      label: "old.melittologist.org",
-      tail: " through December 2026.",
     },
     joinLead: "To become a volunteer, start with your atlas:",
     failed: "Sign-in failed (state mismatch or missing code). Try again from the sign-in page.",
@@ -3967,7 +3956,7 @@ export const en = {
       "legacy-changes":
         "Compares the occurrences file the export just wrote with the old Beeline's records as they stood at cutover, and sorts every difference by what new Beeline did, for What new Beeline changed on Exports.",
       "legacy-copy":
-        "Copies every specimen printed here into the old Beeline at old.melittologist.org, so volunteers can enter their identifications there until it closes at the end of December 2026. Sends only what changed since the last copy, and never overwrites an identification a volunteer entered there.",
+        "Copies every specimen printed here into the old Beeline at old.melittologist.org, so volunteers can enter their identifications there until it closes. Sends only what changed since the last copy, and never overwrites an identification a volunteer entered there.",
       "legacy-volunteer-import":
         "Reads the identifications volunteers entered in the old Beeline at old.melittologist.org and adds each new or changed one here, as the collector's. Names Beeline lacks, specimens whose old records disagree, and identifications removed there are listed in the run, not added.",
       "dwc-archives":
@@ -5234,9 +5223,7 @@ export const en = {
           { href: "/determinations", label: "Identify your specimens" },
           " and enter what you can for each one, as far as you are certain, such as genus or family. Changes save as you go and can be undone until 1am; after that they are kept as your ",
           { href: "/glossary#determination", label: "determination" },
-          ". If you prefer the old Beeline's screens, they stay available at ",
-          { href: OLD_BEELINE_ORIGIN, label: "old.melittologist.org" },
-          " through December 2026.",
+          ".",
         ],
       },
       {

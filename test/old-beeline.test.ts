@@ -3,6 +3,7 @@ import { createKysely } from "../src/db.js";
 import type { InatClient } from "../src/app/auth.js";
 import { createApp } from "../src/app/server.js";
 import { noSession } from "../src/app/session.js";
+import { en } from "../src/app/messages/en.js";
 import { OLD_BEELINE_ORIGIN, OLD_BEELINE_PAGES } from "../src/app/old-beeline.js";
 import { createMemoryDb, scratchPaths } from "./helpers.js";
 
@@ -45,15 +46,15 @@ describe("the old Beeline's addresses", () => {
     expect(res.headers.get("location")).toBe(`${OLD_BEELINE_ORIGIN}/api/occurrences?per_page=1`);
   });
 
-  it("leave this app's own /determinations alone, whose sign-in page says where the old Beeline went", async () => {
+  it("leave this app's own /determinations alone, whose sign-in page no longer offers the old Beeline", async () => {
     const app = await signedOutApp();
     const res = await app.request("/determinations");
     // The sign-in page, which the session gate answers with 401.
     expect(res.status).toBe(401);
     expect(res.headers.get("location")).toBeNull();
     const body = await res.text();
-    expect(body).toContain(`href="${OLD_BEELINE_ORIGIN}"`);
-    expect(body).toContain("old.melittologist.org");
+    expect(body).toContain(en.signIn.button);
+    expect(body).not.toContain("old.melittologist.org");
   });
 
   it("never take a visitor anywhere but the old Beeline", async () => {
