@@ -40,10 +40,11 @@ function awaitCallback(state: string): Promise<string> {
       const err = url.searchParams.get("error");
       const code = url.searchParams.get("code");
       const ok = !err && code && url.searchParams.get("state") === state;
-      res.writeHead(ok ? 200 : 400, { "content-type": "text/html; charset=utf-8" });
+      // Plain text, because `err` comes from the URL: as HTML it could run a script.
+      res.writeHead(ok ? 200 : 400, { "content-type": "text/plain; charset=utf-8" });
       res.end(ok
-        ? "<p>Signed in — you can close this tab and return to the terminal.</p>"
-        : `<p>Login failed: ${err ?? "state mismatch"}.</p>`);
+        ? "Signed in — you can close this tab and return to the terminal."
+        : `Login failed: ${err ?? "state mismatch"}.`);
       server.close();
       if (ok) resolve(code);
       else reject(new Error(`OAuth callback: ${err ?? "state mismatch or missing code"}`));
