@@ -22,9 +22,11 @@ import { canonicalJson, oneSyncAtATime, readTokenFallback } from "./sync-inat.js
 export const specimenFieldSource = (fieldId: number | bigint): string => `specimen-field:${fieldId}`;
 
 /**
- * The projection: what the matching and the photo credits need, and the observation's own taxon (beeline-l58q.5). No
- * coordinates. The taxon is iNaturalist's answer for the observation, often only its poster's identification; an
- * observation with none has a null taxon.
+ * The projection: what the matching and the photo credits need, the observation's own taxon (beeline-l58q.5), and
+ * the point the public sees, with what says whether it is the true one (beeline-l58q.6). Private coordinates are not
+ * asked for: the point is only compared with the sample's, and an obscured one is left out (schema/180). The taxon is
+ * iNaturalist's answer for the observation, often only its poster's identification; an observation with none has a null
+ * taxon.
  */
 const FIELDS = [
   "id", "uuid", "observed_on",
@@ -32,6 +34,7 @@ const FIELDS = [
   "ofvs.field_id", "ofvs.name", "ofvs.value",
   "photos.id", "photos.url", "photos.license_code", "photos.attribution",
   "taxon.id", "taxon.name", "taxon.rank", "taxon.preferred_common_name",
+  "geojson", "positional_accuracy", "geoprivacy", "taxon_geoprivacy", "obscured",
 ].join(",");
 
 export interface SpecimenNumberField {

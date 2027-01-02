@@ -67,7 +67,7 @@ CREATE TABLE specimen_observation_load (
   taxon_rank        TEXT,
   taxon_common_name TEXT
 );
-COMMENT ON TABLE specimen_observation_load IS 'An iNaturalist observation that carries a specimen-number field, as the API returned it: id, uuid, date, observer, observation fields, photos with their licences and credits, and the taxon iNaturalist gives the observation. No coordinates. Append-only; a new row only when the projection''s hash changes, which a changed taxon does. Not observation_load, which feeds sample promotion.';
+COMMENT ON TABLE specimen_observation_load IS 'An iNaturalist observation that carries a specimen-number field, as the API returned it: id, uuid, date, observer, observation fields, photos with their licences and credits, the taxon iNaturalist gives the observation, and where it puts it, as the public saw it when fetched: the point of an obscured observation is not the true one, and private coordinates are not asked for. An earlier row keeps the point an observation showed before it was obscured. Append-only; a new row only when the projection''s hash changes, which a changed taxon or a moved point does. Not observation_load, which feeds sample promotion.';
 COMMENT ON COLUMN specimen_observation_load.content IS 'The projection the v2 fields parameter asks for (src/sync-specimen-observations.ts), as the API returned it.';
 COMMENT ON COLUMN specimen_observation_load.content_hash IS 'sha256 of the canonical (recursively key-sorted) JSON projection.';
 COMMENT ON COLUMN specimen_observation_load.inat_taxon_id IS 'The id of the taxon iNaturalist gives the observation (the observation''s own taxon field, not the community taxon and not Beeline''s inat_taxon cache), or NULL where it has no identification. Often the poster''s own answer: about half of these observations have no other. Not a determination; nothing that feeds the determination of record reads it. Loads from before migration 0148 have NULL here and in the other three taxon columns, the same as an observation with no identification, because the old fetch did not ask for the taxon; so the history of an observation''s taxon starts at the first fetch after 0148.';
@@ -131,14 +131,20 @@ CREATE TABLE specimen_observation (
   taxon_name                 TEXT,
   taxon_rank                 TEXT,
   taxon_common_name          TEXT,
+  latitude                   DOUBLE,
+  longitude                  DOUBLE,
+  positional_accuracy        INTEGER,
   PRIMARY KEY (inat_id, field_id)
 );
-COMMENT ON TABLE specimen_observation IS 'The iNaturalist observations of pinned specimens that are current, with the cleaned value of each specimen-number field they carry (specimen_number_field), the observer, the date, the photos with their licences and credits and the taxon iNaturalist gave the observation. One row per observation and field. The stored form of specimen_observation_definition (schema/180), refreshed by every specimen-field run and at the end of the nightly; specimen_observation_stale lists any disagreement. Current means the latest completed run for the field returned it.';
+COMMENT ON TABLE specimen_observation IS 'The iNaturalist observations of pinned specimens that are current, with the cleaned value of each specimen-number field they carry (specimen_number_field), the observer, the date, the photos with their licences and credits, the taxon iNaturalist gave the observation and, where it is not obscured, its point. One row per observation and field. The stored form of specimen_observation_definition (schema/180), refreshed by every specimen-field run and at the end of the nightly; specimen_observation_stale lists any disagreement. Current means the latest completed run for the field returned it.';
 COMMENT ON COLUMN specimen_observation.value IS 'What the volunteer wrote in the field, trimmed of a space, tab, newline, return, form feed and the no-break space and otherwise as written: a leading E is part of a field number.';
 COMMENT ON COLUMN specimen_observation.inat_taxon_id IS 'The id of the taxon iNaturalist gave the observation in the load this field''s run read (specimen_observation_load.inat_taxon_id), or NULL where it had none or the load is from before migration 0148, which did not ask for it. What iNaturalist gave the observation, often only its poster''s identification; not a determination.';
 COMMENT ON COLUMN specimen_observation.taxon_name IS 'The scientific name of that taxon. NULL where the observation has no taxon.';
 COMMENT ON COLUMN specimen_observation.taxon_rank IS 'The rank of that taxon. NULL where the observation has no taxon.';
 COMMENT ON COLUMN specimen_observation.taxon_common_name IS 'The English name iNaturalist prefers for that taxon, stored and not shown. NULL where it has none.';
+COMMENT ON COLUMN specimen_observation.latitude IS 'The latitude iNaturalist gives the observation, set by its poster. NULL where the observation is obscured or private, since its public point is then deliberately not the true one; where it has no point; and where the load is from before migration 0159, which did not ask for it. Compared with the sample''s point on the specimen page (beeline-l58q.6) and read for nothing else: it is never the sample''s location.';
+COMMENT ON COLUMN specimen_observation.longitude IS 'The longitude, NULL exactly where the latitude is.';
+COMMENT ON COLUMN specimen_observation.positional_accuracy IS 'The radius in metres its poster gave the point on iNaturalist. NULL where they gave none, or where there is no latitude.';
 COMMENT ON COLUMN specimen_observation.photos IS 'The observation''s photos as iNaturalist gave them: id, url of the square size, licence code (NULL for all rights reserved) and the credit line.';
 
 CREATE TABLE specimen_observation_link (

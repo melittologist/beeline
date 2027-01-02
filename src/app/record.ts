@@ -16,6 +16,7 @@ import { labelName } from "../person-name.js";
 import type { LocalityBasis } from "../locality-rule.js";
 import { observationGone, ownSamplesSql, placeColumns, withheld, type ListedCollector, type Reader } from "./listings.js";
 import { kyselyReader } from "../person-change.js";
+import { distanceMetres } from "./samples-upload-change.js";
 import { readSampleHistory, STORE_IDENTITY_SQL, personRefSql, tripleCountSql, type SampleChange } from "../sample-change.js";
 import { fromOldRecords } from "./sample-method.js";
 import { personHandle } from "./roster.js";
@@ -417,6 +418,13 @@ export interface SpecimenObservationPhotos {
   credits: string[];
   /** The taxon iNaturalist gives the observation (beeline-l58q.5), or null where it has none. Not a determination. */
   taxon: { name: string; rank: string } | null;
+  /** The observation's date, where it falls outside the sample's dates (beeline-l58q.6); null where they agree or it has none. */
+  other_date: Date | null;
+  /**
+   * The metres between iNaturalist's point and the sample's, where the two disagree ({@link pointsDisagree}); null
+   * otherwise. The point itself is not given: it may be the poster's home, where they photographed the pinned bee.
+   */
+  other_point_m: number | null;
 }
 
 /** A row of the sample page's specimen list: its number and its conclusion. */
@@ -1294,13 +1302,36 @@ export interface SpecimenRecord {
   photos: SpecimenObservationPhotos[];
 }
 
+/** A point and the radius in metres it is said to be good to, null where nobody said. */
+interface StatedPoint {
+  latitude: number;
+  longitude: number;
+  accuracy_m: number | null;
+}
+
+/**
+ * The metres between an observation's point and the sample's where the two disagree, else null (beeline-l58q.6). They
+ * disagree when they are more than 100 m apart, the distance sample_location_label_diverged (schema/175) uses, and
+ * further apart than the two stated accuracies together. The second test matters: on 2027-01-02, 229 of the 434
+ * comparable observations of active seasons were over 100 m away, and for 178 of those the two accuracies added together
+ * came to at least the distance.
+ */
+export function pointsDisagree(observation: StatedPoint, sample: StatedPoint): number | null {
+  const metres = distanceMetres(observation, sample);
+  return metres > 100 && metres > (observation.accuracy_m ?? 0) + (sample.accuracy_m ?? 0) ? metres : null;
+}
+
 /**
  * The observations that link to one specimen (specimen_observation_link, beeline-l58q) with their photos, oldest
  * observation first, shown whatever the photos' licence (Peter, 2026-12-12). The stored link table is read
  * for the one specimen; the matching is refreshed by the fetch and the nightly (src/refresh-specimen-observations.ts),
- * so a link can lag a day.
+ * so a link can lag a day. Each says where its date or its point disagrees with the sample's (beeline-l58q.6).
  */
-export async function specimenPhotos(db: Kysely<Database>, specimenId: number): Promise<SpecimenObservationPhotos[]> {
+export async function specimenPhotos(
+  db: Kysely<Database>,
+  specimenId: number,
+  sample: Pick<SampleDetail, "date_start" | "date_end" | "latitude" | "longitude" | "coordinate_uncertainty_m">,
+): Promise<SpecimenObservationPhotos[]> {
   const found = await sql<{
     inat_id: bigint;
     url: string | null;
@@ -1308,8 +1339,13 @@ export async function specimenPhotos(db: Kysely<Database>, specimenId: number): 
     matched_by: string;
     taxon_name: string | null;
     taxon_rank: string | null;
+    observed_on: Date | null;
+    latitude: number | null;
+    longitude: number | null;
+    positional_accuracy: number | null;
   }>`
-    SELECT DISTINCT o.inat_id, p.url, p.attribution, l.matched_by, o.observed_on, p.id AS photo_id, o.taxon_name, o.taxon_rank
+    SELECT DISTINCT o.inat_id, p.url, p.attribution, l.matched_by, o.observed_on, p.id AS photo_id, o.taxon_name, o.taxon_rank,
+           o.latitude, o.longitude, o.positional_accuracy
     FROM specimen_observation_link l
     JOIN specimen_observation o ON o.inat_id = l.inat_id AND o.field_id = l.field_id
     CROSS JOIN unnest(o.photos) AS u(p)
@@ -1318,7 +1354,15 @@ export async function specimenPhotos(db: Kysely<Database>, specimenId: number): 
   const byObservation = new Map<number, SpecimenObservationPhotos>();
   for (const r of found.rows) {
     const id = Number(r.inat_id);
-    const group = byObservation.get(id) ?? { inat_id: id, photos: [], credits: [], by_other: r.matched_by === "atlas", taxon: r.taxon_name === null ? null : { name: r.taxon_name, rank: r.taxon_rank ?? "" } };
+    const group: SpecimenObservationPhotos = byObservation.get(id) ?? {
+      inat_id: id,
+      photos: [],
+      credits: [],
+      by_other: r.matched_by === "atlas",
+      taxon: r.taxon_name === null ? null : { name: r.taxon_name, rank: r.taxon_rank ?? "" },
+      other_date: r.observed_on !== null && (r.observed_on < sample.date_start || r.observed_on > sample.date_end) ? r.observed_on : null,
+      other_point_m: otherPointMetres(r, sample),
+    };
     // A photo with no address cannot be shown or linked, so it is skipped, and its credit with it.
     if (r.url === null || r.url === "") continue;
     group.photos.push(r.url);
@@ -1326,6 +1370,18 @@ export async function specimenPhotos(db: Kysely<Database>, specimenId: number): 
     byObservation.set(id, group);
   }
   return [...byObservation.values()].filter((g) => g.photos.length > 0);
+}
+
+/** The metres between the observation's point and the sample's where they disagree; null where they agree, or either has none. */
+function otherPointMetres(
+  observation: { latitude: number | null; longitude: number | null; positional_accuracy: number | null },
+  sample: Pick<SampleDetail, "latitude" | "longitude" | "coordinate_uncertainty_m">,
+): number | null {
+  if (observation.latitude === null || observation.longitude === null || sample.latitude === null || sample.longitude === null) return null;
+  return pointsDisagree(
+    { latitude: observation.latitude, longitude: observation.longitude, accuracy_m: observation.positional_accuracy },
+    { latitude: sample.latitude, longitude: sample.longitude, accuracy_m: sample.coordinate_uncertainty_m },
+  );
 }
 
 /** One of the specimen's labels drawn as an SVG, with the label it was drawn from. */
@@ -1359,7 +1415,7 @@ export async function gatherSpecimen(
     specimenReprint(deps.db, specimen.specimen_id, personId),
     // A photo of a pinned bee often shows its label, which prints the coordinates and locality, so where the
     // sample's location is withheld from this reader the photos are not even read.
-    specimen.sample.location_withheld ? Promise.resolve([]) : specimenPhotos(deps.db, specimen.specimen_id),
+    specimen.sample.location_withheld ? Promise.resolve([]) : specimenPhotos(deps.db, specimen.specimen_id, specimen.sample),
   ]);
   return { specimen, events, findings, labels, reprint, photos };
 }

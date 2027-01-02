@@ -354,3 +354,105 @@ describe("Identify specimens", () => {
     expect(body).not.toContain("Yellow-faced");
   });
 });
+
+describe("where iNaturalist and the sample disagree (beeline-l58q.6)", () => {
+  // insertCleanSample collects on 14 July of the current season.
+  const SAME_DAY = { observed_on: currentSeasonDate(7, 14) };
+  const DATE_NOTE = "The date on iNaturalist is ";
+  const POINT_NOTE = "The location on iNaturalist ";
+  const photo = [{ url: "https://static.inaturalist.org/photos/31/square.jpg", attribution: "(c) Ada Adams" }];
+  /** A point this many metres north of the sample's. */
+  const north = async (metres: number, extra: Record<string, unknown> = {}) => {
+    const [[lat, lon]] = (await (await conn.run(`SELECT latitude, longitude FROM sample_location`)).getRows()) as [[number, number]];
+    return { geojson: { type: "Point", coordinates: [lon, lat + metres / 111_195] }, positional_accuracy: null, geoprivacy: null, taxon_geoprivacy: null, obscured: false, ...extra };
+  };
+  const shown = async (app: Awaited<ReturnType<typeof scene>>["app"], specimen: number, extra: Record<string, unknown>) => {
+    await fetchPhotos([{ ...observation(700050, "25012345", photo), ...SAME_DAY, ...extra }]);
+    return page(app, `/specimens/${specimen}`);
+  };
+  const ours = (metres: number | null) => conn.run(`UPDATE sample_location SET coordinate_uncertainty_m = ${metres === null ? "NULL" : metres}`);
+
+  test("the same day and the same point say nothing", async () => {
+    const { app, first } = await scene();
+    const body = await shown(app, first, await north(0));
+    expect(body).toContain(en.record.specimen.photos.heading);
+    expect(body).not.toContain(DATE_NOTE);
+    expect(body).not.toContain(POINT_NOTE);
+  });
+
+  test("another day is said with both dates", async () => {
+    const { app, first } = await scene();
+    const body = await shown(app, first, { ...(await north(0)), observed_on: currentSeasonDate(7, 15) });
+    const said = (day: number) => en.format.date(new Date(`${currentSeasonDate(7, day)}T00:00:00`));
+    expect(body).toContain(en.record.specimen.photos.otherDate(said(15), said(14)).replace("'", "&#39;"));
+    expect(body).not.toContain(POINT_NOTE);
+  });
+
+  test("any day from a trap's first to its last agrees, and the day after does not", async () => {
+    const { app, first } = await scene();
+    await conn.run(`UPDATE sample SET date_end = DATE '${currentSeasonDate(7, 21)}'`);
+    for (const [day, note] of [[13, true], [14, false], [18, false], [21, false], [22, true]] as const) {
+      const body = await shown(app, first, { ...(await north(0)), observed_on: currentSeasonDate(7, day) });
+      expect(body.includes(DATE_NOTE), `July ${day}`).toBe(note);
+    }
+  });
+
+  test("an observation with no date or no point says nothing", async () => {
+    const { app, first } = await scene();
+    const body = await shown(app, first, { observed_on: null, geojson: null, positional_accuracy: null, geoprivacy: null, taxon_geoprivacy: null, obscured: false });
+    expect(body).toContain(en.record.specimen.photos.heading);
+    expect(body).not.toContain(DATE_NOTE);
+    expect(body).not.toContain(POINT_NOTE);
+  });
+
+  test("a point over 100 m away is said with its distance, and a nearer one is not", async () => {
+    const { app, first } = await scene();
+    await ours(null);
+    expect(await shown(app, first, await north(90))).not.toContain(POINT_NOTE);
+    const body = await shown(app, first, await north(3300));
+    expect(body).toContain(POINT_NOTE);
+    expect(body).toContain(en.record.specimen.photos.otherPoint("3.3 km").replace("'", "&#39;"));
+    // The point may be the poster's home, so the page never prints it.
+    expect(body).not.toContain("44.59");
+  });
+
+  test("a distance the two stated accuracies explain between them is no disagreement", async () => {
+    const { app, first } = await scene();
+    await ours(400);
+    expect(await shown(app, first, await north(1000, { positional_accuracy: 700 }))).not.toContain(POINT_NOTE);
+    expect(await shown(app, first, await north(1000, { positional_accuracy: 500 }))).toContain(POINT_NOTE);
+  });
+
+  test("the public point of an obscured observation is neither stored nor compared", async () => {
+    const { app, first } = await scene();
+    for (const hidden of [{ obscured: true }, { geoprivacy: "obscured" }, { taxon_geoprivacy: "obscured" }, { obscured: null }, { obscured: undefined }]) {
+      expect(await shown(app, first, await north(20_000, hidden)), JSON.stringify(hidden)).not.toContain(POINT_NOTE);
+      const stored = await (await conn.run(`SELECT latitude, longitude, positional_accuracy FROM specimen_observation`)).getRows();
+      expect(stored).toEqual([[null, null, null]]);
+    }
+    expect(await shown(app, first, await north(20_000, { geoprivacy: "open", taxon_geoprivacy: "open" }))).toContain(POINT_NOTE);
+  });
+
+  test("a point or accuracy that is not a number is left out, and the fetch still completes", async () => {
+    const { app, first } = await scene();
+    expect(await shown(app, first, await north(0, { geojson: { type: "Point", coordinates: ["", 45] } }))).not.toContain(POINT_NOTE);
+    expect(await shown(app, first, await north(3300, { positional_accuracy: 3_000_000_000 }))).toContain(POINT_NOTE);
+    const stored = await (await conn.run(`SELECT latitude IS NOT NULL, positional_accuracy FROM specimen_observation`)).getRows();
+    expect(stored).toEqual([[true, null]]);
+  });
+
+  test("a load from before the fetch asked for the point still has its date compared", async () => {
+    const { app, first } = await scene();
+    const body = await shown(app, first, { observed_on: currentSeasonDate(7, 20) });
+    expect(body).toContain(DATE_NOTE);
+    expect(body).not.toContain(POINT_NOTE);
+  });
+
+  test("a reader the location is withheld from sees none of it", async () => {
+    const { app, first } = await scene("bob");
+    await conn.run(`UPDATE sample SET geoprivacy = 'obscured'`);
+    const body = await shown(app, first, { ...(await north(3300)), observed_on: currentSeasonDate(7, 20) });
+    expect(body).not.toContain(POINT_NOTE);
+    expect(body).not.toContain(DATE_NOTE);
+  });
+});
