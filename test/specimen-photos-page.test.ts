@@ -384,7 +384,7 @@ describe("where iNaturalist and the sample disagree (beeline-l58q.6)", () => {
     const { app, first } = await scene();
     const body = await shown(app, first, { ...(await north(0)), observed_on: currentSeasonDate(7, 15) });
     const said = (day: number) => en.format.date(new Date(`${currentSeasonDate(7, day)}T00:00:00`));
-    expect(body).toContain(en.record.specimen.photos.otherDate(said(15), said(14)));
+    expect(body).toContain(en.record.specimen.photos.otherDate(said(15), said(14)).replace("'", "&#39;"));
     expect(body).not.toContain(POINT_NOTE);
   });
 
@@ -411,7 +411,9 @@ describe("where iNaturalist and the sample disagree (beeline-l58q.6)", () => {
     expect(await shown(app, first, await north(90))).not.toContain(POINT_NOTE);
     const body = await shown(app, first, await north(3300));
     expect(body).toContain(POINT_NOTE);
-    expect(body).toContain("is 3.3 km from the coordinates here.");
+    expect(body).toContain(en.record.specimen.photos.otherPoint("3.3 km").replace("'", "&#39;"));
+    // The point may be the poster's home, so the page never prints it.
+    expect(body).not.toContain("44.59");
   });
 
   test("a distance the two stated accuracies explain between them is no disagreement", async () => {
@@ -423,12 +425,20 @@ describe("where iNaturalist and the sample disagree (beeline-l58q.6)", () => {
 
   test("the public point of an obscured observation is neither stored nor compared", async () => {
     const { app, first } = await scene();
-    for (const hidden of [{ obscured: true }, { geoprivacy: "obscured" }, { taxon_geoprivacy: "obscured" }]) {
+    for (const hidden of [{ obscured: true }, { geoprivacy: "obscured" }, { taxon_geoprivacy: "obscured" }, { obscured: null }, { obscured: undefined }]) {
       expect(await shown(app, first, await north(20_000, hidden)), JSON.stringify(hidden)).not.toContain(POINT_NOTE);
       const stored = await (await conn.run(`SELECT latitude, longitude, positional_accuracy FROM specimen_observation`)).getRows();
       expect(stored).toEqual([[null, null, null]]);
     }
     expect(await shown(app, first, await north(20_000, { geoprivacy: "open", taxon_geoprivacy: "open" }))).toContain(POINT_NOTE);
+  });
+
+  test("a point or accuracy that is not a number is left out, and the fetch still completes", async () => {
+    const { app, first } = await scene();
+    expect(await shown(app, first, await north(0, { geojson: { type: "Point", coordinates: ["", 45] } }))).not.toContain(POINT_NOTE);
+    expect(await shown(app, first, await north(3300, { positional_accuracy: 3_000_000_000 }))).toContain(POINT_NOTE);
+    const stored = await (await conn.run(`SELECT latitude IS NOT NULL, positional_accuracy FROM specimen_observation`)).getRows();
+    expect(stored).toEqual([[true, null]]);
   });
 
   test("a load from before the fetch asked for the point still has its date compared", async () => {

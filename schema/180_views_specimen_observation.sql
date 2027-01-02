@@ -79,16 +79,17 @@ FROM (
          v.j.photos                                                                        AS photos,
          v.inat_taxon_id, v.taxon_name, v.taxon_rank, v.taxon_common_name,
          -- A GeoJSON point is [longitude, latitude], and a list counts from 1.
-         CAST(v.j.geojson.coordinates[2] AS DOUBLE)                                        AS latitude,
-         CAST(v.j.geojson.coordinates[1] AS DOUBLE)                                        AS longitude,
-         CAST(v.j.positional_accuracy AS INTEGER)                                          AS positional_accuracy,
+         TRY_CAST(v.j.geojson.coordinates[2] AS DOUBLE)                                    AS latitude,
+         TRY_CAST(v.j.geojson.coordinates[1] AS DOUBLE)                                    AS longitude,
+         TRY_CAST(v.j.positional_accuracy AS INTEGER)                                      AS positional_accuracy,
          -- The point an obscured observation publishes is deliberately not the
-         -- true one, so it never leaves this view. A whole point or none.
+         -- true one, so it never leaves this view, and one that does not say
+         -- whether it is obscured is treated as if it were. A whole point or none.
          (v.j.obscured IS NOT DISTINCT FROM false
           AND nullif(v.j.geoprivacy, 'open') IS NULL
           AND nullif(v.j.taxon_geoprivacy, 'open') IS NULL
-          AND v.j.geojson.coordinates[1] IS NOT NULL
-          AND v.j.geojson.coordinates[2] IS NOT NULL)                                      AS point_is_true,
+          AND TRY_CAST(v.j.geojson.coordinates[1] AS DOUBLE) IS NOT NULL
+          AND TRY_CAST(v.j.geojson.coordinates[2] AS DOUBLE) IS NOT NULL)                  AS point_is_true,
          -- An observation that carried one field twice would break the stored
          -- table's key, so the lowest value stands for it.
          row_number() OVER (PARTITION BY v.inat_id, f.field_id ORDER BY coalesce(v.ofv.value, '')) AS rn

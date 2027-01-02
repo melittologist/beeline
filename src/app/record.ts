@@ -420,8 +420,11 @@ export interface SpecimenObservationPhotos {
   taxon: { name: string; rank: string } | null;
   /** The observation's date, where it falls outside the sample's dates (beeline-l58q.6); null where they agree or it has none. */
   other_date: Date | null;
-  /** Where iNaturalist puts the observation, where that disagrees with the sample's point ({@link pointsDisagree}); null otherwise. */
-  other_point: { latitude: number; longitude: number; distance_m: number } | null;
+  /**
+   * The metres between iNaturalist's point and the sample's, where the two disagree ({@link pointsDisagree}); null
+   * otherwise. The point itself is not given: it may be the poster's home, where they photographed the pinned bee.
+   */
+  other_point_m: number | null;
 }
 
 /** A row of the sample page's specimen list: its number and its conclusion. */
@@ -1310,8 +1313,8 @@ interface StatedPoint {
  * The metres between an observation's point and the sample's where the two disagree, else null (beeline-l58q.6). They
  * disagree when they are more than 100 m apart, the distance sample_location_label_diverged (schema/175) uses, and
  * further apart than the two stated accuracies together. The second test matters: on 2027-01-02, 229 of the 434
- * comparable observations of active seasons were over 100 m away, and 178 of those stated a circle wide enough to hold
- * the sample's point.
+ * comparable observations of active seasons were over 100 m away, and for 178 of those the two accuracies added together
+ * came to at least the distance.
  */
 export function pointsDisagree(observation: StatedPoint, sample: StatedPoint): number | null {
   const metres = distanceMetres(observation, sample);
@@ -1358,7 +1361,7 @@ export async function specimenPhotos(
       by_other: r.matched_by === "atlas",
       taxon: r.taxon_name === null ? null : { name: r.taxon_name, rank: r.taxon_rank ?? "" },
       other_date: r.observed_on !== null && (r.observed_on < sample.date_start || r.observed_on > sample.date_end) ? r.observed_on : null,
-      other_point: otherPoint(r, sample),
+      other_point_m: otherPointMetres(r, sample),
     };
     // A photo with no address cannot be shown or linked, so it is skipped, and its credit with it.
     if (r.url === null || r.url === "") continue;
@@ -1369,18 +1372,16 @@ export async function specimenPhotos(
   return [...byObservation.values()].filter((g) => g.photos.length > 0);
 }
 
-/** The observation's point where it disagrees with the sample's; null where they agree, or either has none. */
-function otherPoint(
+/** The metres between the observation's point and the sample's where they disagree; null where they agree, or either has none. */
+function otherPointMetres(
   observation: { latitude: number | null; longitude: number | null; positional_accuracy: number | null },
   sample: Pick<SampleDetail, "latitude" | "longitude" | "coordinate_uncertainty_m">,
-): SpecimenObservationPhotos["other_point"] {
+): number | null {
   if (observation.latitude === null || observation.longitude === null || sample.latitude === null || sample.longitude === null) return null;
-  const at = { latitude: Number(observation.latitude), longitude: Number(observation.longitude) };
-  const distance_m = pointsDisagree(
-    { ...at, accuracy_m: observation.positional_accuracy },
+  return pointsDisagree(
+    { latitude: observation.latitude, longitude: observation.longitude, accuracy_m: observation.positional_accuracy },
     { latitude: sample.latitude, longitude: sample.longitude, accuracy_m: sample.coordinate_uncertainty_m },
   );
-  return distance_m === null ? null : { ...at, distance_m };
 }
 
 /** One of the specimen's labels drawn as an SVG, with the label it was drawn from. */

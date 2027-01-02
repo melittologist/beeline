@@ -10,7 +10,7 @@ ALTER TABLE specimen_observation ADD COLUMN latitude DOUBLE;
 ALTER TABLE specimen_observation ADD COLUMN longitude DOUBLE;
 ALTER TABLE specimen_observation ADD COLUMN positional_accuracy INTEGER;
 
-COMMENT ON TABLE specimen_observation_load IS 'An iNaturalist observation that carries a specimen-number field, as the API returned it: id, uuid, date, observer, observation fields, photos with their licences and credits, the taxon iNaturalist gives the observation, and where it puts it, as the public sees it: the point of an obscured observation is not the true one, and private coordinates are not asked for. Append-only; a new row only when the projection''s hash changes, which a changed taxon or a moved point does. Not observation_load, which feeds sample promotion.';
+COMMENT ON TABLE specimen_observation_load IS 'An iNaturalist observation that carries a specimen-number field, as the API returned it: id, uuid, date, observer, observation fields, photos with their licences and credits, the taxon iNaturalist gives the observation, and where it puts it, as the public saw it when fetched: the point of an obscured observation is not the true one, and private coordinates are not asked for. An earlier row keeps the point an observation showed before it was obscured. Append-only; a new row only when the projection''s hash changes, which a changed taxon or a moved point does. Not observation_load, which feeds sample promotion.';
 COMMENT ON TABLE specimen_observation IS 'The iNaturalist observations of pinned specimens that are current, with the cleaned value of each specimen-number field they carry (specimen_number_field), the observer, the date, the photos with their licences and credits, the taxon iNaturalist gave the observation and, where it is not obscured, its point. One row per observation and field. The stored form of specimen_observation_definition (schema/180), refreshed by every specimen-field run and at the end of the nightly; specimen_observation_stale lists any disagreement. Current means the latest completed run for the field returned it.';
 COMMENT ON COLUMN specimen_observation.latitude IS 'The latitude iNaturalist gives the observation, set by its poster. NULL where the observation is obscured or private, since its public point is then deliberately not the true one; where it has no point; and where the load is from before migration 0159, which did not ask for it. Compared with the sample''s point on the specimen page (beeline-l58q.6) and read for nothing else: it is never the sample''s location.';
 COMMENT ON COLUMN specimen_observation.longitude IS 'The longitude, NULL exactly where the latitude is.';
@@ -74,16 +74,17 @@ FROM (
          v.j.photos                                                                        AS photos,
          v.inat_taxon_id, v.taxon_name, v.taxon_rank, v.taxon_common_name,
          -- A GeoJSON point is [longitude, latitude], and a list counts from 1.
-         CAST(v.j.geojson.coordinates[2] AS DOUBLE)                                        AS latitude,
-         CAST(v.j.geojson.coordinates[1] AS DOUBLE)                                        AS longitude,
-         CAST(v.j.positional_accuracy AS INTEGER)                                          AS positional_accuracy,
+         TRY_CAST(v.j.geojson.coordinates[2] AS DOUBLE)                                    AS latitude,
+         TRY_CAST(v.j.geojson.coordinates[1] AS DOUBLE)                                    AS longitude,
+         TRY_CAST(v.j.positional_accuracy AS INTEGER)                                      AS positional_accuracy,
          -- The point an obscured observation publishes is deliberately not the
-         -- true one, so it never leaves this view. A whole point or none.
+         -- true one, so it never leaves this view, and one that does not say
+         -- whether it is obscured is treated as if it were. A whole point or none.
          (v.j.obscured IS NOT DISTINCT FROM false
           AND nullif(v.j.geoprivacy, 'open') IS NULL
           AND nullif(v.j.taxon_geoprivacy, 'open') IS NULL
-          AND v.j.geojson.coordinates[1] IS NOT NULL
-          AND v.j.geojson.coordinates[2] IS NOT NULL)                                      AS point_is_true,
+          AND TRY_CAST(v.j.geojson.coordinates[1] AS DOUBLE) IS NOT NULL
+          AND TRY_CAST(v.j.geojson.coordinates[2] AS DOUBLE) IS NOT NULL)                  AS point_is_true,
          -- An observation that carried one field twice would break the stored
          -- table's key, so the lowest value stands for it.
          row_number() OVER (PARTITION BY v.inat_id, f.field_id ORDER BY coalesce(v.ofv.value, '')) AS rn
