@@ -164,7 +164,7 @@ describe("what is kept", () => {
 });
 
 describe("the fetch", () => {
-  test("asks for the field by name, in id order, with the projection: the observation's own taxon and no coordinates", async () => {
+  test("asks for the field by name, in id order, with the projection: the observation's own taxon and its public point, never the private one", async () => {
     const asked: URL[] = [];
     await run(CATALOG, [[photoObs(1, CATALOG, "BCBA_1")]], asked);
     const url = asked[0]!;
@@ -177,13 +177,14 @@ describe("the fetch", () => {
       "id", "uuid", "observed_on", "user.id", "user.login", "ofvs.field_id", "ofvs.name", "ofvs.value",
       "photos.id", "photos.url", "photos.license_code", "photos.attribution",
       "taxon.id", "taxon.name", "taxon.rank", "taxon.preferred_common_name",
+      "geojson", "positional_accuracy", "geoprivacy", "taxon_geoprivacy", "obscured",
     ]));
-    // Not the community's taxon, and nothing about where the observation was made.
-    expect(fields.filter((f) => /geojson|community|place|private/.test(f))).toEqual([]);
+    // Not the community's taxon, and nothing private about where the observation was made.
+    expect(fields.filter((f) => /community|place|private/.test(f))).toEqual([]);
     // The common name must not depend on the token's account settings.
     expect(url.searchParams.get("locale")).toBe("en");
     expect(url.searchParams.get("preferred_place_id")).toBe("10");
-    expect(fields.filter((f) => f.startsWith("taxon")).sort()).toEqual(["taxon.id", "taxon.name", "taxon.preferred_common_name", "taxon.rank"]);
+    expect(fields.filter((f) => f.startsWith("taxon.")).sort()).toEqual(["taxon.id", "taxon.name", "taxon.preferred_common_name", "taxon.rank"]);
   });
 
   test("refuses to run silently anonymous", async () => {

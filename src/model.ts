@@ -2010,6 +2010,10 @@ export interface SpecimenObservationTable {
   taxon_name: string | null;
   taxon_rank: string | null;
   taxon_common_name: string | null;
+  /** Where iNaturalist puts the observation (beeline-l58q.6); all three null where it is obscured, since that point is not the true one. */
+  latitude: number | null;
+  longitude: number | null;
+  positional_accuracy: number | null;
 }
 
 /** Each specimen an observation's value could name, and the test it passed, if any (schema/180). */

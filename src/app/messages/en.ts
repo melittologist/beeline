@@ -2027,6 +2027,11 @@ export const en = {
         observation: (inatId: number) => `Observation ${inatId}`,
         /** Under an observation's credit line: the taxon iNaturalist gives it, which is not a determination. The name is set by TaxonName. */
         onInat: (name: Child): Child[] => ["Identified on iNaturalist as ", name],
+        /** Where the observation's date is outside the sample's (beeline-l58q.6). Neither side is called wrong: the page can't tell. */
+        otherDate: (theirs: string, ours: string) => `The date on iNaturalist is ${theirs}. Here it is ${ours}.`,
+        /** Where the observation's point disagrees with the sample's. Four decimal places are about 10 m. */
+        otherPoint: (lat: number, lon: number, metres: number) =>
+          `The location on iNaturalist (${lat.toFixed(4)}, ${lon.toFixed(4)}) is ${metres < 1000 ? `${Math.round(metres)} m` : `${(metres / 1000).toFixed(1)} km`} from the coordinates here.`,
       },
       /** What Ecdysis reported for this specimen, shown only where it has (beeline-8dx9.11). */
       /** Where the specimen is published: Ecdysis's catalog number and GBIF's records (beeline-8dx9.11, beeline-t1ua). */

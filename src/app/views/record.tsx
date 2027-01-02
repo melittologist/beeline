@@ -2056,6 +2056,17 @@ export function SpecimenPage({
                 </p>
                 {obs.taxon !== null && <Meta block>{c.photos.onInat(<TaxonName rank={obs.taxon.rank} scientificName={obs.taxon.name} />)}</Meta>}
                 {obs.by_other && <Meta block>{c.photos.byOther}</Meta>}
+                {/* Which side is wrong, the page cannot say (beeline-l58q.6). */}
+                {(obs.other_date !== null || obs.other_point !== null) && (
+                  <Callout tone="warning">
+                    {obs.other_date !== null && (
+                      <p>{c.photos.otherDate(m.format.date(obs.other_date), m.format.dateRange(sample.date_start, sample.date_end))}</p>
+                    )}
+                    {obs.other_point !== null && (
+                      <p>{c.photos.otherPoint(obs.other_point.latitude, obs.other_point.longitude, obs.other_point.distance_m)}</p>
+                    )}
+                  </Callout>
+                )}
                 <ul class="specimen-photos">
                   {obs.photos.map((url, j) => (
                     <li>
